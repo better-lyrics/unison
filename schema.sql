@@ -816,9 +816,11 @@ ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_down INTEGER NOT NULL DEFAU
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS council_hidden_at INTEGER;
 CREATE INDEX IF NOT EXISTS idx_lyrics_consensus_at ON lyrics(id) WHERE consensus_at IS NOT NULL;
 
--- A vote hide now costs reputation through its derived term, so the old flag would count it twice.
-UPDATE lyrics SET reputation_penalized = FALSE
-WHERE deleted_at IS NULL AND reputation_penalized AND vote_hidden_since IS NOT NULL;
+-- On a live lyric the flag only ever meant a vote hide, which the derived term now charges from 24h.
+UPDATE lyrics SET reputation_penalized = FALSE,
+    vote_hidden_since = CASE WHEN vote_hidden_since IS NOT NULL
+        THEN LEAST(vote_hidden_since, EXTRACT(EPOCH FROM NOW())::INTEGER - 86400) END
+WHERE deleted_at IS NULL AND reputation_penalized;
 
 DO $$
 BEGIN

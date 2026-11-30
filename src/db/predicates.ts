@@ -197,11 +197,7 @@ export const noServableSyncedVariantServes = (videoIdExpr: string) =>
 const { primarySlot } = config.ranking
 
 export const PROVEN_EXPR_JOINED = `(
-	u.standing_at IS NOT NULL
-	OR (
-		l.standing_up >= ${primarySlot.minStandingUpvotes}
-		AND l.standing_up > l.standing_down
-	)
+	(l.standing_up >= ${primarySlot.minStandingUpvotes} AND l.effective_score > 0)
 	OR l.committee_approved_at IS NOT NULL
 )`
 

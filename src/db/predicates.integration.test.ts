@@ -165,21 +165,35 @@ describeIntegration("committee-approval ranking (integration)", () => {
 			expect(await proven(b)).toBe(0)
 		})
 
-		it("proves a lyric by a submitter with standing", async () => {
+		it("does not prove a lyric on its submitter's standing alone", async () => {
 			const submitter = await insertSubmitter("a".repeat(64))
 			await pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [submitter])
 			const b = await insertLyric(submitter, "committeeProven03", UNAPPROVED_NO_VOTES)
-			expect(await proven(b)).toBe(1)
+			expect(await proven(b)).toBe(0)
 		})
 
-		it("proves a lyric by its standing upvotes only while they outnumber standing downvotes", async () => {
+		it("proves a lyric by a standing upvote only while its score is positive", async () => {
 			const submitter = await insertSubmitter("a".repeat(64))
 			const b = await insertLyric(submitter, "committeeProven04", {
-				...UNAPPROVED_NO_VOTES,
+				effectiveScore: 0.5,
+				voteCount: 2,
+				upvotes: 2,
+				committeeApprovedAt: null,
 				standingUp: config.ranking.primarySlot.minStandingUpvotes,
 			})
 			expect(await proven(b)).toBe(1)
-			await pool.query("UPDATE lyrics SET standing_down = standing_up WHERE id = $1", [b])
+			await pool.query("UPDATE lyrics SET effective_score = 0 WHERE id = $1", [b])
+			expect(await proven(b)).toBe(0)
+		})
+
+		it("regression: many fresh-key upvotes with no standing upvote do not prove a lyric", async () => {
+			const submitter = await insertSubmitter("a".repeat(64))
+			const b = await insertLyric(submitter, "committeeProven06", {
+				effectiveScore: 1.0,
+				voteCount: 210,
+				upvotes: 210,
+				committeeApprovedAt: null,
+			})
 			expect(await proven(b)).toBe(0)
 		})
 
