@@ -101,9 +101,7 @@ async function sweepLoyalLyrics(env: Env): Promise<number> {
 			log.error("loyal sweep recalculation failed", { lyricsId: lyric.id, error: String(err) })
 		}
 	}
-	await revokeConfidenceXpForLyrics(env, recalculated).catch((err) =>
-		log.error("loyal sweep xp revoke failed", { error: String(err) })
-	)
+	await revokeConfidenceXpForLyrics(env, recalculated)
 	return recalculated.length
 }
 

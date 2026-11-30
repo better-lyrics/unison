@@ -1,6 +1,9 @@
 import { config } from "@/config"
 import { CONSENSUS_LYRICS_CTE, COUNTED_VOTE_PREDICATE } from "@/db/predicates"
+import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
+
+const log = new Logger("db")
 
 export interface ContributionEvent {
 	userId: number
@@ -85,8 +88,13 @@ export async function revokeConfidenceXpForLyrics(
 		bySubmitter.set(submitterId, [...(bySubmitter.get(submitterId) ?? []), lyricsId])
 	}
 	let xp = 0
-	for (const [submitterId, ids] of bySubmitter)
-		xp += await revokeConfidenceXp(env, submitterId, ids)
+	for (const [submitterId, ids] of bySubmitter) {
+		try {
+			xp += await revokeConfidenceXp(env, submitterId, ids)
+		} catch (err) {
+			log.error("confidence xp revoke failed", { submitterId, error: String(err) })
+		}
+	}
 	return xp
 }
 
