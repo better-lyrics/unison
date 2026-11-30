@@ -164,10 +164,16 @@ async function recalcPass(
 
 export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<void> {
 	const hidden = `COALESCE(${VOTE_HIDE_PREDICATE}, FALSE)`
+	const changed = `deleted_at IS NULL AND (vote_hidden_since IS NULL) = ${hidden}`
 	await env.DB.prepare(
 		`UPDATE lyrics SET vote_hidden_since = CASE WHEN ${hidden} THEN ${NOW_EPOCH} END
-		WHERE deleted_at IS NULL AND (vote_hidden_since IS NULL) = ${hidden}
-			${lyricsId === undefined ? "" : "AND id = ?"}`
+		FROM (
+			SELECT id FROM lyrics
+			WHERE ${changed} ${lyricsId === undefined ? "" : "AND id = ?"}
+			ORDER BY id
+			FOR UPDATE
+		) target
+		WHERE lyrics.id = target.id AND ${changed}`
 	)
 		.bind(...(lyricsId === undefined ? [] : [lyricsId]))
 		.run()

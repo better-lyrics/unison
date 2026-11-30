@@ -22,6 +22,7 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 	for (let start = 0; start < keyIds.length; start += banChunkSize) {
 		const chunk = await banChunk(env, keyIds.slice(start, start + banChunkSize), banned)
 		users.push(...chunk.users)
+		for (const user of chunk.users) await invalidateCacheForAccount(env, user.key_id)
 		for (const lyric of chunk.voted)
 			if (!voted.has(lyric.lyrics_id)) voted.set(lyric.lyrics_id, lyric)
 	}
@@ -42,7 +43,6 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 		)
 	}
 
-	for (const user of users) await invalidateCacheForAccount(env, user.key_id)
 	await evictFeedCaches(env)
 	await invalidateCuratorLeaderboardCache(env)
 	return users.length
@@ -73,9 +73,15 @@ function banChunk(env: Env, keyIds: string[], banned: boolean) {
 		if (banned) for (const user of rows) await withdrawPendingSuggestionsBy(tx, user.id)
 		const lyrics = await tx
 			.prepare(
-				`WITH voted AS (SELECT DISTINCT lyrics_id FROM votes WHERE user_id = ANY(?::int[]))
+				`WITH voted AS (
+					SELECT id FROM lyrics
+					WHERE deleted_at IS NULL
+						AND id IN (SELECT lyrics_id FROM votes WHERE user_id = ANY(?::int[]))
+					ORDER BY id
+					FOR UPDATE
+				)
 				UPDATE lyrics l SET score_gen = l.score_gen + 1
-				FROM voted WHERE l.id = voted.lyrics_id AND l.deleted_at IS NULL
+				FROM voted WHERE l.id = voted.id
 				RETURNING l.id AS lyrics_id, l.submitter_id, l.confidence`
 			)
 			.bind(ids)
