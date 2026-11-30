@@ -7,6 +7,7 @@ import {
 	awardPenaltyXp,
 	revokePenaltyXp,
 } from "@/db/contribution-events"
+import { lapseUnqualifiedCases } from "@/db/flags"
 import { invalidateCacheForLyric } from "@/db/lyrics"
 import {
 	COUNTED_VOTE_PREDICATE,
@@ -213,7 +214,7 @@ export async function updateScores(
 ): Promise<{ updated: number; awarded: UserBadgeAward[] }> {
 	await syncUserVoteStats(env)
 
-	const standingLyrics = await applyStanding(env)
+	await applyStanding(env)
 
 	await updateReputations(env)
 
@@ -230,12 +231,10 @@ export async function updateScores(
 		WHERE v.created_at > (EXTRACT(EPOCH FROM NOW())::INTEGER - 21600)
 			AND l.deleted_at IS NULL
 		UNION
-		SELECT id FROM lyrics WHERE score_gen <> score_done_gen AND deleted_at IS NULL
+		${DIRTY_LYRICS}
 	`).all<{ lyrics_id: number }>()
 
-	const staleIds = [
-		...new Set([...(staleLyrics.results || []).map((r) => r.lyrics_id), ...standingLyrics]),
-	]
+	const staleIds = (staleLyrics.results || []).map((r) => r.lyrics_id)
 
 	let updated = 0
 	for (const lyrics_id of staleIds) {
@@ -314,23 +313,24 @@ export async function recomputeAllScores(env: Env): Promise<{ updated: number }>
 	return { updated }
 }
 
-export async function applyStanding(env: Env): Promise<number[]> {
+const DIRTY_LYRICS =
+	"SELECT id FROM lyrics WHERE score_gen <> score_done_gen AND deleted_at IS NULL"
+
+async function applyStanding(env: Env): Promise<void> {
 	const { flipped, passes } = await refreshStanding(env)
-	if (flipped.length === 0) return []
-	const voted = await env.DB.prepare(
-		`SELECT DISTINCT v.lyrics_id FROM votes v JOIN lyrics l ON l.id = v.lyrics_id
-		WHERE v.user_id = ANY(?::int[]) AND l.deleted_at IS NULL`
+	if (flipped.length > 0) log.info("standing changed", { users: flipped.length, passes })
+	await lapseUnqualifiedCases(env).catch((err) =>
+		log.error("report case lapse failed", { error: String(err) })
 	)
-		.bind(flipped)
-		.all<{ lyrics_id: number }>()
-	log.info("standing changed", { users: flipped.length, passes, lyrics: voted.results.length })
-	return voted.results.map((r) => Number(r.lyrics_id))
 }
 
 export async function prepareStanding(env: Env): Promise<void> {
 	await syncConsensusAt(env)
-	for (const lyricsId of await applyStanding(env)) await recalculateScore(env, lyricsId)
+	await applyStanding(env)
+	const dirty = await env.DB.prepare(`${DIRTY_LYRICS} ORDER BY id`).all<{ id: number }>()
+	for (const { id } of dirty.results) await recalculateScore(env, Number(id))
 	await syncVoteHiddenSince(env)
+	await updateReputations(env)
 }
 
 async function applyAutoHidePenalty(env: Env): Promise<void> {

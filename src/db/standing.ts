@@ -1,5 +1,6 @@
 import { config } from "@/config"
 import { COUNTED_VOTE_PREDICATE, NOW_EPOCH, inConsensus } from "@/db/predicates"
+import type { D1Compat } from "@/infra/database"
 import type { Env } from "@/types"
 
 const { earlyVoters, minNet, minConfirmers, maxRefreshPasses } = config.standing
@@ -65,8 +66,10 @@ export async function refreshStanding(env: Env): Promise<{ flipped: number[]; pa
 }
 
 async function refreshPass(env: Env): Promise<number[]> {
-	const flipped = await env.DB.prepare(
-		`WITH early AS (${confirmedEarlyVotesSql()}),
+	return env.DB.transaction(async (tx) => {
+		const flipped = await tx
+			.prepare(
+				`WITH early AS (${confirmedEarlyVotesSql()}),
 		earned AS (
 			SELECT user_id FROM early
 			GROUP BY user_id
@@ -88,6 +91,27 @@ async function refreshPass(env: Env): Promise<number[]> {
 		FROM target t
 		WHERE users.id = t.id AND (users.standing_at IS NOT NULL) <> t.has_standing
 		RETURNING users.id`
-	).all<{ id: number }>()
-	return flipped.results.map((r) => Number(r.id))
+			)
+			.all<{ id: number }>()
+		const ids = flipped.results.map((r) => Number(r.id))
+		if (ids.length > 0) await markVotedLyricsStale(tx, ids)
+		return ids
+	})
+}
+
+function markVotedLyricsStale(tx: D1Compat, userIds: number[]) {
+	return tx
+		.prepare(
+			`WITH target AS (
+				SELECT id FROM lyrics
+				WHERE deleted_at IS NULL
+					AND id IN (SELECT lyrics_id FROM votes WHERE user_id = ANY(?::int[]))
+				ORDER BY id
+				FOR NO KEY UPDATE
+			)
+			UPDATE lyrics SET score_gen = lyrics.score_gen + 1
+			FROM target WHERE lyrics.id = target.id`
+		)
+		.bind(userIds)
+		.run()
 }

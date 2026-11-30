@@ -58,6 +58,24 @@ export async function closeOpenCasesForDeletedLyric(
 	return closed.results.map((r) => r.source)
 }
 
+export async function closeOpenCasesForLyrics(
+	db: D1Compat,
+	lyricsIds: number[],
+	source: CaseSource,
+	status: ClosedCaseStatus
+): Promise<number[]> {
+	if (lyricsIds.length === 0) return []
+	const closed = await db
+		.prepare(
+			`UPDATE report_cases SET status = ?, decided_at = ${NOW_EPOCH}
+				WHERE lyrics_id = ANY(?::int[]) AND source = ? AND status = 'open'
+				RETURNING lyrics_id`
+		)
+		.bind(status, lyricsIds, source)
+		.all<{ lyrics_id: number }>()
+	return closed.results.map((r) => Number(r.lyrics_id))
+}
+
 export async function closeOpenCaseForLyric(
 	db: D1Compat,
 	lyricsId: number,

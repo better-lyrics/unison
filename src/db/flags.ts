@@ -7,7 +7,7 @@ import {
 	type CaseSource,
 	type CaseStatus,
 	closeCase,
-	closeOpenCaseForLyric,
+	closeOpenCasesForLyrics,
 	insertOpenCase,
 	lockLyricCases,
 } from "@/db/report-cases"
@@ -132,7 +132,41 @@ export function openCaseIfQualified(env: Env, lyricsId: number): Promise<number 
 	})
 }
 
-export async function recheckCasesReportedBy(env: Env, userIds: number[]): Promise<void> {
+const unqualifiedOpenCases = (scope: string) => `SELECT c.lyrics_id FROM report_cases c
+	WHERE c.status = 'open' AND c.source = 'reports' ${scope}
+		AND (SELECT COUNT(*) FROM reports r ${qualifyingReports(NOW_EPOCH)}
+			AND r.lyrics_id = c.lyrics_id) < ${reportHide.threshold}
+	ORDER BY c.lyrics_id`
+
+export async function lapseUnqualifiedCases(env: Env): Promise<number[]> {
+	const candidates = await env.DB.prepare(unqualifiedOpenCases(""))
+		.bind(...QUALIFYING_PARAMS)
+		.all<{ lyrics_id: number }>()
+	if (candidates.results.length === 0) return []
+	const lapsed = await env.DB.transaction(async (tx) => {
+		const ids = candidates.results.map((r) => Number(r.lyrics_id))
+		for (const id of ids) await lockLyricCases(tx, id)
+		const still = await tx
+			.prepare(unqualifiedOpenCases("AND c.lyrics_id = ANY(?::int[])"))
+			.bind(ids, ...QUALIFYING_PARAMS)
+			.all<{ lyrics_id: number }>()
+		return closeOpenCasesForLyrics(
+			tx,
+			still.results.map((r) => Number(r.lyrics_id)),
+			"reports",
+			"lapsed"
+		)
+	})
+	for (const lyricsId of lapsed) {
+		await invalidateCacheForLyric(env, lyricsId).catch((err) =>
+			log.error("lapsed case eviction failed", { lyricsId, error: String(err) })
+		)
+	}
+	if (lapsed.length > 0) log.warn("report cases lapsed", { lyrics: lapsed })
+	return lapsed
+}
+
+export async function reopenCasesReportedBy(env: Env, userIds: number[]): Promise<void> {
 	const reported = await env.DB.prepare(
 		`SELECT DISTINCT r.lyrics_id FROM reports r
 		JOIN lyrics l ON l.id = r.lyrics_id AND l.deleted_at IS NULL
@@ -144,20 +178,13 @@ export async function recheckCasesReportedBy(env: Env, userIds: number[]): Promi
 	for (const { lyrics_id } of reported.results) {
 		const lyricsId = Number(lyrics_id)
 		try {
-			if (await recheckCase(env, lyricsId)) await invalidateCacheForLyric(env, lyricsId)
+			if ((await openCaseIfQualified(env, lyricsId)) !== null) {
+				await invalidateCacheForLyric(env, lyricsId)
+			}
 		} catch (err) {
-			log.error("report case recheck failed", { lyricsId, error: String(err) })
+			log.error("report case reopen failed", { lyricsId, error: String(err) })
 		}
 	}
-}
-
-async function recheckCase(env: Env, lyricsId: number): Promise<boolean> {
-	const lapsed = await env.DB.transaction(async (tx) => {
-		await lockLyricCases(tx, lyricsId)
-		if (await hasQualifyingReports(tx, lyricsId)) return false
-		return closeOpenCaseForLyric(tx, lyricsId, "reports", "lapsed")
-	})
-	return lapsed || (await openCaseIfQualified(env, lyricsId)) !== null
 }
 
 export async function castFlagVote(

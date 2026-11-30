@@ -467,6 +467,16 @@ describeIntegration("council flags (integration)", () => {
 			expect((await cases()).map((c) => c.status)).toEqual(["lapsed", "open"])
 		})
 
+		it("the score job lapses a case whose reporters lost standing and serves the lyric again", async () => {
+			for (let i = 0; i < 3; i++) await report(await reporter(10 + i))
+			expect(await findByVideoId(db.env, VIDEO)).toBeNull()
+
+			await updateScores(db.env)
+
+			expect((await cases()).map((c) => c.status)).toEqual(["lapsed"])
+			expect((await findByVideoId(db.env, VIDEO))?.id).toBe(lyricsId)
+		})
+
 		it("unbanning the reporter reopens a case that qualifies again and hides the lyric", async () => {
 			for (let i = 0; i < 3; i++) await report(await reporter(10 + i))
 			await setBanned(db.env, kid(10), true)

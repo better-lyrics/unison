@@ -4,6 +4,7 @@ import { castFlagVote, listOpenFlags, openCaseIfQualified } from "@/db/flags"
 import { findByVideoId, softDeleteLyrics } from "@/db/lyrics"
 import { updateReputations } from "@/db/reputation"
 import { syncVoteCases } from "@/db/vote-cases"
+import { castVote } from "@/db/votes"
 import { recalculateScore } from "@/jobs/score-updater"
 import {
 	type IntegrationDb,
@@ -147,9 +148,52 @@ describeIntegration("vote cases (integration)", () => {
 			await downvotedBy(20, 1)
 			expect((await cases()).map((c) => c.status)).toEqual(["kept", "open"])
 		})
+
+		it("reopens after a keep when a voter flips an earlier upvote to a downvote", async () => {
+			const flipper = await voter(30)
+			await db.pool.query(
+				"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at) VALUES ($1, $2, 1, 0, 1700000000, 1700000000)",
+				[lyricsId, flipper]
+			)
+			await downvotedBy(10, 4)
+			await keep(await openCaseId(), council[0])
+			await db.pool.query(
+				"UPDATE votes SET created_at = 1700000000, first_cast_at = 1700000000 WHERE lyrics_id = $1",
+				[lyricsId]
+			)
+			await db.pool.query(
+				"UPDATE report_cases SET decided_at = decided_at - 60 WHERE lyrics_id = $1",
+				[lyricsId]
+			)
+			await syncVoteCases(db.env)
+			expect((await cases()).map((c) => c.status)).toEqual(["kept"])
+
+			await castVote(db.env, lyricsId, flipper, -1)
+
+			expect((await cases()).map((c) => c.status)).toEqual(["kept", "open"])
+		})
 	})
 
 	describe("lapsing", () => {
+		it("lapses when the lyric is hidden for another reason, and does not open on a hidden lyric", async () => {
+			await downvotedBy(10, 3)
+			await setBanned(db.env, kid(1), true)
+			await syncVoteCases(db.env)
+			expect((await cases()).map((c) => c.status)).toEqual(["lapsed"])
+
+			await recalculateScore(db.env, lyricsId, { waitForLock: true })
+			expect((await cases()).map((c) => c.status)).toEqual(["lapsed"])
+		})
+
+		it("lapses when an open reports case hides the lyric", async () => {
+			await downvotedBy(10, 3)
+			await db.pool.query("INSERT INTO report_cases (lyrics_id, source) VALUES ($1, 'reports')", [
+				lyricsId,
+			])
+			await syncVoteCases(db.env)
+			expect((await cases()).map((c) => c.status)).toEqual(["lapsed"])
+		})
+
 		it("lapses when a ban removes the downvotes", async () => {
 			await downvotedBy(10, 3)
 			await setBanned(db.env, kid(10), true)

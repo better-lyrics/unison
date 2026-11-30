@@ -1,5 +1,5 @@
 import { config } from "@/config"
-import { COUNTED_VOTE_PREDICATE, VOTE_HIDE_COUNT_RULE } from "@/db/predicates"
+import { AUTO_HIDE_PREDICATE, COUNTED_VOTE_PREDICATE, VOTE_HIDE_COUNT_RULE } from "@/db/predicates"
 import { closeOpenCaseForLyric, insertOpenCase, lockLyricCases } from "@/db/report-cases"
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
@@ -7,10 +7,9 @@ import type { Env } from "@/types"
 
 const log = new Logger("db")
 
-const STAYS_OPEN = `(lyrics.deleted_at IS NULL AND lyrics.vote_hidden_since IS NULL
-	AND lyrics.council_hidden_at IS NULL AND ${VOTE_HIDE_COUNT_RULE})`
+const STAYS_OPEN = `(lyrics.deleted_at IS NULL AND NOT ${AUTO_HIDE_PREDICATE} AND ${VOTE_HIDE_COUNT_RULE})`
 
-const lastCountedDownvote = `(SELECT MAX(v.first_cast_at) FROM votes v JOIN users u ON u.id = v.user_id
+const lastCountedDownvote = `(SELECT MAX(v.created_at) FROM votes v JOIN users u ON u.id = v.user_id
 	WHERE v.lyrics_id = lyrics.id AND v.vote = -1 AND v.is_self_vote = 0 AND ${COUNTED_VOTE_PREDICATE})`
 
 const lastKept = `(SELECT MAX(k.decided_at) FROM report_cases k

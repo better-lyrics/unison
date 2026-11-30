@@ -1,7 +1,7 @@
 import { config } from "@/config"
 import { refreshStanding, syncConsensusAt } from "@/db/standing"
 import { castVote } from "@/db/votes"
-import { recalculateScore, updateScores } from "@/jobs/score-updater"
+import { prepareStanding, recalculateScore, updateScores } from "@/jobs/score-updater"
 import {
 	type IntegrationDb,
 	describeIntegration,
@@ -293,6 +293,40 @@ describeIntegration("standing (integration)", () => {
 		expect(await hasStanding(discounted)).toBe(false)
 		expect(await hasStanding(member)).toBe(true)
 		expect(flipped.sort()).toEqual([banned, discounted, member].sort())
+	})
+
+	it("marks every live lyric a flipped user voted on for a recalc in the same write", async () => {
+		const voter = await user()
+		const targets = []
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [voter, await user(), await user()], 1)
+			targets.push(target)
+		}
+
+		await refreshStanding(db.env)
+
+		const { rows } = await db.pool.query(
+			"SELECT COUNT(*)::int AS n FROM lyrics WHERE id = ANY($1::int[]) AND score_gen <> score_done_gen",
+			[targets]
+		)
+		expect(rows[0].n).toBe(targets.length)
+	})
+
+	it("prepareStanding leaves every flipped lyric recalculated and reputations refreshed", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(await lyric(await user()), [voter, await user(), await user()], 1)
+		}
+
+		await prepareStanding(db.env)
+
+		const dirty = await db.pool.query(
+			"SELECT COUNT(*)::int AS n FROM lyrics WHERE score_gen <> score_done_gen AND deleted_at IS NULL"
+		)
+		expect(dirty.rows[0].n).toBe(0)
+		const rep = await db.pool.query("SELECT reputation FROM users WHERE id = $1", [voter])
+		expect(Number(rep.rows[0].reputation)).toBeGreaterThan(config.reputation.default)
 	})
 
 	it("leaves an unchanged standing alone and reports no flip", async () => {

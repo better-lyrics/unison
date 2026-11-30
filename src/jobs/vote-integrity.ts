@@ -1,6 +1,7 @@
 import { settleBans } from "@/db/ban-settlements"
 import { revokeConfidenceXpForLyrics } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
+import { lapseUnqualifiedCases } from "@/db/flags"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForSubmitter } from "@/db/lyrics"
 import { updateReputations } from "@/db/reputation"
@@ -66,12 +67,22 @@ export async function runVoteIntegrity(
 	}
 	const swept = await sweepLoyalLyrics(env)
 	const bans = await settleBans(env)
-	if (settled === 0 && swept === 0 && resynced === 0 && bans === 0) return result
+	const lapsed = recorded.length === 0 ? 0 : await lapseAfterDiscounts(env)
+	if (settled === 0 && swept === 0 && resynced === 0 && bans === 0 && lapsed === 0) return result
 
 	await evictFeedCaches(env)
 	await invalidateCuratorLeaderboardCache(env)
-	log.info("vote integrity", { ...result, settled, swept, resynced, bans })
+	log.info("vote integrity", { ...result, settled, swept, resynced, bans, lapsed })
 	return result
+}
+
+async function lapseAfterDiscounts(env: Env): Promise<number> {
+	try {
+		return (await lapseUnqualifiedCases(env)).length
+	} catch (err) {
+		log.error("report case lapse failed", { error: String(err) })
+		return 0
+	}
 }
 
 async function strikeRivals(env: Env, now: number, all?: boolean) {
