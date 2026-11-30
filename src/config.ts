@@ -265,6 +265,28 @@ export const config = {
 		rival: { launchedAt: 1794096000, minVotes: 2, share: 0.5 },
 		repeatPenalty: { reputation: 0.2, xp: -30 },
 		multiplier: { windowSec: 30 * 86400, one: 0.8, many: 0.6 },
+		cohort: {
+			schedule: "*/5 * * * *",
+			windowSec: 3600,
+			minKeys: 10,
+			machineGapSec: 27,
+			freshKeySec: 86400,
+			freshSubmitterSec: 7 * 86400,
+			submitterWindowSec: 3600,
+			evidenceCurators: 20,
+			evidenceLyrics: 50,
+			volumeAlert: { freshVotesPerHour: 300, quietSec: 3600 },
+			alertHistorySec: 86400,
+		},
+		clique: {
+			schedule: "50 5 * * *",
+			windowSec: 30 * 86400,
+			fanOutCap: 50,
+			minShared: 5,
+			minJaccard: 0.5,
+			minKeys: 3,
+			maxExactKeys: 200,
+		},
 	},
 
 	ranking: {

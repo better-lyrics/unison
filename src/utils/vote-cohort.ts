@@ -1,0 +1,197 @@
+import { config } from "@/config"
+
+export type CohortDirection = "up" | "down"
+export type CohortAction = "ban" | "discount" | "hold"
+
+export function cohortAction(key: {
+	direction: CohortDirection
+	exempt: boolean
+	medianGapSec: number | null
+}): CohortAction {
+	if (key.exempt) return "hold"
+	if (key.direction === "down") return "ban"
+	const machinePace =
+		key.medianGapSec !== null && key.medianGapSec < config.voteIntegrity.cohort.machineGapSec
+	return machinePace ? "ban" : "discount"
+}
+
+export function median(values: number[]): number | null {
+	if (values.length === 0) return null
+	const sorted = [...values].sort((a, b) => a - b)
+	const mid = Math.floor(sorted.length / 2)
+	return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+export interface EvidenceCurator {
+	userId: number
+	keys: number
+	lyrics: number
+}
+
+export interface CohortEvidence {
+	action: CohortAction | "clique"
+	direction: CohortDirection | null
+	windowStart: number
+	windowEnd: number
+	keyCount: number
+	heldCount: number
+	keyCreatedFrom: number | null
+	keyCreatedTo: number | null
+	votesPerKey: { median: number | null; max: number }
+	medianGapSec: number | null
+	directionShare: number | null
+	curatorCount: number
+	lyricCount: number
+	curators: EvidenceCurator[]
+	lyricIds: number[]
+	pairs?: { count: number; minShared: number; minJaccard: number }
+}
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`
+
+function span(seconds: number): string {
+	if (seconds < 120) return count(Math.round(seconds), "second")
+	if (seconds < 7200) return count(Math.round(seconds / 60), "minute")
+	if (seconds < 172800) return count(Math.round(seconds / 3600), "hour")
+	return count(Math.round(seconds / 86400), "day")
+}
+
+export function cohortNote(e: CohortEvidence): string {
+	const verb = e.direction === "down" ? "downvoted" : "upvoted"
+	const reach = `${count(e.lyricCount, "lyric")} by ${count(e.curatorCount, "curator")}`
+	const lines: string[] = []
+	if (e.action === "clique") {
+		lines.push(
+			`${count(e.keyCount, "key")} voted the same way on the same lyrics: ${reach} over ${span(e.windowEnd - e.windowStart)}.`
+		)
+		if (e.pairs) {
+			lines.push(
+				`Every pair shares at least ${count(e.pairs.minShared, "lyric")} (overlap at least ${Math.round(e.pairs.minJaccard * 100)}%).`
+			)
+		}
+		lines.push("They have no standing until the council decides.")
+		return lines.join(" ")
+	}
+	const acted = { ban: "Banned", discount: "Discounted", hold: "Held" }[e.action]
+	if (e.keyCount > 0) {
+		lines.push(`${acted} ${count(e.keyCount, "key")} that ${verb} ${reach} within an hour.`)
+	} else {
+		lines.push(`${count(e.heldCount, "key")} with standing ${verb} ${reach} within an hour.`)
+	}
+	if (e.keyCreatedFrom !== null && e.keyCreatedTo !== null) {
+		lines.push(`The keys were created within ${span(e.keyCreatedTo - e.keyCreatedFrom)}.`)
+	}
+	lines.push(`Votes per key: median ${e.votesPerKey.median ?? 0}, most ${e.votesPerKey.max}.`)
+	if (e.medianGapSec !== null) {
+		lines.push(`Median time between a key's votes: ${span(e.medianGapSec)}.`)
+	}
+	if (e.directionShare !== null) {
+		lines.push(
+			`${Math.round(e.directionShare * 100)}% of their votes in the hour were ${verb.slice(0, -1)}s.`
+		)
+	}
+	if (e.keyCount > 0 && e.heldCount > 0) {
+		lines.push(`${count(e.heldCount, "key")} with standing were left for the council.`)
+	}
+	return lines.join(" ")
+}
+
+function maximalCliques(adjacency: Map<number, Set<number>>, minSize: number): number[][] {
+	const found: number[][] = []
+	const expand = (r: number[], p: Set<number>, x: Set<number>) => {
+		if (p.size === 0 && x.size === 0) {
+			if (r.length >= minSize) found.push(r)
+			return
+		}
+		let pivot = -1
+		let best = -1
+		for (const u of [...p, ...x]) {
+			const degree = [...p].filter((v) => adjacency.get(u)?.has(v)).length
+			if (degree > best) {
+				best = degree
+				pivot = u
+			}
+		}
+		for (const v of [...p].filter((v) => !adjacency.get(pivot)?.has(v))) {
+			const neighbours = adjacency.get(v) ?? new Set<number>()
+			expand(
+				[...r, v],
+				new Set([...p].filter((w) => neighbours.has(w))),
+				new Set([...x].filter((w) => neighbours.has(w)))
+			)
+			p.delete(v)
+			x.add(v)
+		}
+	}
+	expand([], new Set(adjacency.keys()), new Set())
+	return found
+}
+
+function components(adjacency: Map<number, Set<number>>): number[][] {
+	const seen = new Set<number>()
+	const out: number[][] = []
+	for (const start of adjacency.keys()) {
+		if (seen.has(start)) continue
+		const stack = [start]
+		const component: number[] = []
+		seen.add(start)
+		while (stack.length > 0) {
+			const node = stack.pop() as number
+			component.push(node)
+			for (const next of adjacency.get(node) ?? []) {
+				if (!seen.has(next)) {
+					seen.add(next)
+					stack.push(next)
+				}
+			}
+		}
+		out.push(component)
+	}
+	return out
+}
+
+function mergeOverlapping(cliques: number[][]): Set<number>[] {
+	const groups: Set<number>[] = []
+	for (const clique of cliques) {
+		const overlapping = groups.filter((g) => clique.some((k) => g.has(k)))
+		const merged = new Set(clique)
+		for (const g of overlapping) {
+			for (const k of g) merged.add(k)
+			groups.splice(groups.indexOf(g), 1)
+		}
+		groups.push(merged)
+	}
+	return groups
+}
+
+export function cliqueGroups(
+	pairs: [number, number][],
+	minSize: number,
+	maxExactKeys = config.voteIntegrity.clique.maxExactKeys
+): number[][] {
+	const adjacency = new Map<number, Set<number>>()
+	const link = (a: number, b: number) => {
+		const set = adjacency.get(a) ?? new Set<number>()
+		set.add(b)
+		adjacency.set(a, set)
+	}
+	for (const [a, b] of pairs) {
+		link(a, b)
+		link(b, a)
+	}
+	const groups: Set<number>[] = []
+	for (const component of components(adjacency)) {
+		if (component.length < minSize) continue
+		if (component.length > maxExactKeys) {
+			// Exact search is exponential; a component this large and this dense is one farm.
+			groups.push(new Set(component.filter((k) => (adjacency.get(k)?.size ?? 0) >= minSize - 1)))
+			continue
+		}
+		const local = new Map(component.map((k) => [k, adjacency.get(k) ?? new Set<number>()]))
+		groups.push(...mergeOverlapping(maximalCliques(local, minSize)))
+	}
+	return groups
+		.filter((g) => g.size >= minSize)
+		.map((g) => [...g].sort((a, b) => a - b))
+		.sort((a, b) => a[0] - b[0])
+}

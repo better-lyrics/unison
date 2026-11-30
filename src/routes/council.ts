@@ -12,6 +12,7 @@ import { listCouncilEdits } from "@/db/council-edits"
 import {
 	type CouncilEventKind,
 	FLAG_DECISION_KINDS,
+	STRIKE_EVENT_KINDS,
 	listCouncilEvents,
 	parseEventsCursor,
 } from "@/db/council-events"
@@ -56,7 +57,7 @@ const EVENT_GROUPS: Record<string, CouncilEventKind[]> = {
 	edits: ["edit_approve", "edit_reject", "metadata_propose", "metadata_approve", "metadata_reject"],
 	membership: ["member_add", "member_remove", "applicant_approve", "applicant_reject"],
 	flags: FLAG_DECISION_KINDS,
-	strikes: ["vote_strike", "vote_strike_undo"],
+	strikes: [...STRIKE_EVENT_KINDS, "vote_strike_undo", "vote_held_ban"],
 }
 
 function parseOpinionBody(

@@ -1,0 +1,318 @@
+import { COMMUNITY_KEY_ID, config } from "@/config"
+import { exemptFromAutoAction } from "@/db/standing"
+import type { Env } from "@/types"
+import type { CohortDirection, EvidenceCurator } from "@/utils/vote-cohort"
+
+export interface CohortMember {
+	userId: number
+	keyId: string
+	direction: CohortDirection
+	keyCreatedAt: number
+	exempt: boolean
+	discounted: boolean
+	votes: number
+	directionVotes: number
+	medianGapSec: number | null
+	topSubmitterId: number
+	lastVoteAt: number
+}
+
+export async function findCohortMembers(env: Env, now: number): Promise<CohortMember[]> {
+	const { windowSec, minKeys, freshKeySec, freshSubmitterSec, submitterWindowSec } =
+		config.voteIntegrity.cohort
+	const res = await env.DB.prepare(`
+		WITH live AS (
+			SELECT v.user_id, v.lyrics_id, v.vote, v.created_at, l.submitter_id AS sid
+			FROM votes v
+			JOIN lyrics l ON l.id = v.lyrics_id
+			JOIN users u ON u.id = v.user_id
+			WHERE v.created_at >= ?::int AND v.created_at <= ?::int AND v.is_self_vote = 0
+				AND l.submitter_id IS NOT NULL AND l.deleted_at IS NULL AND u.banned_at IS NULL
+		),
+		fresh_submitters AS (
+			SELECT id, created_at / ?::int AS bucket FROM users
+			WHERE id IN (SELECT sid FROM live) AND created_at >= ?::int AND key_id <> ?
+		),
+		grouped AS (
+			SELECT 'c' || live.sid AS gkey, live.vote, live.user_id, live.sid FROM live
+			UNION ALL
+			SELECT 'w' || f.bucket, live.vote, live.user_id, live.sid
+			FROM live
+			JOIN fresh_submitters f ON f.id = live.sid
+			JOIN users k ON k.id = live.user_id
+			WHERE live.vote = 1 AND k.created_at >= ?::int
+		),
+		cohorts AS (
+			SELECT gkey, vote FROM grouped GROUP BY gkey, vote
+			HAVING COUNT(DISTINCT user_id) >= ?::int AND (gkey LIKE 'c%' OR COUNT(DISTINCT sid) >= 2)
+		),
+		members AS (
+			SELECT DISTINCT g.user_id, g.vote
+			FROM grouped g JOIN cohorts c ON c.gkey = g.gkey AND c.vote = g.vote
+		),
+		member_votes AS (
+			SELECT live.* FROM live WHERE user_id IN (SELECT user_id FROM members)
+		),
+		pace AS (
+			SELECT user_id, percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS median_gap
+			FROM (
+				SELECT user_id,
+					created_at - LAG(created_at) OVER (PARTITION BY user_id ORDER BY created_at) AS gap
+				FROM member_votes
+			) g
+			WHERE gap IS NOT NULL
+			GROUP BY user_id
+		),
+		tallies AS (
+			SELECT user_id, COUNT(*) AS votes, COUNT(*) FILTER (WHERE vote = 1) AS up,
+				MAX(created_at) AS last_vote
+			FROM member_votes GROUP BY user_id
+		),
+		top_submitter AS (
+			SELECT DISTINCT ON (user_id, vote) user_id, vote, sid
+			FROM member_votes
+			GROUP BY user_id, vote, sid
+			ORDER BY user_id, vote, COUNT(*) DESC, sid
+		)
+		SELECT m.user_id, m.vote, u.key_id, u.created_at, ${exemptFromAutoAction("u")} AS exempt,
+			u.votes_discounted_at IS NOT NULL AS discounted, t.votes, t.up, t.last_vote,
+			p.median_gap, ts.sid
+		FROM members m
+		JOIN users u ON u.id = m.user_id
+		JOIN tallies t ON t.user_id = m.user_id
+		JOIN top_submitter ts ON ts.user_id = m.user_id AND ts.vote = m.vote
+		LEFT JOIN pace p ON p.user_id = m.user_id
+		ORDER BY m.user_id, m.vote
+	`)
+		.bind(
+			now - windowSec,
+			now,
+			submitterWindowSec,
+			now - freshSubmitterSec,
+			COMMUNITY_KEY_ID,
+			now - freshKeySec,
+			minKeys
+		)
+		.all<{
+			user_id: number
+			vote: number
+			key_id: string
+			created_at: number
+			exempt: boolean
+			discounted: boolean
+			votes: number | string
+			up: number | string
+			last_vote: number
+			median_gap: number | string | null
+			sid: number
+		}>()
+	return res.results.map((r) => {
+		const votes = Number(r.votes)
+		const up = Number(r.up)
+		return {
+			userId: r.user_id,
+			keyId: r.key_id,
+			direction: r.vote === 1 ? "up" : "down",
+			keyCreatedAt: r.created_at,
+			exempt: r.exempt,
+			discounted: r.discounted,
+			votes,
+			directionVotes: r.vote === 1 ? up : votes - up,
+			medianGapSec: r.median_gap === null ? null : Number(r.median_gap),
+			topSubmitterId: r.sid,
+			lastVoteAt: r.last_vote,
+		}
+	})
+}
+
+export interface CohortTargets {
+	curatorCount: number
+	lyricCount: number
+	curators: EvidenceCurator[]
+	lyricIds: number[]
+}
+
+export async function cohortTargets(
+	env: Env,
+	keyIds: number[],
+	opts: { since: number; until: number; vote: 1 | -1 | null; minKeysPerLyric?: number }
+): Promise<CohortTargets> {
+	const { evidenceCurators, evidenceLyrics } = config.voteIntegrity.cohort
+	const res = await env.DB.prepare(`
+		WITH hits AS (
+			SELECT v.lyrics_id, l.submitter_id AS sid, v.user_id
+			FROM votes v JOIN lyrics l ON l.id = v.lyrics_id
+			WHERE v.user_id = ANY(?::int[]) AND v.created_at >= ?::int AND v.created_at <= ?::int
+				AND v.is_self_vote = 0 AND l.submitter_id IS NOT NULL
+				AND (?::int IS NULL OR v.vote = ?::int)
+		),
+		lyric_hits AS (
+			SELECT lyrics_id, sid, COUNT(DISTINCT user_id) AS keys FROM hits
+			GROUP BY lyrics_id, sid HAVING COUNT(DISTINCT user_id) >= ?::int
+		),
+		curator_hits AS (
+			SELECT h.sid, COUNT(DISTINCT h.user_id) AS keys, COUNT(DISTINCT h.lyrics_id) AS lyrics
+			FROM hits h JOIN lyric_hits lh ON lh.lyrics_id = h.lyrics_id
+			GROUP BY h.sid
+		)
+		SELECT
+			(SELECT COUNT(*) FROM curator_hits) AS curator_count,
+			(SELECT COUNT(*) FROM lyric_hits) AS lyric_count,
+			COALESCE((SELECT json_agg(json_build_object('userId', sid, 'keys', keys, 'lyrics', lyrics))
+				FROM (SELECT * FROM curator_hits ORDER BY keys DESC, lyrics DESC, sid LIMIT ?::int) c),
+				'[]'::json) AS curators,
+			COALESCE((SELECT array_agg(lyrics_id) FROM (
+				SELECT lyrics_id FROM lyric_hits ORDER BY keys DESC, lyrics_id LIMIT ?::int) t),
+				'{}') AS lyric_ids
+	`)
+		.bind(
+			keyIds,
+			opts.since,
+			opts.until,
+			opts.vote,
+			opts.vote,
+			opts.minKeysPerLyric ?? 1,
+			evidenceCurators,
+			evidenceLyrics
+		)
+		.first<{
+			curator_count: number | string
+			lyric_count: number | string
+			curators: { userId: number; keys: number | string; lyrics: number | string }[]
+			lyric_ids: number[]
+		}>()
+	return {
+		curatorCount: Number(res?.curator_count ?? 0),
+		lyricCount: Number(res?.lyric_count ?? 0),
+		curators: (res?.curators ?? []).map((c) => ({
+			userId: c.userId,
+			keys: Number(c.keys),
+			lyrics: Number(c.lyrics),
+		})),
+		lyricIds: res?.lyric_ids ?? [],
+	}
+}
+
+export async function freshKeyVotes(env: Env, now: number): Promise<number> {
+	const { windowSec, freshKeySec } = config.voteIntegrity.cohort
+	const row = await env.DB.prepare(
+		`SELECT COUNT(*) AS n FROM votes v JOIN users u ON u.id = v.user_id
+		WHERE v.created_at >= ?::int AND v.created_at <= ?::int AND u.created_at >= v.created_at - ?::int`
+	)
+		.bind(now - windowSec, now, freshKeySec)
+		.first<{ n: number | string }>()
+	return Number(row?.n ?? 0)
+}
+
+export interface CliquePair {
+	a: number
+	b: number
+	shared: number
+	jaccard: number
+}
+
+export async function findCliquePairs(env: Env, now: number): Promise<CliquePair[]> {
+	const { windowSec, fanOutCap, minShared, minJaccard } = config.voteIntegrity.clique
+	const res = await env.DB.prepare(`
+		WITH eligible AS (
+			SELECT v.user_id, v.lyrics_id, v.vote
+			FROM votes v
+			JOIN users u ON u.id = v.user_id
+			JOIN lyrics l ON l.id = v.lyrics_id
+			WHERE v.created_at >= ?::int AND v.is_self_vote = 0 AND l.deleted_at IS NULL
+				AND u.banned_at IS NULL AND u.votes_discounted_at IS NULL AND u.key_id <> ?
+				AND u.id NOT IN (SELECT user_id FROM committee_members)
+		),
+		narrow AS (
+			SELECT lyrics_id FROM eligible GROUP BY lyrics_id HAVING COUNT(*) <= ?::int
+		),
+		targets AS (
+			SELECT e.* FROM eligible e JOIN narrow n ON n.lyrics_id = e.lyrics_id
+		),
+		sizes AS (
+			SELECT user_id, COUNT(*) AS n FROM targets GROUP BY user_id HAVING COUNT(*) >= ?::int
+		),
+		pairs AS (
+			SELECT a.user_id AS a, b.user_id AS b, COUNT(*) AS shared
+			FROM targets a
+			JOIN targets b ON b.lyrics_id = a.lyrics_id AND b.vote = a.vote AND b.user_id > a.user_id
+			WHERE a.user_id IN (SELECT user_id FROM sizes) AND b.user_id IN (SELECT user_id FROM sizes)
+			GROUP BY a.user_id, b.user_id
+			HAVING COUNT(*) >= ?::int
+		)
+		SELECT p.a, p.b, p.shared, p.shared::float8 / (sa.n + sb.n - p.shared) AS jaccard
+		FROM pairs p
+		JOIN sizes sa ON sa.user_id = p.a
+		JOIN sizes sb ON sb.user_id = p.b
+		WHERE p.shared::float8 / (sa.n + sb.n - p.shared) >= ?::float8
+		ORDER BY p.a, p.b
+	`)
+		.bind(now - windowSec, COMMUNITY_KEY_ID, fanOutCap, minShared, minShared, minJaccard)
+		.all<{ a: number; b: number; shared: number | string; jaccard: number }>()
+	return res.results.map((r) => ({
+		a: r.a,
+		b: r.b,
+		shared: Number(r.shared),
+		jaccard: Number(r.jaccard),
+	}))
+}
+
+export async function heldInOpenClique(env: Env, userIds: number[]): Promise<Set<number>> {
+	const res = await env.DB.prepare(
+		`SELECT DISTINCT h.user_id FROM vote_strike_holds h
+		JOIN vote_strikes s ON s.id = h.strike_id
+		WHERE h.user_id = ANY(?::int[]) AND s.kind = 'clique' AND s.undone_at IS NULL`
+	)
+		.bind(userIds)
+		.all<{ user_id: number }>()
+	return new Set(res.results.map((r) => r.user_id))
+}
+
+export interface CohortAlert {
+	id: number
+	kind: "cohort" | "clique"
+	submitterKeyId: string
+	detectedAt: number
+	keyCount: number
+	undone: boolean
+	note: string
+	evidence: unknown
+}
+
+export async function listCohortAlerts(env: Env, since: number): Promise<CohortAlert[]> {
+	const res = await env.DB.prepare(
+		`SELECT s.id, s.kind, u.key_id, s.detected_at, s.key_count, s.undone_at IS NOT NULL AS undone,
+			s.evidence, e.note
+		FROM vote_strikes s
+		JOIN users u ON u.id = s.submitter_id
+		LEFT JOIN LATERAL (
+			SELECT note FROM council_events ce
+			WHERE ce.ref_id = s.id AND ce.kind IN ('vote_strike', 'vote_cohort', 'vote_clique')
+			ORDER BY ce.id LIMIT 1
+		) e ON TRUE
+		WHERE s.kind IN ('cohort', 'clique') AND s.detected_at >= ?::int
+		ORDER BY s.detected_at DESC, s.id DESC
+		LIMIT 100`
+	)
+		.bind(since)
+		.all<{
+			id: number
+			kind: "cohort" | "clique"
+			key_id: string
+			detected_at: number
+			key_count: number
+			undone: boolean
+			evidence: unknown
+			note: string | null
+		}>()
+	return res.results.map((r) => ({
+		id: r.id,
+		kind: r.kind,
+		submitterKeyId: r.key_id,
+		detectedAt: r.detected_at,
+		keyCount: r.key_count,
+		undone: r.undone,
+		note: r.note ?? "",
+		evidence: r.evidence,
+	}))
+}
