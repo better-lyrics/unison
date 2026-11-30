@@ -95,7 +95,7 @@ async function sweepLoyalLyrics(env: Env): Promise<number> {
 	const recalculated: { lyricsId: number; submitterId: number | null }[] = []
 	for (const lyric of await staleLoyalLyrics(env)) {
 		try {
-			await recalculateScore(env, lyric.id)
+			await recalculateScore(env, lyric.id, { waitForLock: true })
 			recalculated.push({ lyricsId: lyric.id, submitterId: lyric.submitterId })
 		} catch (err) {
 			log.error("loyal sweep recalculation failed", { lyricsId: lyric.id, error: String(err) })
@@ -114,7 +114,7 @@ async function settleStrike(env: Env, strike: UnsettledStrike, now: number): Pro
 
 async function refreshVotedLyrics(env: Env, submitterId: number, keyIds: number[]): Promise<void> {
 	const lyricsIds = await lyricsVotedByKeys(env, keyIds)
-	for (const id of lyricsIds) await recalculateScore(env, id)
+	for (const id of lyricsIds) await recalculateScore(env, id, { waitForLock: true })
 	const scope = new Set([submitterId, ...keyIds, ...(await votersOn(env, lyricsIds))])
 	await updateReputations(env, [...scope])
 }

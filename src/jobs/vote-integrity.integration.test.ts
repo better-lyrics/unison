@@ -6,7 +6,7 @@ import { deboost } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
 import { lyricsVotedByKeys } from "@/db/vote-strikes"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
-import { recalculateScore } from "@/jobs/score-updater"
+import { SCORE_LOCK_NAMESPACE, recalculateScore } from "@/jobs/score-updater"
 import {
 	backfillRivalStrikes,
 	backfillVoteIntegrity,
@@ -370,6 +370,30 @@ describeIntegration("runVoteIntegrity", () => {
 
 		expect(await snapshot()).toEqual(before)
 		expect(db.cache.store.has(CURATOR_LEADERBOARD_CACHE_KEY)).toBe(true)
+	})
+
+	it("regression: settling waits for a busy recalc so the strike still revokes confidence xp", async () => {
+		const f = await voravit()
+		const busy = f.targets[0]
+		const holder = await db.pool.connect()
+		try {
+			await holder.query("BEGIN")
+			await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [SCORE_LOCK_NAMESPACE, busy])
+			const run = runVoteIntegrity(db.env, NOW)
+			await new Promise((r) => setTimeout(r, 300))
+			await holder.query("COMMIT")
+			await run
+		} finally {
+			holder.release()
+		}
+
+		const [row] = await scores([busy])
+		expect(row.confidence).toBe("low")
+		const kept = await db.pool.query(
+			"SELECT 1 FROM contribution_events WHERE user_id = $1 AND ref_id = $2 AND kind = 'reached-medium'",
+			[f.submitter, busy]
+		)
+		expect(kept.rowCount).toBe(0)
 	})
 
 	describe("edge cases", () => {

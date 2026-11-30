@@ -623,11 +623,11 @@ describe("recomputeAllScores", () => {
 	it("recalculates every live lyric that has votes", async () => {
 		const { db, calls } = createMockDB([
 			[{ lyrics_id: 1 }, { lyrics_id: 2 }],
-			...locked,
+			{ id: 1 },
 			{ video_id: "v1" },
 			[{ vote: 1, reputation: 1.0, avg_vote: 0.2, is_self_vote: 0 }],
-			{ score_dirty: false },
-			...locked,
+			{ stale: false },
+			{ id: 2 },
 			{ video_id: "v2" },
 			[{ vote: -1, reputation: 1.0, avg_vote: -0.1, is_self_vote: 0 }],
 		])

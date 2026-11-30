@@ -37,25 +37,28 @@ interface LyricsScoreUpdate {
 }
 
 export const SCORE_LOCK_NAMESPACE = 5301
-const MAX_RECALC_PASSES = 5
+const MAX_RECALC_PASSES = 50
 
 interface RecalcPass {
 	videoId: string
 	submitterId: number | null
 	update: LyricsScoreUpdate
+	gen: string
 }
 
 export async function recalculateScore(
 	env: Env,
 	lyricsId: number,
-	opts: { waitForLock?: boolean } = {}
+	opts: { waitForLock?: boolean; marked?: boolean } = {}
 ): Promise<void> {
-	const marked = await env.DB.prepare(
-		"UPDATE lyrics SET score_dirty = TRUE WHERE id = ? AND deleted_at IS NULL RETURNING id"
-	)
-		.bind(lyricsId)
-		.first<{ id: number }>()
-	if (!marked) return
+	if (!opts.marked) {
+		const marked = await env.DB.prepare(
+			"UPDATE lyrics SET score_gen = score_gen + 1 WHERE id = ? AND deleted_at IS NULL RETURNING id"
+		)
+			.bind(lyricsId)
+			.first<{ id: number }>()
+		if (!marked) return
+	}
 
 	let last: RecalcPass | null = null
 	for (let pass = 0; pass < MAX_RECALC_PASSES; pass++) {
@@ -64,10 +67,12 @@ export async function recalculateScore(
 		)
 		if (result === "locked" || result === null) break
 		last = result
-		const dirty = await env.DB.prepare("SELECT score_dirty FROM lyrics WHERE id = ?")
-			.bind(lyricsId)
-			.first<{ score_dirty: boolean }>()
-		if (!dirty?.score_dirty) break
+		const stale = await env.DB.prepare(
+			"SELECT score_gen > ?::bigint AS stale FROM lyrics WHERE id = ? AND deleted_at IS NULL"
+		)
+			.bind(result.gen, lyricsId)
+			.first<{ stale: boolean }>()
+		if (!stale?.stale) break
 	}
 	if (!last) return
 
@@ -90,11 +95,11 @@ async function recalcPass(
 	else if (!(await tryAdvisoryXactLock(env.DB, SCORE_LOCK_NAMESPACE, lyricsId))) return "locked"
 
 	const row = await env.DB.prepare(
-		`UPDATE lyrics l SET score_dirty = FALSE WHERE l.id = ? AND l.deleted_at IS NULL
-		RETURNING video_id, submitter_id, ${LOYAL_ONLY_EXPR_JOINED} AS loyal_only`
+		`SELECT l.score_gen::text AS gen, l.video_id, l.submitter_id, ${LOYAL_ONLY_EXPR_JOINED} AS loyal_only
+		FROM lyrics l WHERE l.id = ? AND l.deleted_at IS NULL`
 	)
 		.bind(lyricsId)
-		.first<{ video_id: string; submitter_id: number | null; loyal_only: boolean }>()
+		.first<{ gen: string; video_id: string; submitter_id: number | null; loyal_only: boolean }>()
 	if (!row) return null
 
 	const votes = await env.DB.prepare(`
@@ -122,6 +127,7 @@ async function recalcPass(
 			diversity_bonus = ?,
 			confidence = ?,
 			loyal_only = ?,
+			score_done_gen = ?::bigint,
 			score_updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER
 		WHERE id = ?
 	`)
@@ -134,12 +140,13 @@ async function recalcPass(
 			update.diversity_bonus,
 			update.confidence,
 			loyalOnly,
+			row.gen,
 			update.id
 		)
 		.run()
 	await syncVoteHiddenSince(env, lyricsId)
 
-	return { videoId: row.video_id, submitterId: row.submitter_id, update }
+	return { videoId: row.video_id, submitterId: row.submitter_id, update, gen: row.gen }
 }
 
 export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<void> {
@@ -178,14 +185,14 @@ export async function updateScores(
 		WHERE v.created_at > (EXTRACT(EPOCH FROM NOW())::INTEGER - 21600)
 			AND l.deleted_at IS NULL
 		UNION
-		SELECT id FROM lyrics WHERE score_dirty AND deleted_at IS NULL
+		SELECT id FROM lyrics WHERE score_gen <> score_done_gen AND deleted_at IS NULL
 	`).all<{ lyrics_id: number }>()
 
 	const staleIds = (staleLyrics.results || []).map((r) => r.lyrics_id)
 
 	let updated = 0
 	for (const lyrics_id of staleIds) {
-		await recalculateScore(env, lyrics_id)
+		await recalculateScore(env, lyrics_id, { waitForLock: true })
 		updated++
 	}
 
@@ -241,12 +248,15 @@ async function evaluateAffectedBadges(env: Env, staleIds: number[]): Promise<Use
 
 export async function recomputeAllScores(env: Env): Promise<{ updated: number }> {
 	const rows = await env.DB.prepare(
-		"SELECT id AS lyrics_id FROM lyrics WHERE deleted_at IS NULL AND vote_count > 0"
+		`SELECT id AS lyrics_id FROM lyrics l
+		WHERE l.deleted_at IS NULL
+			AND (l.vote_count > 0 OR l.score_gen <> l.score_done_gen
+				OR EXISTS (SELECT 1 FROM votes v WHERE v.lyrics_id = l.id))`
 	).all<{ lyrics_id: number }>()
 
 	let updated = 0
 	for (const { lyrics_id } of rows.results || []) {
-		await recalculateScore(env, lyrics_id)
+		await recalculateScore(env, lyrics_id, { waitForLock: true })
 		updated++
 	}
 

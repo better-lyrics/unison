@@ -656,7 +656,15 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			})
 		})
 
-		it("a recalc that loses the lock leaves the lyric dirty for the holder to rerun", async () => {
+		const isStale = async (lyricsId: number): Promise<boolean> =>
+			(
+				await one<{ stale: boolean }>(
+					"SELECT score_gen <> score_done_gen AS stale FROM lyrics WHERE id = $1",
+					[lyricsId]
+				)
+			).stale
+
+		it("a recalc that loses the lock leaves the lyric stale for the holder to rerun", async () => {
 			const submitter = await insertUser()
 			const lyricId = await insertLyric(submitter, "vidContended")
 			await upvote(lyricId, 1.0, 0)
@@ -671,11 +679,7 @@ describeIntegration("score-updater xp emission (integration)", () => {
 				await recalculateScore(env, lyricId)
 
 				expect(await countsOf(lyricId)).toMatchObject({ upvotes: 1, vote_count: 1 })
-				const dirty = await one<{ score_dirty: boolean }>(
-					"SELECT score_dirty FROM lyrics WHERE id = $1",
-					[lyricId]
-				)
-				expect(dirty.score_dirty).toBe(true)
+				expect(await isStale(lyricId)).toBe(true)
 				await holder.query("COMMIT")
 			} finally {
 				holder.release()
@@ -687,11 +691,39 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			await updateScores(env)
 
 			expect(await countsOf(lyricId)).toMatchObject({ upvotes: 2, vote_count: 2 })
-			const after = await one<{ score_dirty: boolean }>(
-				"SELECT score_dirty FROM lyrics WHERE id = $1",
-				[lyricId]
-			)
-			expect(after.score_dirty).toBe(false)
+			expect(await isStale(lyricId)).toBe(false)
+		})
+
+		it("a vote is not blocked while a recalc pass is computing", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidComputing")
+			await upvote(lyricId, 1.0, 0)
+			await recalculateScore(env, lyricId)
+			const voter = await insertUser()
+			const impatient = new Pool({ connectionString: url, options: "-c lock_timeout=300" })
+			const holder = await pool.connect()
+			try {
+				await holder.query("BEGIN")
+				await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [SCORE_LOCK_NAMESPACE, lyricId])
+				await holder.query("SELECT score_gen, video_id, submitter_id FROM lyrics WHERE id = $1", [
+					lyricId,
+				])
+				await holder.query("SELECT vote FROM votes WHERE lyrics_id = $1", [lyricId])
+
+				const result = await castVote({ ...env, DB: new D1Compat(impatient) }, lyricId, voter, 1)
+
+				expect(result).toEqual({ success: true, message: "Vote recorded" })
+				expect(await isStale(lyricId)).toBe(true)
+				await holder.query("COMMIT")
+			} finally {
+				holder.release()
+				await impatient.end()
+			}
+
+			await recalculateScore(env, lyricId)
+
+			expect(await countsOf(lyricId)).toMatchObject({ upvotes: 2, vote_count: 2 })
+			expect(await isStale(lyricId)).toBe(false)
 		})
 	})
 

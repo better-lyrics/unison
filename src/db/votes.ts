@@ -44,7 +44,7 @@ export async function castVote(
 			env.DB.prepare(
 				"UPDATE votes SET vote = ?, created_at = EXTRACT(EPOCH FROM NOW())::INTEGER WHERE lyrics_id = ? AND user_id = ?"
 			).bind(vote, lyricsId, userId),
-			touchLyric(env, lyricsId),
+			markScoreStale(env, lyricsId),
 		])
 
 		await invalidateCacheForLyric(env, lyricsId)
@@ -58,7 +58,7 @@ export async function castVote(
 		env.DB.prepare(
 			"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES (?, ?, ?, ?)"
 		).bind(lyricsId, userId, vote, isSelfVote),
-		touchLyric(env, lyricsId),
+		markScoreStale(env, lyricsId),
 	])
 
 	await invalidateCacheForLyric(env, lyricsId)
@@ -118,7 +118,7 @@ export async function removeVote(
 
 	await env.DB.batch([
 		env.DB.prepare("DELETE FROM votes WHERE lyrics_id = ? AND user_id = ?").bind(lyricsId, userId),
-		touchLyric(env, lyricsId),
+		markScoreStale(env, lyricsId),
 	])
 
 	await invalidateCacheForLyric(env, lyricsId)
@@ -128,14 +128,14 @@ export async function removeVote(
 	return { success: true, message: "Vote removed" }
 }
 
-function touchLyric(env: Env, lyricsId: number) {
+function markScoreStale(env: Env, lyricsId: number) {
 	return env.DB.prepare(
-		"UPDATE lyrics SET updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER WHERE id = ?"
+		"UPDATE lyrics SET updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER, score_gen = score_gen + 1 WHERE id = ?"
 	).bind(lyricsId)
 }
 
 async function recalculateAfterVote(env: Env, lyricsId: number): Promise<void> {
-	await recalculateScore(env, lyricsId).catch((err) =>
+	await recalculateScore(env, lyricsId, { marked: true }).catch((err) =>
 		log.error("vote recalculation failed", { lyricsId, error: String(err) })
 	)
 }

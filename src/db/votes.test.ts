@@ -272,7 +272,9 @@ describe("removeVote", () => {
 		await removeVote(env, 1, 42)
 
 		const updates = db.calls.filter((c) => c.sql.includes("UPDATE lyrics"))
-		expect(updates.map((c) => c.sql).join()).not.toMatch(/upvotes|downvotes|vote_count|score/)
+		expect(updates.map((c) => c.sql).join()).not.toMatch(
+			/\b(upvotes|downvotes|vote_count|score)\s*=/
+		)
 	})
 })
 
