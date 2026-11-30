@@ -612,7 +612,8 @@ export async function softDeleteLyrics(
 	lyricsId: number,
 	actingUserId: number,
 	role: "submitter" | "admin" | "system",
-	reason: string | null = null
+	reason: string | null = null,
+	opts: { deferReputation?: boolean } = {}
 ): Promise<SoftDeleteResult> {
 	const row = await env.DB.prepare(
 		`SELECT id, video_id, submitter_id, deleted_at,
@@ -638,7 +639,8 @@ export async function softDeleteLyrics(
 		return { deleted: false, reason: "forbidden" }
 	}
 
-	await env.DB.transaction(async (tx) => {
+	const penalised = await env.DB.transaction(async (tx) => {
+		let penalisedNow = false
 		await lockLyricCases(tx, lyricsId)
 		const flagged = (await closeOpenCasesForDeletedLyric(tx, lyricsId)).includes("reports")
 		const shouldPenalise =
@@ -662,7 +664,7 @@ export async function softDeleteLyrics(
 
 			if (flipped) {
 				await awardPenaltyXp({ ...env, DB: tx }, row.submitter_id, lyricsId)
-				await updateReputations({ ...env, DB: tx }, [row.submitter_id])
+				penalisedNow = true
 			}
 		}
 
@@ -677,8 +679,14 @@ export async function softDeleteLyrics(
 			)
 			.bind(actingUserId, role, reason, lyricsId)
 			.run()
+		return penalisedNow
 	})
 
+	if (penalised && !opts.deferReputation) {
+		await updateReputations(env, [row.submitter_id]).catch((err) =>
+			log.error("reputation refresh after delete failed", { lyricsId, error: String(err) })
+		)
+	}
 	await invalidateCacheAfterDelete(env, lyricsId)
 	log.info("lyrics deleted", { lyricsId, role, actingUserId, videoId: row.video_id })
 

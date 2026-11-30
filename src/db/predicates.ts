@@ -49,8 +49,6 @@ export const VOTE_HIDE_COUNT_RULE = `(
 	AND effective_score < ${autoHide.maxEffectiveScore}
 )`
 
-export const VOTE_HIDE_KEEP_RULE = `(vote_count > 0 AND downvotes >= ${autoHide.downvoteRatio} * vote_count)`
-
 const buildVoteHidePredicate = (prefix: string) =>
 	`(${prefix}vote_hidden_since IS NOT NULL OR ${prefix}council_hidden_at IS NOT NULL)`
 
@@ -104,6 +102,13 @@ export const RIVAL_DOWNVOTE_EXPR = `(v.vote = -1 AND EXISTS (
 ))`
 
 export const COUNTED_VOTE_PREDICATE = `(${COUNTED_VOTER_PREDICATE} AND NOT ${RIVAL_DOWNVOTE_EXPR})`
+
+export const VOTE_HIDE_KEEP_RULE = `COALESCE((
+	SELECT COUNT(*) >= 2 AND COUNT(*) FILTER (WHERE v.vote = -1) >= ${autoHide.downvoteRatio} * COUNT(*)
+	FROM votes v
+	JOIN users u ON u.id = v.user_id
+	WHERE v.lyrics_id = lyrics.id AND v.is_self_vote = 0 AND ${COUNTED_VOTE_PREDICATE}
+), FALSE)`
 
 const { loyalMinVotes, devotedShare } = config.voteIntegrity
 const loyalVoterExpr = `(

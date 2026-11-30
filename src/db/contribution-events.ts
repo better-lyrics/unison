@@ -188,7 +188,7 @@ export async function revokeStrikePenaltyXp(env: Env, strikeId: number): Promise
 export async function awardConsensusVotes(env: Env): Promise<void> {
 	await env.DB.prepare(`INSERT INTO contribution_events (user_id, delta, kind, ref_type, ref_id)
 		SELECT e.user_id, ?, 'consensus-vote', 'lyric', e.lyrics_id
-		FROM (${confirmedEarlyVotesSql({ current: true })}) e
+		FROM (${confirmedEarlyVotesSql()}) e
 		WHERE e.vote = e.verdict
 		ON CONFLICT (user_id, kind, ref_type, ref_id) DO NOTHING`)
 		.bind(config.gamification.xp.weights.consensusVote)

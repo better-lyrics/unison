@@ -18,7 +18,7 @@ import {
 	VOTE_HIDE_KEEP_RULE,
 } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
-import { refreshStanding, syncConsensusAt } from "@/db/standing"
+import { refreshStanding } from "@/db/standing"
 import { syncVoteCase, syncVoteCases } from "@/db/vote-cases"
 import { advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
@@ -168,7 +168,6 @@ async function recalcPass(
 			update.id
 		)
 		.run()
-	await syncConsensusAt(env, lyricsId)
 	await syncVoteHiddenSince(env, lyricsId)
 	if (typeof row.submitter_id === "number") {
 		await awardConfidenceXp(env, row.submitter_id, lyricsId, update.confidence)
@@ -325,7 +324,6 @@ async function applyStanding(env: Env): Promise<void> {
 }
 
 export async function prepareStanding(env: Env): Promise<void> {
-	await syncConsensusAt(env)
 	await applyStanding(env)
 	const dirty = await env.DB.prepare(`${DIRTY_LYRICS} ORDER BY id`).all<{ id: number }>()
 	for (const { id } of dirty.results) await recalculateScore(env, Number(id))

@@ -1479,7 +1479,7 @@ describe("softDeleteLyrics", () => {
 		expect(db.transactionCount).toBe(0)
 	})
 
-	it("rolls back the soft-delete when the penalty update throws", async () => {
+	it("rolls back the soft-delete when the penalty xp write throws", async () => {
 		const calls: Recorded[] = []
 		const state = { transactionCount: 0, committed: true }
 		const queue: unknown[] = [
@@ -1503,6 +1503,9 @@ describe("softDeleteLyrics", () => {
 						return {
 							async first<T>(): Promise<T | null> {
 								calls.push({ sql, params: args })
+								if (sql.includes("INSERT INTO contribution_events")) {
+									throw new Error("simulated failure")
+								}
 								return (queue.shift() as T) ?? null
 							},
 							async all<T>(): Promise<{ results: T[] }> {
@@ -1511,9 +1514,6 @@ describe("softDeleteLyrics", () => {
 							},
 							async run(): Promise<void> {
 								calls.push({ sql, params: args })
-								if (isReputationRefresh(sql)) {
-									throw new Error("simulated failure")
-								}
 							},
 						}
 					},

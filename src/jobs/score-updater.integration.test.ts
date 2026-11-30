@@ -96,6 +96,8 @@ describeIntegration("score-updater xp emission (integration)", () => {
 		await pool.query("DELETE FROM reports")
 		await pool.query("DELETE FROM lyrics")
 		await wipeCouncilTables(pool)
+		await pool.query("UPDATE users SET vote_strike_id = NULL WHERE vote_strike_id IS NOT NULL")
+		await pool.query("DELETE FROM vote_strikes")
 		await pool.query("DELETE FROM users")
 		await pool.query("DELETE FROM public_keys")
 	}
@@ -194,10 +196,9 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			const honest = await voteFrom(lyricId, 1)
 			const sock = await voteFrom(lyricId, 1)
 			await discount(sock)
-			await pool.query(
-				"UPDATE lyrics SET effective_score = 0.9, vote_count = 3, consensus_at = 2000000000, consensus_sign = 1 WHERE id = $1",
-				[lyricId]
-			)
+			await pool.query("UPDATE lyrics SET effective_score = 0.9, vote_count = 3 WHERE id = $1", [
+				lyricId,
+			])
 			await seedVerdictConfirmer(pool, lyricId, 1)
 
 			await awardConsensusVotes(env)
@@ -468,13 +469,11 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			effectiveScore: number,
 			voteCount: number
 		): Promise<void> {
-			await pool.query(
-				`UPDATE lyrics SET effective_score = $1, vote_count = $2,
-					consensus_at = CASE WHEN ABS($1::float8) > 0.5 AND $2::int >= 3 THEN 2000000000 END,
-					consensus_sign = CASE WHEN ABS($1::float8) > 0.5 AND $2::int >= 3 THEN SIGN($1::float8)::int END
-				WHERE id = $3`,
-				[effectiveScore, voteCount, lyricId]
-			)
+			await pool.query("UPDATE lyrics SET effective_score = $1, vote_count = $2 WHERE id = $3", [
+				effectiveScore,
+				voteCount,
+				lyricId,
+			])
 			if (Math.abs(effectiveScore) > 0.5 && voteCount >= 3) {
 				await seedVerdictConfirmer(pool, lyricId, effectiveScore > 0 ? 1 : -1)
 			}
@@ -938,6 +937,21 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			await recalculateScore(env, lyricId)
 
 			expect(await hiddenSince(lyricId)).toBeGreaterThan(longAgo)
+		})
+
+		it("regression: a hide held up only by the submitter's own downvote ends", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidSelfHide")
+			await pool.query(
+				"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES ($1,$2,-1,1)",
+				[lyricId, submitter]
+			)
+			await downvote(lyricId, 1.0, 0)
+			await pool.query("UPDATE lyrics SET vote_hidden_since = 1700000000 WHERE id = $1", [lyricId])
+
+			await recalculateScore(env, lyricId)
+
+			expect(await hiddenSince(lyricId)).toBeNull()
 		})
 
 		it("keeps an existing hide while the downvote share holds, even without standing voters", async () => {

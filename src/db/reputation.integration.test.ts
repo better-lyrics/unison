@@ -21,10 +21,8 @@ describeIntegration("derived reputation (integration)", () => {
 	async function consensusLyric(submitterId: number, score: number): Promise<number> {
 		const { rows } = await db.pool.query<{ id: number }>(
 			`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format,
-				sync_type, submitter_id, effective_score, vote_count, consensus_at, consensus_sign)
-			 VALUES ($1, 'Song', 'Artist', 180, 'song', 'artist', 'gz', 'lrc', 'linesync', $2, $3, 3,
-				CASE WHEN ABS($3::float8) > 0.5 THEN 2000000000 END,
-				CASE WHEN ABS($3::float8) > 0.5 THEN SIGN($3::float8)::int END)
+				sync_type, submitter_id, effective_score, vote_count)
+			 VALUES ($1, 'Song', 'Artist', 180, 'song', 'artist', 'gz', 'lrc', 'linesync', $2, $3, 3)
 			 RETURNING id`,
 			[`REPVID${String(++seq).padStart(5, "0")}`, submitterId, score]
 		)

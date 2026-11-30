@@ -40,7 +40,7 @@ describe("updateReputations", () => {
 		const { env, calls } = createMockEnv()
 		await updateReputations(env)
 		const sql = calls[0].sql
-		expect(sql).toContain(confirmedEarlyVotesSql({ current: true }))
+		expect(sql).toContain(confirmedEarlyVotesSql())
 		expect(sql).toMatch(/UPDATE\s+users/i)
 		expect(sql).toMatch(/GREATEST\(.+LEAST\(/i)
 	})

@@ -1,5 +1,6 @@
 import { config } from "@/config"
-import { refreshStanding, syncConsensusAt } from "@/db/standing"
+import { setBannedMany } from "@/db/bans"
+import { refreshStanding } from "@/db/standing"
 import { castVote } from "@/db/votes"
 import { prepareStanding, recalculateScore, updateScores } from "@/jobs/score-updater"
 import {
@@ -69,27 +70,6 @@ describeIntegration("standing (integration)", () => {
 
 	beforeEach(async () => {
 		await wipeRevisionData(db)
-	})
-
-	it("records when a lyric first reaches consensus and never moves it", async () => {
-		const submitter = await user()
-		const target = await lyric(submitter)
-		const voters = [await user(), await user(), await user()]
-		await consensusOn(target, voters, 1)
-
-		const first = (
-			await db.pool.query("SELECT consensus_at, consensus_sign FROM lyrics WHERE id = $1", [target])
-		).rows[0]
-		expect(first.consensus_sign).toBe(1)
-		expect(first.consensus_at).toBeGreaterThan(T0)
-
-		for (let i = 0; i < 4; i++) await vote(target, await user(), -1, T0 + 100 + i)
-		await recalculateScore(db.env, target)
-		const later = await db.pool.query(
-			"SELECT consensus_at, consensus_sign FROM lyrics WHERE id = $1",
-			[target]
-		)
-		expect(later.rows[0]).toEqual(first)
 	})
 
 	it("an early voter who agreed across two submitters gains standing, a bandwagon voter does not", async () => {
@@ -229,6 +209,34 @@ describeIntegration("standing (integration)", () => {
 		expect(rows[0]).toEqual({ standing: 0, raised: 0, xp: 0, hidden: 0, cases: targets.length })
 	}, 60_000)
 
+	it("judges agreement by the lyric's current verdict, so a ban restores what a downvote burst took", async () => {
+		const honest = await user()
+		const targets = []
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [honest, await user(), await user()], 1)
+			targets.push(target)
+		}
+		await refreshStanding(db.env)
+		expect(await hasStanding(honest)).toBe(true)
+
+		const burst: string[] = []
+		for (let k = 0; k < 20; k++) {
+			const key = `burst-${++seq}`
+			const id = await seedUser(db, key)
+			burst.push(key)
+			for (const target of targets) await vote(target, id, -1, T0 + 9000 + k)
+		}
+		for (const target of targets) await recalculateScore(db.env, target)
+		await refreshStanding(db.env)
+		expect(await hasStanding(honest)).toBe(false)
+
+		await setBannedMany(db.env, burst, true)
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(honest)).toBe(true)
+	})
+
 	it("needs the agreeing early votes to span two submitters", async () => {
 		const submitter = await user()
 		const voter = await user()
@@ -361,28 +369,5 @@ describeIntegration("standing (integration)", () => {
 		)
 		expect(rows[0].first_cast_at).toBe(T0)
 		expect(rows[0].created_at).toBeGreaterThan(T0)
-	})
-
-	it("backfills consensus time from the earlyVoters-th counted vote", async () => {
-		const target = await lyric(await user())
-		const voters = []
-		for (let i = 0; i < 7; i++) voters.push(await user())
-		await consensusOn(target, voters, 1)
-		await db.pool.query(
-			"UPDATE lyrics SET consensus_at = NULL, consensus_sign = NULL WHERE id = $1",
-			[target]
-		)
-
-		await syncConsensusAt(db.env)
-		await syncConsensusAt(db.env)
-
-		const { rows } = await db.pool.query(
-			"SELECT consensus_at, consensus_sign FROM lyrics WHERE id = $1",
-			[target]
-		)
-		expect(rows[0]).toEqual({
-			consensus_at: T0 + config.standing.earlyVoters - 1,
-			consensus_sign: 1,
-		})
 	})
 })

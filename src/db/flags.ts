@@ -197,7 +197,8 @@ export async function castFlagVote(
 	opts: { reportsOnly?: boolean } = {}
 ): Promise<FlagVoteResult> {
 	if (!(await isCommittee(env, voterId))) return { ok: false, reason: "not_committee" }
-	return env.DB.transaction(async (tx): Promise<FlagVoteResult> => {
+	let penalised: number | null = null
+	const result = await env.DB.transaction(async (tx): Promise<FlagVoteResult> => {
 		const target = await tx
 			.prepare("SELECT lyrics_id FROM report_cases WHERE id = ?")
 			.bind(caseId)
@@ -273,15 +274,26 @@ export async function castFlagVote(
 				)
 				.bind(lyricsId)
 				.run()
-			if (flag.submitter_id !== null)
-				await updateReputations({ ...env, DB: tx }, [Number(flag.submitter_id)])
+			if (flag.submitter_id !== null) penalised = Number(flag.submitter_id)
 			return { ok: true, status: "hidden", lyricsId, ...tally }
 		}
 
 		await closeCase(tx, caseId, "removed")
-		await softDeleteLyrics({ ...env, DB: tx }, lyricsId, voterId, "admin", "council flag: removed")
+		await softDeleteLyrics(
+			{ ...env, DB: tx },
+			lyricsId,
+			voterId,
+			"admin",
+			"council flag: removed",
+			{
+				deferReputation: true,
+			}
+		)
+		if (flag.submitter_id !== null) penalised = Number(flag.submitter_id)
 		return { ok: true, status: "removed", lyricsId, ...tally }
 	})
+	if (penalised !== null) await updateReputations(env, [penalised])
+	return result
 }
 
 interface FlagRow {

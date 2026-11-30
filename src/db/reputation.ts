@@ -14,7 +14,7 @@ export async function updateReputations(env: Env, userIds?: number[]): Promise<v
 	await env.DB.prepare(`WITH consensus AS (
 			SELECT e.user_id,
 				SUM(CASE WHEN e.vote = e.verdict THEN 1 ELSE -1 END) AS net
-			FROM (${confirmedEarlyVotesSql({ lyricScope, current: true })}) e
+			FROM (${confirmedEarlyVotesSql({ lyricScope })}) e
 			WHERE TRUE ${scoped("e.user_id")}
 			GROUP BY e.user_id
 		),
