@@ -194,9 +194,10 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			const honest = await voteFrom(lyricId, 1)
 			const sock = await voteFrom(lyricId, 1)
 			await discount(sock)
-			await pool.query("UPDATE lyrics SET effective_score = 0.9, vote_count = 3 WHERE id = $1", [
-				lyricId,
-			])
+			await pool.query(
+				"UPDATE lyrics SET effective_score = 0.9, vote_count = 3, consensus_at = 2000000000, consensus_sign = 1 WHERE id = $1",
+				[lyricId]
+			)
 
 			await awardConsensusVotes(env)
 
@@ -331,7 +332,31 @@ describeIntegration("score-updater xp emission (integration)", () => {
 		})
 	})
 
-	describe("auto-hide penalty xp", () => {
+	async function standingDownvote(lyricsId: number): Promise<number> {
+		const voterId = await insertUser()
+		await pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [voterId])
+		await pool.query(
+			"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES ($1,$2,-1,0)",
+			[lyricsId, voterId]
+		)
+		return voterId
+	}
+
+	const hiddenSince = async (lyricsId: number): Promise<number | null> =>
+		(
+			await one<{ vote_hidden_since: number | null }>(
+				"SELECT vote_hidden_since FROM lyrics WHERE id = $1",
+				[lyricsId]
+			)
+		).vote_hidden_since
+
+	const reputationOf = async (userId: number): Promise<number> =>
+		Number(
+			(await one<{ reputation: number }>("SELECT reputation FROM users WHERE id = $1", [userId]))
+				.reputation
+		)
+
+	describe("vote-hide penalty", () => {
 		const isPenalized = async (lyricsId: number): Promise<boolean> =>
 			(
 				await one<{ reputation_penalized: boolean }>(
@@ -340,83 +365,82 @@ describeIntegration("score-updater xp emission (integration)", () => {
 				)
 			).reputation_penalized
 
-		const penaltyEvent = (submitterId: number): Promise<{ ref_type: string; ref_id: number }> =>
-			one<{ ref_type: string; ref_id: number }>(
-				"SELECT ref_type, ref_id::int AS ref_id FROM contribution_events WHERE user_id = $1 AND kind = 'penalized'",
-				[submitterId]
-			)
+		async function hiddenLyric(submitter: number | null, videoId: string, hiddenFor: number) {
+			const lyricId = await insertLyric(submitter, videoId)
+			await standingDownvote(lyricId)
+			await standingDownvote(lyricId)
+			await downvote(lyricId, 1.0, 0)
+			await recalculateScore(env, lyricId)
+			await pool.query("UPDATE lyrics SET vote_hidden_since = $2 WHERE id = $1", [
+				lyricId,
+				Math.floor(Date.now() / 1000) - hiddenFor,
+			])
+			return lyricId
+		}
 
-		const penaltyRows = (
-			submitterId: number
-		): Promise<{ ref_type: string; ref_id: number; delta: number }[]> =>
-			pool
-				.query(
-					"SELECT ref_type, ref_id::int AS ref_id, delta::int AS delta FROM contribution_events WHERE user_id = $1 AND kind = 'penalized' ORDER BY ref_id",
-					[submitterId]
-				)
-				.then((r) => r.rows)
-
-		it("deducts penalized xp once when a submission is auto-hidden", async () => {
+		it("costs reputation and xp once a lyric has been hidden for a day, without flagging it", async () => {
 			const submitter = await insertUser()
-			const lyricId = await insertLyric(submitter, "vidAutoHide")
-			await downvote(lyricId, 1.0, 0)
-			await downvote(lyricId, 1.0, 0)
-			await downvote(lyricId, 1.0, 0)
+			const lyricId = await hiddenLyric(submitter, "vidHideDay", 25 * 3600)
 
 			await updateScores(env)
+			await updateScores(env)
 
-			expect(await isPenalized(lyricId)).toBe(true)
+			expect(await isPenalized(lyricId)).toBe(false)
 			expect(await countEvents(submitter, "penalized")).toBe(1)
 			expect(await eventDelta(submitter, "penalized")).toBe(-30)
-			const ev = await penaltyEvent(submitter)
-			expect(ev.ref_type).toBe("lyric")
-			expect(ev.ref_id).toBe(lyricId)
-			expect(await getXp(env, submitter)).toBe(-30)
+			expect(await reputationOf(submitter)).toBeCloseTo(
+				config.reputation.default - config.moderation.autoHide.reputationPenalty
+			)
+		})
+
+		it("costs nothing while the hide is younger than a day", async () => {
+			const submitter = await insertUser()
+			await hiddenLyric(submitter, "vidHideFresh", 3600)
+
+			await updateScores(env)
+
+			expect(await countEvents(submitter, "penalized")).toBe(0)
+			expect(await reputationOf(submitter)).toBeCloseTo(config.reputation.default)
+		})
+
+		it("lifts the reputation and xp penalty when the hide ends", async () => {
+			const submitter = await insertUser()
+			const lyricId = await hiddenLyric(submitter, "vidHideLift", 25 * 3600)
+			await updateScores(env)
+			expect(await countEvents(submitter, "penalized")).toBe(1)
+
+			for (let i = 0; i < 3; i++) await upvote(lyricId, 1.0, 0)
+			await recalculateScore(env, lyricId)
+			expect(await hiddenSince(lyricId)).toBeNull()
+			await updateScores(env)
+
+			expect(await countEvents(submitter, "penalized")).toBe(0)
+			expect(await reputationOf(submitter)).toBeCloseTo(config.reputation.default)
+		})
+
+		it("keeps the penalty of a lyric removed by an admin after its hide ends", async () => {
+			const submitter = await insertUser()
+			const lyricId = await hiddenLyric(submitter, "vidHideAdmin", 25 * 3600)
+			await updateScores(env)
+			await pool.query(
+				"UPDATE lyrics SET reputation_penalized = TRUE, deleted_at = 1, deleted_by_user_id = $2, deleted_by_role = 'admin' WHERE id = $1",
+				[lyricId, submitter]
+			)
 
 			await updateScores(env)
 
 			expect(await countEvents(submitter, "penalized")).toBe(1)
-			expect(await getXp(env, submitter)).toBe(-30)
-		})
-
-		it("deducts penalized xp for each newly hidden lyric of one submitter in a single run", async () => {
-			const submitter = await insertUser()
-			const lyricA = await insertLyric(submitter, "vidAutoHideMultiA")
-			await downvote(lyricA, 1.0, 0)
-			await downvote(lyricA, 1.0, 0)
-			await downvote(lyricA, 1.0, 0)
-			const lyricB = await insertLyric(submitter, "vidAutoHideMultiB")
-			await downvote(lyricB, 1.0, 0)
-			await downvote(lyricB, 1.0, 0)
-			await downvote(lyricB, 1.0, 0)
-
-			await updateScores(env)
-
-			expect(await isPenalized(lyricA)).toBe(true)
-			expect(await isPenalized(lyricB)).toBe(true)
-			expect(await countEvents(submitter, "penalized")).toBe(2)
-			const rows = await penaltyRows(submitter)
-			expect(rows.map((r) => r.ref_type)).toEqual(["lyric", "lyric"])
-			expect(rows.map((r) => r.delta)).toEqual([-30, -30])
-			expect(rows.map((r) => r.ref_id)).toEqual([lyricA, lyricB])
-			expect(await getXp(env, submitter)).toBe(-60)
-
-			await updateScores(env)
-
-			expect(await countEvents(submitter, "penalized")).toBe(2)
-			expect(await getXp(env, submitter)).toBe(-60)
+			expect(await reputationOf(submitter)).toBeCloseTo(
+				config.reputation.default - config.moderation.autoHide.reputationPenalty
+			)
 		})
 
 		describe("edge cases", () => {
-			it("emits no penalized event for a submitter-less auto-hidden lyric", async () => {
-				const lyricId = await insertLyric(null, "vidAutoHideNull")
-				await downvote(lyricId, 1.0, 0)
-				await downvote(lyricId, 1.0, 0)
-				await downvote(lyricId, 1.0, 0)
+			it("emits no penalized event for a submitter-less hidden lyric", async () => {
+				await hiddenLyric(null, "vidAutoHideNull", 25 * 3600)
 
 				await updateScores(env)
 
-				expect(await isPenalized(lyricId)).toBe(false)
 				expect(
 					await num("SELECT count(*)::int n FROM contribution_events WHERE kind = 'penalized'")
 				).toBe(0)
@@ -443,11 +467,13 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			effectiveScore: number,
 			voteCount: number
 		): Promise<void> {
-			await pool.query("UPDATE lyrics SET effective_score = $1, vote_count = $2 WHERE id = $3", [
-				effectiveScore,
-				voteCount,
-				lyricId,
-			])
+			await pool.query(
+				`UPDATE lyrics SET effective_score = $1, vote_count = $2,
+					consensus_at = CASE WHEN ABS($1::float8) > 0.5 AND $2::int >= 3 THEN 2000000000 END,
+					consensus_sign = CASE WHEN ABS($1::float8) > 0.5 AND $2::int >= 3 THEN SIGN($1::float8)::int END
+				WHERE id = $3`,
+				[effectiveScore, voteCount, lyricId]
+			)
 		}
 
 		const consensusCount = (userId: number): Promise<number> =>
@@ -497,6 +523,26 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			expect(await getXp(env, selfAgree.voterId)).toBe(0)
 			expect(await consensusCount(nonDecisiveVoter.voterId)).toBe(0)
 			expect(await getXp(env, nonDecisiveVoter.voterId)).toBe(0)
+		})
+
+		it("does not credit a vote cast after the lyric reached consensus", async () => {
+			const submitter = await insertUser()
+			const decisive = await insertLyric(submitter, "vidConsensusLate")
+			await setScore(decisive, 1.0, 3)
+			const early = await castVote(decisive, 1, 0)
+			await pool.query("UPDATE lyrics SET consensus_at = $2 WHERE id = $1", [
+				decisive,
+				Math.floor(Date.now() / 1000) - 60,
+			])
+			await pool.query("UPDATE votes SET first_cast_at = first_cast_at - 120 WHERE id = $1", [
+				early.voteId,
+			])
+			const late = await castVote(decisive, 1, 0)
+
+			await awardConsensusVotes(env)
+
+			expect(await consensusCount(early.voterId)).toBe(1)
+			expect(await consensusCount(late.voterId)).toBe(0)
 		})
 
 		it("is idempotent across repeated runs", async () => {
@@ -696,19 +742,11 @@ describeIntegration("score-updater xp emission (integration)", () => {
 	})
 
 	describe("vote_hidden_since", () => {
-		const hiddenSince = async (lyricsId: number): Promise<number | null> =>
-			(
-				await one<{ vote_hidden_since: number | null }>(
-					"SELECT vote_hidden_since FROM lyrics WHERE id = $1",
-					[lyricsId]
-				)
-			).vote_hidden_since
-
-		it("is set when a lyric is vote-hidden, kept while it stays hidden and cleared once it is not", async () => {
+		it("hides once two standing voters are among the downvotes, keeps it while it stays hidden and clears it once it is not", async () => {
 			const submitter = await insertUser()
 			const lyricId = await insertLyric(submitter, "vidHiddenSince")
-			await downvote(lyricId, 1.0, 0)
-			await downvote(lyricId, 1.0, 0)
+			await standingDownvote(lyricId)
+			await standingDownvote(lyricId)
 			await downvote(lyricId, 1.0, 0)
 
 			await recalculateScore(env, lyricId)
@@ -723,24 +761,69 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			expect(await hiddenSince(lyricId)).toBeNull()
 		})
 
-		it("the score job sets it for a lyric that ages into the decisive hide with no new vote", async () => {
+		it("does not hide on downvotes from voters without standing", async () => {
 			const submitter = await insertUser()
-			const lyricId = await insertLyric(submitter, "vidAgesHidden")
+			const lyricId = await insertLyric(submitter, "vidNoStanding")
+			await standingDownvote(lyricId)
+			for (let i = 0; i < 4; i++) await downvote(lyricId, 1.0, 0)
+
+			await recalculateScore(env, lyricId)
+
+			expect(await hiddenSince(lyricId)).toBeNull()
+			expect(
+				await one("SELECT standing_up, standing_down FROM lyrics WHERE id = $1", [lyricId])
+			).toEqual({ standing_up: 0, standing_down: 1 })
+		})
+
+		it("keeps an existing hide while the downvote share holds, even without standing voters", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidKeepHide")
 			await downvote(lyricId, 1.0, 0)
 			await downvote(lyricId, 1.0, 0)
+			await pool.query("UPDATE lyrics SET vote_hidden_since = 1700000000 WHERE id = $1", [lyricId])
+
+			await updateScores(env)
+			expect(await hiddenSince(lyricId)).toBe(1700000000)
+
+			await upvote(lyricId, 1.0, 0)
 			await recalculateScore(env, lyricId)
 			expect(await hiddenSince(lyricId)).toBeNull()
+		})
 
+		it("never hides a lyric with only two downvotes, however old", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidAgesHidden")
+			await standingDownvote(lyricId)
+			await standingDownvote(lyricId)
 			const fourDaysAgo = Math.floor(Date.now() / 1000) - 4 * 86400
 			await pool.query("UPDATE lyrics SET created_at = $1 WHERE id = $2", [fourDaysAgo, lyricId])
-			await pool.query("UPDATE votes SET created_at = $1 WHERE lyrics_id = $2", [
-				fourDaysAgo,
-				lyricId,
-			])
 
 			await updateScores(env)
 
-			expect(await hiddenSince(lyricId)).not.toBeNull()
+			expect(await hiddenSince(lyricId)).toBeNull()
 		})
+
+		it("regression: a burst of fresh keys downvoting a curator hides nothing and costs nothing", async () => {
+			const curator = await insertUser()
+			const lyrics = [
+				await insertLyric(curator, "vidBurstA"),
+				await insertLyric(curator, "vidBurstB"),
+			]
+			for (const lyricId of lyrics) {
+				for (let i = 0; i < 3; i++) await upvote(lyricId, 1.0, 0)
+				await recalculateScore(env, lyricId)
+			}
+			for (let k = 0; k < 15; k++) {
+				const key = await insertUser()
+				for (const lyricId of lyrics) await castVote(env, lyricId, key, -1)
+			}
+
+			await updateScores(env)
+			await updateScores(env)
+
+			for (const lyricId of lyrics) expect(await hiddenSince(lyricId)).toBeNull()
+			expect(await countEvents(curator, "penalized")).toBe(0)
+			expect(await reputationOf(curator)).toBeCloseTo(config.reputation.default)
+		}, 20_000)
 	})
 })

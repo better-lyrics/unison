@@ -369,8 +369,8 @@ describe("findByVideoId", () => {
 		const lookupCall = db.calls.find((c) => c.sql.includes("FROM lyrics"))
 		expect(lookupCall).toBeDefined()
 		expect(lookupCall?.sql).toContain("CASE WHEN")
-		expect(lookupCall?.sql).toMatch(/COALESCE\(u\.reputation, 0\) > 1/)
-		expect(lookupCall?.sql).toMatch(/vote_count >= 3/)
+		expect(lookupCall?.sql).toMatch(/u\.standing_at IS NOT NULL/)
+		expect(lookupCall?.sql).toMatch(/l\.standing_up >= /)
 		expect(lookupCall!.sql).toMatch(/ORDER BY \(CASE WHEN[\s\S]+?\) DESC,/)
 		const caseIdx = lookupCall!.sql.indexOf("CASE WHEN")
 		const rankingIdx = lookupCall!.sql.indexOf(RANKING_EXPR_VARIANT)
@@ -391,7 +391,7 @@ describe("findEligibleChallengers", () => {
 		const sql = db.calls[0].sql
 		expect(sql).toContain("l.id <> ?")
 		expect(sql).toContain("NOT (")
-		expect(sql).toMatch(/downvotes >= 0\.8 \* l\.vote_count/)
+		expect(sql).toMatch(/l\.vote_hidden_since IS NOT NULL/)
 		expect(sql).toContain("l.reputation_penalized = FALSE")
 		expect(sql).toContain("COALESCE(u.reputation, 0) >= ?")
 		expect(sql).toContain("l.sync_type IN (")
@@ -685,7 +685,7 @@ describe("findBySongArtist", () => {
 		const lookupCall = db.calls.find((c) => c.sql.includes("FROM lyrics"))
 		expect(lookupCall).toBeDefined()
 		expect(lookupCall?.sql).toContain("CASE WHEN")
-		expect(lookupCall?.sql).toMatch(/COALESCE\(u\.reputation, 0\) > 1/)
+		expect(lookupCall?.sql).toMatch(/u\.standing_at IS NOT NULL/)
 		const caseIdx = lookupCall!.sql.indexOf("CASE WHEN")
 		const rankingIdx = lookupCall!.sql.indexOf(RANKING_EXPR_JOINED)
 		expect(caseIdx).toBeGreaterThan(-1)
@@ -1579,20 +1579,9 @@ describe("read paths filter deleted rows", () => {
 })
 
 describe("AUTO_HIDE_PREDICATE", () => {
-	it("encodes the standard path: 3 votes, 80% downvotes, effective_score < -0.5", () => {
-		expect(AUTO_HIDE_PREDICATE).toContain("vote_count >= 3")
-		expect(AUTO_HIDE_PREDICATE).toContain("downvotes >= 0.8 * vote_count")
-		expect(AUTO_HIDE_PREDICATE).toContain("effective_score < -0.5")
-	})
-
-	it("encodes the decisive path: 2 unanimous downvotes aged 3 days", () => {
-		expect(AUTO_HIDE_PREDICATE).toContain("vote_count >= 2")
-		expect(AUTO_HIDE_PREDICATE).toContain("downvotes = vote_count")
-		expect(AUTO_HIDE_PREDICATE).toContain("- created_at >= 259200")
-	})
-
-	it("combines the two paths with OR", () => {
-		expect(AUTO_HIDE_PREDICATE).toMatch(/\)\s*OR\s*\(/)
+	it("reads the stored vote and council hide state", () => {
+		expect(AUTO_HIDE_PREDICATE).toContain("vote_hidden_since IS NOT NULL")
+		expect(AUTO_HIDE_PREDICATE).toContain("council_hidden_at IS NOT NULL")
 	})
 
 	it("uses unprefixed columns so it is safe inside the search subqueries", () => {
@@ -1615,7 +1604,7 @@ describe("auto-hide filter on lookups and search", () => {
 			await c.run(env)
 			const sql = db.calls.map((x) => x.sql).join("\n")
 			expect(sql).toContain("NOT (")
-			expect(sql).toMatch(/downvotes >= 0\.8 \* (?:l\.)?vote_count/)
+			expect(sql).toMatch(/(?:l\.)?vote_hidden_since IS NOT NULL/)
 		})
 	}
 })

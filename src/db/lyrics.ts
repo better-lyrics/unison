@@ -615,7 +615,7 @@ export async function softDeleteLyrics(
 ): Promise<SoftDeleteResult> {
 	const row = await env.DB.prepare(
 		`SELECT id, video_id, submitter_id, deleted_at,
-			vote_count, effective_score, reputation_penalized
+			vote_count, effective_score, reputation_penalized, vote_hidden_since
 		FROM lyrics WHERE id = ?`
 	)
 		.bind(lyricsId)
@@ -627,6 +627,7 @@ export async function softDeleteLyrics(
 			vote_count: number
 			effective_score: number
 			reputation_penalized: boolean
+			vote_hidden_since: number | null
 		}>()
 
 	if (!row) return { deleted: false, reason: "not_found" }
@@ -641,7 +642,10 @@ export async function softDeleteLyrics(
 		const shouldPenalise =
 			!row.reputation_penalized &&
 			(role === "admin" ||
-				(role === "submitter" && (flagged || (row.vote_count >= 2 && row.effective_score < 0))))
+				(role === "submitter" &&
+					(flagged ||
+						row.vote_hidden_since != null ||
+						(row.vote_count >= 2 && row.effective_score < 0))))
 
 		if (shouldPenalise && row.submitter_id) {
 			const flipped = await tx

@@ -1,5 +1,5 @@
 import { config } from "@/config"
-import { RIVAL_DOWNVOTE_EXPR } from "@/db/predicates"
+import { HIDE_PENALTY_PREDICATE, RIVAL_DOWNVOTE_EXPR } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
 import {
 	calculateScore,
@@ -7,7 +7,6 @@ import {
 	recomputeAllScores,
 	updateScores,
 } from "@/jobs/score-updater"
-import { isReputationRefresh, refreshParams } from "@/test/reputation-refresh"
 import type { Env } from "@/types"
 import { describe, expect, it, vi } from "vitest"
 
@@ -335,9 +334,7 @@ describe("loyal-only lyrics", () => {
 	})
 
 	it("defaults to not loyal-only", () => {
-		expect(calculateScore(1, diverse).confidence).toBe(
-			calculateScore(1, diverse, false).confidence
-		)
+		expect(calculateScore(1, diverse).confidence).toBe(calculateScore(1, diverse, false).confidence)
 	})
 })
 
@@ -416,128 +413,14 @@ describe("soft-delete handling", () => {
 
 		await updateReputations(env)
 
-		expect(calls[0].sql.replace(RIVAL_DOWNVOTE_EXPR, "")).not.toMatch(/deleted_at/i)
-	})
-})
-
-describe("auto-hide reputation penalty", () => {
-	it("applies penalty to submitters of newly auto-hidden rows", async () => {
-		const { db, calls } = createMockDB([[], [{ id: 10, submitter_id: 42 }]])
-		const env = { DB: db } as unknown as Env
-
-		await updateScores(env)
-
-		const userUpdate = calls.find((c) => isReputationRefresh(c.sql))
-		expect(userUpdate).toBeDefined()
-		expect(userUpdate?.params).toEqual(refreshParams([42]))
-
-		const markUpdate = calls.find(
-			(c) => c.sql.includes("UPDATE lyrics") && c.sql.includes("reputation_penalized = TRUE")
-		)
-		expect(markUpdate).toBeDefined()
-		expect(markUpdate?.sql).toMatch(/AND\s+reputation_penalized\s*=\s*FALSE/i)
-		expect(markUpdate?.sql).toMatch(/RETURNING\s+id,\s*submitter_id/i)
-	})
-
-	it("guards the in-transaction mark UPDATE with reputation_penalized = FALSE", async () => {
-		const { db, calls } = createMockDB([[], []])
-		const env = { DB: db } as unknown as Env
-
-		await updateScores(env)
-
-		const markUpdate = calls.find(
-			(c) => c.sql.includes("UPDATE lyrics") && c.sql.includes("reputation_penalized = TRUE")
-		)
-		expect(markUpdate).toBeDefined()
-		expect(markUpdate?.sql).toMatch(/AND\s+reputation_penalized\s*=\s*FALSE/i)
-		expect(markUpdate?.sql).toMatch(/AND\s+deleted_at\s+IS\s+NULL/i)
-		expect(markUpdate?.sql).toMatch(/AND\s+submitter_id\s+IS\s+NOT\s+NULL/i)
-	})
-
-	it("sums penalty when a submitter has multiple newly-hidden rows", async () => {
-		const { db, calls } = createMockDB([
-			[],
-			[
-				{ id: 10, submitter_id: 42 },
-				{ id: 11, submitter_id: 42 },
-			],
-		])
-		const env = { DB: db } as unknown as Env
-
-		await updateScores(env)
-
-		const userUpdates = calls.filter((c) => isReputationRefresh(c.sql))
-		expect(userUpdates).toHaveLength(1)
-		expect(userUpdates[0].params).toEqual(refreshParams([42]))
-	})
-
-	it("wraps the mark UPDATE and user-penalty updates in a single transaction", async () => {
-		const result = createMockDB([[], [{ id: 10, submitter_id: 42 }]])
-		const env = { DB: result.db } as unknown as Env
-
-		await updateScores(env)
-
-		expect(result.transactionCount).toBe(1)
-	})
-
-	it("does not fire UPDATE users when nothing was flipped", async () => {
-		const { db, calls } = createMockDB([[], []])
-		const env = { DB: db } as unknown as Env
-
-		await updateScores(env)
-
-		const userPenalty = calls.find((c) => isReputationRefresh(c.sql))
-		expect(userPenalty).toBeUndefined()
-	})
-
-	it("rolls back the mark UPDATE when the user-penalty update throws", async () => {
-		const calls: { sql: string; params: unknown[] }[] = []
-		const state = { transactionCount: 0, committed: true }
-		const queue: unknown[] = [[], [{ id: 10, submitter_id: 42 }]]
-		const db = {
-			prepare(sql: string) {
-				let params: unknown[] = []
-				return {
-					bind(...args: unknown[]) {
-						params = args
-						return this
-					},
-					async first<T>(): Promise<T | null> {
-						calls.push({ sql, params })
-						return (queue.shift() as T) ?? null
-					},
-					async all<T>(): Promise<{ results: T[] }> {
-						calls.push({ sql, params })
-						return { results: (queue.shift() as T[]) ?? [] }
-					},
-					async run(): Promise<void> {
-						calls.push({ sql, params })
-						if (isReputationRefresh(sql)) {
-							throw new Error("simulated failure")
-						}
-					},
-				}
-			},
-			async transaction<T>(fn: (tx: unknown) => Promise<T>): Promise<T> {
-				state.transactionCount++
-				try {
-					return await fn(db)
-				} catch (err) {
-					state.committed = false
-					throw err
-				}
-			},
-		}
-		const env = { DB: db } as unknown as Env
-
-		await expect(updateScores(env)).rejects.toThrow("simulated failure")
-		expect(state.transactionCount).toBe(1)
-		expect(state.committed).toBe(false)
+		expect(
+			calls[0].sql.replaceAll(RIVAL_DOWNVOTE_EXPR, "").replace(HIDE_PENALTY_PREDICATE, "")
+		).not.toMatch(/deleted_at/i)
 	})
 })
 
 describe("updateScores pipeline order", () => {
-	it("runs avg_vote, then updateReputations, then safety-net, then applyAutoHidePenalty", async () => {
+	it("runs avg_vote, then standing, then updateReputations, then safety-net, then the hide penalty", async () => {
 		const { db, calls } = createMockDB([[], []])
 		const env = { DB: db } as unknown as Env
 
@@ -546,18 +429,18 @@ describe("updateScores pipeline order", () => {
 		const avgVoteIdx = calls.findIndex(
 			(c) => c.sql.includes("UPDATE users") && c.sql.includes("avg_vote =")
 		)
+		const standingIdx = calls.findIndex((c) => c.sql.includes("UPDATE users SET standing_at"))
 		const reputationIdx = calls.findIndex(
 			(c) => c.sql.includes("consensus_lyrics") || c.sql.includes("WITH consensus_lyrics")
 		)
 		const safetyNetIdx = calls.findIndex(
 			(c) => c.sql.includes("SELECT") && c.sql.includes("id AS lyrics_id")
 		)
-		const penaltyIdx = calls.findIndex(
-			(c) => c.sql.includes("UPDATE lyrics") && c.sql.includes("reputation_penalized = TRUE")
-		)
+		const penaltyIdx = calls.findIndex((c) => c.sql.includes("ce.kind = 'penalized'"))
 
 		expect(avgVoteIdx).toBeGreaterThanOrEqual(0)
-		expect(reputationIdx).toBeGreaterThan(avgVoteIdx)
+		expect(standingIdx).toBeGreaterThan(avgVoteIdx)
+		expect(reputationIdx).toBeGreaterThan(standingIdx)
 		expect(safetyNetIdx).toBeGreaterThan(reputationIdx)
 		expect(penaltyIdx).toBeGreaterThan(safetyNetIdx)
 	})

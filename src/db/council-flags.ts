@@ -59,7 +59,7 @@ interface BotFlagCase {
 	artist: string
 	submitterName: string | null
 	openedAt: number
-	status: "open" | "removed" | "kept"
+	status: "open" | "removed" | "kept" | "lapsed"
 	decidedAt: number | null
 	reports: { reason: FlagReason; details: string | null; createdAt: number }[]
 	removals: number

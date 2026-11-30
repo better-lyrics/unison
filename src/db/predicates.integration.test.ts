@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { config } from "@/config"
 import { findVariantsByVideoId } from "@/db/lyrics"
 import { PROVEN_EXPR_JOINED } from "@/db/predicates"
 import { D1Compat } from "@/infra/database"
@@ -19,6 +20,7 @@ interface LyricFixture {
 	voteCount: number
 	upvotes: number
 	committeeApprovedAt: number | null
+	standingUp?: number
 }
 
 describeIntegration("committee-approval ranking (integration)", () => {
@@ -43,8 +45,8 @@ describeIntegration("committee-approval ranking (integration)", () => {
 		fixture: LyricFixture
 	): Promise<number> {
 		const row = await one<{ id: number }>(
-			`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format, sync_type, submitter_id, effective_score, upvotes, downvotes, vote_count, created_at, committee_approved_at)
-			 VALUES ($1, 'Song', 'Artist', 180, 'song', 'artist', 'gz', 'lrc', 'linesync', $2, $3, $4, 0, $5, $6, $7) RETURNING id`,
+			`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format, sync_type, submitter_id, effective_score, upvotes, downvotes, vote_count, created_at, committee_approved_at, standing_up)
+			 VALUES ($1, 'Song', 'Artist', 180, 'song', 'artist', 'gz', 'lrc', 'linesync', $2, $3, $4, 0, $5, $6, $7, $8) RETURNING id`,
 			[
 				videoId,
 				submitterId,
@@ -53,6 +55,7 @@ describeIntegration("committee-approval ranking (integration)", () => {
 				fixture.voteCount,
 				CREATED_AT,
 				fixture.committeeApprovedAt,
+				fixture.standingUp ?? 0,
 			]
 		)
 		return row.id
@@ -84,6 +87,7 @@ describeIntegration("committee-approval ranking (integration)", () => {
 		voteCount: 30,
 		upvotes: 30,
 		committeeApprovedAt: null,
+		standingUp: config.ranking.primarySlot.minStandingUpvotes,
 	}
 
 	beforeAll(async () => {
@@ -158,6 +162,36 @@ describeIntegration("committee-approval ranking (integration)", () => {
 		it("leaves an identical unapproved zero-vote lyric ineligible", async () => {
 			const submitter = await insertSubmitter("a".repeat(64))
 			const b = await insertLyric(submitter, "committeeProven02", UNAPPROVED_NO_VOTES)
+			expect(await proven(b)).toBe(0)
+		})
+
+		it("proves a lyric by a submitter with standing", async () => {
+			const submitter = await insertSubmitter("a".repeat(64))
+			await pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [submitter])
+			const b = await insertLyric(submitter, "committeeProven03", UNAPPROVED_NO_VOTES)
+			expect(await proven(b)).toBe(1)
+		})
+
+		it("proves a lyric by its standing upvotes only while they outnumber standing downvotes", async () => {
+			const submitter = await insertSubmitter("a".repeat(64))
+			const b = await insertLyric(submitter, "committeeProven04", {
+				...UNAPPROVED_NO_VOTES,
+				standingUp: config.ranking.primarySlot.minStandingUpvotes,
+			})
+			expect(await proven(b)).toBe(1)
+			await pool.query("UPDATE lyrics SET standing_down = standing_up WHERE id = $1", [b])
+			expect(await proven(b)).toBe(0)
+		})
+
+		it("regression: a submitter at reputation 1.1 with plain upvotes does not take the primary slot", async () => {
+			const submitter = await insertSubmitter("a".repeat(64))
+			await pool.query("UPDATE users SET reputation = 1.1 WHERE id = $1", [submitter])
+			const b = await insertLyric(submitter, "committeeProven05", {
+				effectiveScore: 1.0,
+				voteCount: 5,
+				upvotes: 5,
+				committeeApprovedAt: null,
+			})
 			expect(await proven(b)).toBe(0)
 		})
 	})

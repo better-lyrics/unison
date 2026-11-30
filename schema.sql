@@ -715,7 +715,7 @@ END $$;
 CREATE TABLE IF NOT EXISTS report_cases (
     id SERIAL PRIMARY KEY,
     lyrics_id INTEGER NOT NULL REFERENCES lyrics(id) ON DELETE CASCADE,
-    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'removed', 'kept')),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'removed', 'kept', 'lapsed')),
     opened_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
     decided_at INTEGER
 );
@@ -794,5 +794,38 @@ BEGIN
         ALTER TABLE council_events DROP CONSTRAINT IF EXISTS council_events_source_check;
         ALTER TABLE council_events ADD CONSTRAINT council_events_source_check
             CHECK (source IN ('web', 'discord', 'admin', 'system'));
+    END IF;
+END $$;
+
+-- ---- standing ----
+
+ALTER TABLE votes ADD COLUMN IF NOT EXISTS first_cast_at INTEGER;
+ALTER TABLE votes ALTER COLUMN first_cast_at SET DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER);
+UPDATE votes SET first_cast_at = created_at WHERE first_cast_at IS NULL;
+ALTER TABLE votes ALTER COLUMN first_cast_at SET NOT NULL;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS standing_at INTEGER;
+
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS consensus_at INTEGER;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS consensus_sign SMALLINT;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_up INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_down INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS council_hidden_at INTEGER;
+CREATE INDEX IF NOT EXISTS idx_lyrics_consensus_at ON lyrics(id) WHERE consensus_at IS NOT NULL;
+
+-- A vote hide now costs reputation through its derived term, so the old flag would count it twice.
+UPDATE lyrics SET reputation_penalized = FALSE
+WHERE deleted_at IS NULL AND reputation_penalized AND vote_hidden_since IS NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'report_cases_status_check'
+            AND pg_get_constraintdef(oid) LIKE '%lapsed%'
+    ) THEN
+        ALTER TABLE report_cases DROP CONSTRAINT IF EXISTS report_cases_status_check;
+        ALTER TABLE report_cases ADD CONSTRAINT report_cases_status_check
+            CHECK (status IN ('open', 'removed', 'kept', 'lapsed'));
     END IF;
 END $$;

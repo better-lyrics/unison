@@ -20,8 +20,10 @@ describeIntegration("derived reputation (integration)", () => {
 	async function consensusLyric(submitterId: number, score: number): Promise<number> {
 		const { rows } = await db.pool.query<{ id: number }>(
 			`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format,
-				sync_type, submitter_id, effective_score, vote_count)
-			 VALUES ($1, 'Song', 'Artist', 180, 'song', 'artist', 'gz', 'lrc', 'linesync', $2, $3, 3)
+				sync_type, submitter_id, effective_score, vote_count, consensus_at, consensus_sign)
+			 VALUES ($1, 'Song', 'Artist', 180, 'song', 'artist', 'gz', 'lrc', 'linesync', $2, $3, 3,
+				CASE WHEN ABS($3::float8) > 0.5 THEN 2000000000 END,
+				CASE WHEN ABS($3::float8) > 0.5 THEN SIGN($3::float8)::int END)
 			 RETURNING id`,
 			[`REPVID${String(++seq).padStart(5, "0")}`, submitterId, score]
 		)
@@ -143,11 +145,29 @@ describeIntegration("derived reputation (integration)", () => {
 			expect(await reputationOf(submitter)).toBeCloseTo(expected)
 		})
 
-		it("the auto-hide penalty survives the next score run", async () => {
+		it("deleting a lyric while it is vote-hidden does not dodge the penalty", async () => {
+			const submitter = await user()
+			const lyric = await consensusLyric(submitter, 0.9)
+			await db.pool.query(
+				"UPDATE lyrics SET vote_count = 1, effective_score = -1, vote_hidden_since = $2 WHERE id = $1",
+				[lyric, Math.floor(Date.now() / 1000) - 3600]
+			)
+
+			await softDeleteLyrics(db.env, lyric, submitter, "submitter")
+
+			expect(await reputationOf(submitter)).toBeCloseTo(
+				config.reputation.default - config.moderation.autoHide.reputationPenalty
+			)
+		})
+
+		it("the vote-hide penalty survives the next score run", async () => {
 			const submitter = await user()
 			const lyric = await consensusLyric(submitter, -0.9)
 			for (let i = 0; i < 3; i++) await vote(lyric, await user(), -1)
-			await db.pool.query("UPDATE lyrics SET downvotes = 3 WHERE id = $1", [lyric])
+			await db.pool.query("UPDATE lyrics SET downvotes = 3, vote_hidden_since = $2 WHERE id = $1", [
+				lyric,
+				Math.floor(Date.now() / 1000) - 2 * 86400,
+			])
 
 			await updateScores(db.env)
 			await updateScores(db.env)
@@ -218,6 +238,25 @@ describeIntegration("derived reputation (integration)", () => {
 					config.voteIntegrity.repeatPenalty.reputation
 			)
 		})
+	})
+
+	it("counts only the first early votes on a lyric, never later ones", async () => {
+		const submitter = await user()
+		const lyric = await consensusLyric(submitter, 0.9)
+		const early = await user()
+		const late = await user()
+		await vote(lyric, early, 1)
+		await db.pool.query(
+			"UPDATE votes SET first_cast_at = 1700000000 WHERE lyrics_id = $1 AND user_id = $2",
+			[lyric, early]
+		)
+		await db.pool.query("UPDATE lyrics SET consensus_at = 1700000001 WHERE id = $1", [lyric])
+		await vote(lyric, late, 1)
+
+		await updateReputations(db.env)
+
+		expect(await reputationOf(early)).toBeCloseTo(1.1)
+		expect(await reputationOf(late)).toBeCloseTo(config.reputation.default)
 	})
 
 	describe("edge cases", () => {

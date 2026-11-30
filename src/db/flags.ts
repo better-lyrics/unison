@@ -3,25 +3,30 @@ import { isCommittee } from "@/db/committee"
 import { type CouncilSource, recordCouncilEvent } from "@/db/council-events"
 import { softDeleteLyrics } from "@/db/lyrics"
 import { COUNTED_VOTER_PREDICATE, NOW_EPOCH } from "@/db/predicates"
-import { closeCase, insertOpenCase, lockLyricCases } from "@/db/report-cases"
+import { closeCase, closeOpenCaseForLyric, insertOpenCase, lockLyricCases } from "@/db/report-cases"
+import type { D1Compat } from "@/infra/database"
 import type { Env } from "@/types"
 
 const { reportHide } = config.moderation
 
+const reasonList = reportHide.reasons.map(() => "?").join(", ")
+
 const qualifyingReports = (asOf: string) => `JOIN users u ON u.id = r.user_id
-	WHERE r.reason IN (${reportHide.reasons.map(() => "?").join(", ")})
-		AND u.reputation >= ? AND u.vote_count >= ? AND ${COUNTED_VOTER_PREDICATE}
+	WHERE r.reason IN (${reasonList})
+		AND u.standing_at IS NOT NULL AND ${COUNTED_VOTER_PREDICATE}
 		AND r.created_at > COALESCE(
 			(SELECT MAX(kept.decided_at) FROM report_cases kept
 				WHERE kept.lyrics_id = r.lyrics_id AND kept.status = 'kept' AND kept.decided_at <= ${asOf}),
 			0
-		)`
+		)
+		AND (
+			SELECT COUNT(*) FROM reports prior
+			WHERE prior.user_id = r.user_id AND prior.reason IN (${reasonList})
+				AND prior.created_at > r.created_at - 86400
+				AND (prior.created_at, prior.id) < (r.created_at, r.id)
+		) < ${reportHide.perDay}`
 
-const QUALIFYING_PARAMS = [
-	...reportHide.reasons,
-	reportHide.minReporterReputation,
-	reportHide.minReporterVotes,
-]
+const QUALIFYING_PARAMS = [...reportHide.reasons, ...reportHide.reasons]
 
 const CONFLICT_EXPR = `CASE
 	WHEN l.submitter_id = ? THEN 'submitter'
@@ -57,7 +62,7 @@ export interface OpenFlag {
 }
 
 interface RecentFlag extends OpenFlag {
-	status: "open" | "removed" | "kept"
+	status: "open" | "removed" | "kept" | "lapsed"
 	decidedAt: number | null
 }
 
@@ -72,20 +77,46 @@ export type FlagVoteResult =
 	| ({ ok: true; status: "kept"; lyricsId: number } & FlagTally)
 	| { ok: false; reason: "not_committee" | "not_found" | "already_decided" | "conflict" }
 
+async function hasQualifyingReports(tx: D1Compat, lyricsId: number): Promise<boolean> {
+	const count = await tx
+		.prepare(
+			`SELECT COUNT(*)::INTEGER AS n FROM reports r ${qualifyingReports(NOW_EPOCH)}
+				AND r.lyrics_id = ?
+				AND EXISTS (SELECT 1 FROM lyrics l WHERE l.id = r.lyrics_id AND l.deleted_at IS NULL)`
+		)
+		.bind(...QUALIFYING_PARAMS, lyricsId)
+		.first<{ n: number }>()
+	return (count?.n ?? 0) >= reportHide.threshold
+}
+
 export function openCaseIfQualified(env: Env, lyricsId: number): Promise<number | null> {
 	return env.DB.transaction(async (tx) => {
 		await lockLyricCases(tx, lyricsId)
-		const count = await tx
-			.prepare(
-				`SELECT COUNT(*)::INTEGER AS n FROM reports r ${qualifyingReports(NOW_EPOCH)}
-					AND r.lyrics_id = ?
-					AND EXISTS (SELECT 1 FROM lyrics l WHERE l.id = r.lyrics_id AND l.deleted_at IS NULL)`
-			)
-			.bind(...QUALIFYING_PARAMS, lyricsId)
-			.first<{ n: number }>()
-		if ((count?.n ?? 0) < reportHide.threshold) return null
+		if (!(await hasQualifyingReports(tx, lyricsId))) return null
 		return insertOpenCase(tx, lyricsId)
 	})
+}
+
+export async function lapseCasesReportedBy(env: Env, userIds: number[]): Promise<number[]> {
+	const open = await env.DB.prepare(
+		`SELECT DISTINCT c.lyrics_id FROM report_cases c
+		JOIN reports r ON r.lyrics_id = c.lyrics_id
+		WHERE c.status = 'open' AND r.user_id = ANY(?::int[])
+		ORDER BY c.lyrics_id`
+	)
+		.bind(userIds)
+		.all<{ lyrics_id: number }>()
+	const lapsed: number[] = []
+	for (const { lyrics_id } of open.results) {
+		const lyricsId = Number(lyrics_id)
+		const closed = await env.DB.transaction(async (tx) => {
+			await lockLyricCases(tx, lyricsId)
+			if (await hasQualifyingReports(tx, lyricsId)) return false
+			return closeOpenCaseForLyric(tx, lyricsId, "lapsed")
+		})
+		if (closed) lapsed.push(lyricsId)
+	}
+	return lapsed
 }
 
 export async function castFlagVote(
@@ -171,7 +202,7 @@ interface FlagRow {
 	artist: string
 	submitter_id: number | null
 	opened_at: number
-	status: "open" | "removed" | "kept"
+	status: "open" | "removed" | "kept" | "lapsed"
 	decided_at: number | null
 	reports: FlagReport[]
 	remover_ids: number[]

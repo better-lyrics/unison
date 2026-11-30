@@ -1,8 +1,9 @@
 import { revokeConfidenceXp } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
+import { lapseCasesReportedBy } from "@/db/flags"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
-import { invalidateCacheForAccount } from "@/db/lyrics"
+import { invalidateCacheForAccount, invalidateCacheForLyric } from "@/db/lyrics"
 import type { D1Compat } from "@/infra/database"
 import { recalculateScore } from "@/jobs/score-updater"
 import type { Env } from "@/types"
@@ -45,6 +46,11 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 		.all<{ lyrics_id: number; submitter_id: number | null }>()
 	for (const { lyrics_id } of voted.results) await recalculateScore(env, lyrics_id)
 	if (banned) await revokeDroppedConfidenceXp(env, voted.results, new Set(userIds))
+	if (banned) {
+		for (const lyricsId of await lapseCasesReportedBy(env, userIds)) {
+			await invalidateCacheForLyric(env, lyricsId)
+		}
+	}
 
 	for (const user of users) await invalidateCacheForAccount(env, user.key_id)
 	await evictFeedCaches(env)

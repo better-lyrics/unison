@@ -784,6 +784,7 @@ interface SnapVote {
 	vote: number
 	is_self_vote: number
 	created_at: number
+	first_cast_at?: number
 }
 interface SnapReport {
 	id: number
@@ -1099,9 +1100,17 @@ export async function restoreFromSnapshot(
 		for (const v of snap.votes as SnapVote[]) {
 			await tx
 				.prepare(
-					"INSERT INTO votes (id, lyrics_id, user_id, vote, is_self_vote, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+					"INSERT INTO votes (id, lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
 				)
-				.bind(v.id, v.lyrics_id, v.user_id, v.vote, v.is_self_vote, v.created_at)
+				.bind(
+					v.id,
+					v.lyrics_id,
+					v.user_id,
+					v.vote,
+					v.is_self_vote,
+					v.created_at,
+					v.first_cast_at ?? v.created_at
+				)
 				.run()
 		}
 

@@ -212,7 +212,7 @@ describe("getFulfillmentByLyricsId", () => {
 
 		const sql = db.calls[0].sql
 		expect(sql).toMatch(/l\.deleted_at\s+IS\s+NULL/i)
-		expect(sql).toContain("downvotes >= 0.8 * l.vote_count")
+		expect(sql).toContain("l.vote_hidden_since IS NOT NULL")
 		expect(db.calls[0].params).toEqual([42])
 	})
 
@@ -267,4 +267,3 @@ describe("getFulfillmentStatsBySubmitter", () => {
 		expect(db.calls[0].params).toEqual([7])
 	})
 })
-

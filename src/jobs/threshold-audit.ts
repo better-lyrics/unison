@@ -66,12 +66,6 @@ function registry(): Audited[] {
 			histogram: (env) => lyricsHistogram(env, "effective_score > 0 AND deleted_at IS NULL"),
 		},
 		{
-			name: "primarySlotMinVotes",
-			current: config.ranking.primarySlot.minVotes,
-			target: t.primarySlotMinVotes,
-			histogram: (env) => lyricsHistogram(env, "effective_score > 0 AND deleted_at IS NULL"),
-		},
-		{
 			name: "autoHideMinVotes",
 			current: config.moderation.autoHide.minVotes,
 			target: t.autoHideMinVotes,
@@ -79,16 +73,6 @@ function registry(): Audited[] {
 				lyricsHistogram(
 					env,
 					`vote_count > 0 AND downvotes >= ${ah.downvoteRatio} * vote_count AND effective_score < ${ah.maxEffectiveScore} AND deleted_at IS NULL`
-				),
-		},
-		{
-			name: "autoHideDecisiveMinVotes",
-			current: config.moderation.autoHide.decisiveMinVotes,
-			target: t.autoHideDecisiveMinVotes,
-			histogram: (env) =>
-				lyricsHistogram(
-					env,
-					`vote_count > 0 AND downvotes = vote_count AND EXTRACT(EPOCH FROM NOW())::INTEGER - created_at >= ${ah.decisiveMinAgeDays * 86400} AND deleted_at IS NULL`
 				),
 		},
 		{

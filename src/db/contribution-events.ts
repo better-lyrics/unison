@@ -1,5 +1,6 @@
 import { config } from "@/config"
-import { CONSENSUS_LYRICS_CTE, COUNTED_VOTE_PREDICATE } from "@/db/predicates"
+import { CONSENSUS_LYRICS_CTE } from "@/db/predicates"
+import { earlyVotesSql } from "@/db/standing"
 import type { Confidence, Env } from "@/types"
 
 export interface ContributionEvent {
@@ -160,13 +161,12 @@ export async function revokeStrikePenaltyXp(env: Env, strikeId: number): Promise
 export async function awardConsensusVotes(env: Env): Promise<void> {
 	await env.DB.prepare(`${CONSENSUS_LYRICS_CTE}
 		INSERT INTO contribution_events (user_id, delta, kind, ref_type, ref_id)
-		SELECT v.user_id, ?, 'consensus-vote', 'lyric', v.lyrics_id
-		FROM votes v
-		JOIN consensus_lyrics cl ON v.lyrics_id = cl.id
-		JOIN users u ON u.id = v.user_id
-		WHERE v.vote = cl.consensus AND v.is_self_vote = 0 AND ${COUNTED_VOTE_PREDICATE}
+		SELECT e.user_id, ?, 'consensus-vote', 'lyric', e.lyrics_id
+		FROM (${earlyVotesSql()}) e
+		JOIN consensus_lyrics cl ON e.lyrics_id = cl.id
+		WHERE e.vote = cl.consensus
 		ON CONFLICT (user_id, kind, ref_type, ref_id) DO NOTHING`)
-		.bind(config.reputation.minVotesForConfidence, config.gamification.xp.weights.consensusVote)
+		.bind(config.gamification.xp.weights.consensusVote)
 		.run()
 }
 
