@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { castVote, removeVote } from "./votes"
 
 // Mock fire-and-forget side effects so they don't run in tests.
-vi.mock("@/jobs/score-updater", () => ({
+vi.mock("@/jobs/score-updater", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/jobs/score-updater")>()),
 	recalculateScore: vi.fn(() => Promise.resolve()),
 }))
 vi.mock("./users", () => ({

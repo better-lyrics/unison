@@ -30,22 +30,31 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 			const inFlight = await recordBanSettlements(
 				env.DB,
 				chunk.users.map((u) => u.id),
-				{ uncoveredOnly: true }
+				{ banned, uncoveredOnly: true }
 			)
 			for (const id of [...chunk.lyricsIds, ...inFlight]) lyricsIds.add(id)
 		}
 	} finally {
 		if (count > 0) {
-			await settleBans(
+			await recheckReportCases(env, userIds, banned)
+			await finishBan(
 				env,
 				[...lyricsIds].sort((a, b) => a - b)
 			)
-			await recheckReportCases(env, userIds, banned)
-			await evictFeedCaches(env)
-			await invalidateCuratorLeaderboardCache(env)
 		}
 	}
 	return count
+}
+
+async function finishBan(env: Env, lyricsIds: number[]): Promise<void> {
+	const steps: [string, () => Promise<unknown>][] = [
+		["settle", () => settleBans(env, lyricsIds)],
+		["feed eviction", () => evictFeedCaches(env)],
+		["leaderboard eviction", () => invalidateCuratorLeaderboardCache(env)],
+	]
+	for (const [step, run] of steps) {
+		await run().catch((err) => log.error("ban follow-up failed", { step, error: String(err) }))
+	}
 }
 
 function banChunk(env: Env, keyIds: string[], banned: boolean) {
@@ -66,8 +75,8 @@ function banChunk(env: Env, keyIds: string[], banned: boolean) {
 			)
 			.bind(banned, ids)
 			.run()
+		const lyricsIds = await recordBanSettlements(tx, ids, { banned })
 		if (banned) for (const user of users) await withdrawPendingSuggestionsBy(tx, user.id)
-		const lyricsIds = await recordBanSettlements(tx, ids)
 		return { users, lyricsIds }
 	})
 }

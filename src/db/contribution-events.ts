@@ -55,11 +55,11 @@ export async function revokeConfidenceXp(
 	env: Env,
 	submitterId: number,
 	lyricsIds: number[],
-	scope: { from?: Confidence; afterEventId?: number } = {}
+	scope: { from?: Confidence; since?: number } = {}
 ): Promise<number> {
 	if (lyricsIds.length === 0) return 0
 	const from = scope.from ?? null
-	const afterEventId = scope.afterEventId ?? null
+	const since = scope.since ?? null
 	const row = await env.DB.prepare(`
 		WITH removed AS (
 			DELETE FROM contribution_events e
@@ -70,15 +70,15 @@ export async function revokeConfidenceXp(
 				AND e.ref_id = ANY(?::int[])
 				AND (
 					(e.kind IN ('reached-medium', 'first-for-song') AND l.confidence = 'low'
-						AND (?::text IS NULL OR ?::text <> 'low' OR e.id > ?::int))
+						AND (?::text IS NULL OR ?::text <> 'low' OR e.created_at >= ?::int))
 					OR (e.kind = 'reached-high' AND l.confidence <> 'high'
-						AND (?::text IS NULL OR ?::text = 'high' OR e.id > ?::int))
+						AND (?::text IS NULL OR ?::text = 'high' OR e.created_at >= ?::int))
 				)
 			RETURNING e.delta
 		)
 		SELECT COALESCE(SUM(delta), 0)::int AS xp FROM removed
 	`)
-		.bind(submitterId, lyricsIds, from, from, afterEventId, from, from, afterEventId)
+		.bind(submitterId, lyricsIds, from, from, since, from, from, since)
 		.first<{ xp: number }>()
 	return row?.xp ?? 0
 }

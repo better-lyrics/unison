@@ -743,7 +743,7 @@ CREATE TABLE IF NOT EXISTS ban_settlements (
     lyrics_id INTEGER PRIMARY KEY REFERENCES lyrics(id) ON DELETE CASCADE,
     confidence_before TEXT NOT NULL CHECK (confidence_before IN ('low', 'medium', 'high')),
     created_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
-    xp_event_floor INTEGER NOT NULL DEFAULT 0,
+    banned_vote_since INTEGER,
     settled_at INTEGER,
     revision INTEGER NOT NULL DEFAULT 0
 );

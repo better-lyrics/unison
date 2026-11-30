@@ -348,14 +348,14 @@ async function recordSubmitterStrike(
 	now: number
 ): Promise<RecordedStrike | null> {
 	const tx = txEnv.DB
-	await tx.prepare("SELECT id FROM users WHERE id = ? FOR UPDATE").bind(submitterId).run()
-	const undiscounted = await tx
+	const locked = await tx
 		.prepare(
-			"SELECT id FROM users WHERE id = ANY(?::int[]) AND votes_discounted_at IS NULL FOR UPDATE"
+			`SELECT id, votes_discounted_at IS NULL AS undiscounted FROM users
+			WHERE id = ANY(?::int[]) ORDER BY id FOR NO KEY UPDATE`
 		)
-		.bind(suspects.map((s) => s.userId))
-		.all<{ id: number }>()
-	const open = new Set(undiscounted.results.map((r) => r.id))
+		.bind([submitterId, ...suspects.map((s) => s.userId)])
+		.all<{ id: number; undiscounted: boolean }>()
+	const open = new Set(locked.results.filter((r) => r.undiscounted).map((r) => r.id))
 	const keys = suspects.filter((s) => open.has(s.userId))
 	if (keys.length === 0) return null
 

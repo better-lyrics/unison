@@ -374,7 +374,7 @@ describe("recalculateScore loyal_only", () => {
 })
 
 describe("soft-delete handling", () => {
-	it("recalculateScore early-returns when the row is deleted (no UPDATE)", async () => {
+	it("recalculateScore early-returns when the row is deleted (no score write)", async () => {
 		const { db, calls } = createMockDB([null])
 		const env = { DB: db } as unknown as Env
 

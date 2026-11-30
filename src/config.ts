@@ -231,6 +231,7 @@ export const config = {
 	},
 
 	recalc: {
+		maxPasses: 50,
 		voteWaitMs: 1500,
 		votePollMs: 25,
 	},
