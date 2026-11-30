@@ -55,9 +55,11 @@ export async function revokeConfidenceXp(
 	env: Env,
 	submitterId: number,
 	lyricsIds: number[],
-	from: Confidence | null = null
+	scope: { from?: Confidence; afterEventId?: number } = {}
 ): Promise<number> {
 	if (lyricsIds.length === 0) return 0
+	const from = scope.from ?? null
+	const afterEventId = scope.afterEventId ?? null
 	const row = await env.DB.prepare(`
 		WITH removed AS (
 			DELETE FROM contribution_events e
@@ -68,35 +70,32 @@ export async function revokeConfidenceXp(
 				AND e.ref_id = ANY(?::int[])
 				AND (
 					(e.kind IN ('reached-medium', 'first-for-song') AND l.confidence = 'low'
-						AND (?::text IS NULL OR ?::text <> 'low'))
+						AND (?::text IS NULL OR ?::text <> 'low' OR e.id > ?::int))
 					OR (e.kind = 'reached-high' AND l.confidence <> 'high'
-						AND (?::text IS NULL OR ?::text = 'high'))
+						AND (?::text IS NULL OR ?::text = 'high' OR e.id > ?::int))
 				)
 			RETURNING e.delta
 		)
 		SELECT COALESCE(SUM(delta), 0)::int AS xp FROM removed
 	`)
-		.bind(submitterId, lyricsIds, from, from, from, from)
+		.bind(submitterId, lyricsIds, from, from, afterEventId, from, from, afterEventId)
 		.first<{ xp: number }>()
 	return row?.xp ?? 0
 }
 
 export async function revokeConfidenceXpForLyrics(
 	env: Env,
-	lyrics: { lyricsId: number; submitterId: number | null; from?: Confidence }[]
+	lyrics: { lyricsId: number; submitterId: number | null }[]
 ): Promise<number> {
-	const groups = new Map<string, { submitterId: number; from: Confidence | null; ids: number[] }>()
-	for (const { lyricsId, submitterId, from = null } of lyrics) {
+	const bySubmitter = new Map<number, number[]>()
+	for (const { lyricsId, submitterId } of lyrics) {
 		if (submitterId === null) continue
-		const key = `${submitterId}:${from}`
-		const group = groups.get(key) ?? { submitterId, from, ids: [] }
-		group.ids.push(lyricsId)
-		groups.set(key, group)
+		bySubmitter.set(submitterId, [...(bySubmitter.get(submitterId) ?? []), lyricsId])
 	}
 	let xp = 0
-	for (const { submitterId, from, ids } of groups.values()) {
+	for (const [submitterId, ids] of bySubmitter) {
 		try {
-			xp += await revokeConfidenceXp(env, submitterId, ids, from)
+			xp += await revokeConfidenceXp(env, submitterId, ids)
 		} catch (err) {
 			log.error("confidence xp revoke failed", { submitterId, error: String(err) })
 		}

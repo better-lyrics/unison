@@ -1,4 +1,4 @@
-import { setBanned } from "@/db/bans"
+import { setBanned, setBannedMany } from "@/db/bans"
 import { getGlobalFeed } from "@/db/feed"
 import {
 	findByVideoId,
@@ -9,6 +9,7 @@ import {
 } from "@/db/lyrics"
 import { castVote } from "@/db/votes"
 import { recalculateScore, updateScores } from "@/jobs/score-updater"
+import { runVoteIntegrity } from "@/jobs/vote-integrity"
 import {
 	type IntegrationDb,
 	describeIntegration,
@@ -265,6 +266,129 @@ describeIntegration("shadowban (integration)", () => {
 			await setBanned(db.env, BANNED_KEY, true)
 
 			expect(await kinds()).toEqual(["reached-high"])
+		})
+
+		const reachedMedium = async (userId: number, lyricsId: number) =>
+			(
+				await db.pool.query(
+					"SELECT 1 FROM contribution_events WHERE user_id = $1 AND ref_id = $2 AND kind = 'reached-medium'",
+					[userId, lyricsId]
+				)
+			).rowCount
+		const unsettled = async () =>
+			(await db.pool.query("SELECT lyrics_id FROM ban_settlements WHERE settled_at IS NULL")).rows
+
+		it("regression: a ban that fails in a later chunk is settled by the vote integrity job", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const lyric = await submit(other)
+			await castVote(db.env, lyric, banned, 1)
+			await castVote(db.env, lyric, await seedUser("voter-a"), 1)
+			await castVote(db.env, lyric, await seedUser("voter-b"), 1)
+			expect(await reachedMedium(other, lyric)).toBe(1)
+			await db.pool.query(
+				"INSERT INTO users (key_id) SELECT 'filler-' || g FROM generate_series(1, 499) g"
+			)
+			await seedUser("fail-key")
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION ban_chunk_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.key_id = 'fail-key' THEN RAISE EXCEPTION 'blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER ban_chunk_fail BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION ban_chunk_fail()"
+			)
+			const keys = [
+				BANNED_KEY,
+				...Array.from({ length: 499 }, (_, i) => `filler-${i + 1}`),
+				"fail-key",
+			]
+			try {
+				await expect(setBannedMany(db.env, keys, true)).rejects.toThrow("blocked")
+			} finally {
+				await db.pool.query("DROP TRIGGER IF EXISTS ban_chunk_fail ON users")
+				await db.pool.query("DROP FUNCTION IF EXISTS ban_chunk_fail()")
+			}
+			expect(await unsettled()).toEqual([{ lyrics_id: lyric }])
+
+			await runVoteIntegrity(db.env)
+
+			expect(await unsettled()).toEqual([])
+			const row = await db.pool.query("SELECT confidence FROM lyrics WHERE id = $1", [lyric])
+			expect(row.rows[0].confidence).toBe("low")
+			expect(await reachedMedium(other, lyric)).toBe(0)
+		})
+
+		it("regression: revokes confidence xp a recalc earned from a banned vote while the ban ran", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const lyric = await submit(other)
+			for (const voter of [banned, await seedUser("voter-a"), await seedUser("voter-b")]) {
+				await db.pool.query(
+					"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES ($1, $2, 1, 0)",
+					[lyric, voter]
+				)
+			}
+			const gen = (
+				await db.pool.query("SELECT score_gen::text AS gen FROM lyrics WHERE id = $1", [lyric])
+			).rows[0].gen as string
+			const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+			const holder = await db.pool.connect()
+			let ban: Promise<boolean>
+			let staleRecalc: Promise<void>
+			try {
+				await holder.query("BEGIN")
+				await holder.query("SELECT id FROM lyrics WHERE id = $1 FOR UPDATE", [lyric])
+				ban = setBanned(db.env, BANNED_KEY, true)
+				await pause(200)
+				staleRecalc = recalculateScore(db.env, lyric, { marked: gen })
+				await pause(200)
+				await holder.query("COMMIT")
+			} finally {
+				holder.release()
+			}
+			await Promise.all([ban, staleRecalc])
+
+			const row = await db.pool.query("SELECT confidence FROM lyrics WHERE id = $1", [lyric])
+			expect(row.rows[0].confidence).toBe("low")
+			expect(await reachedMedium(other, lyric)).toBe(0)
+		})
+
+		it("unban leaves no settlement behind that could revoke xp later", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const lyric = await submit(other)
+			await castVote(db.env, lyric, banned, 1)
+			await castVote(db.env, lyric, await seedUser("voter-a"), 1)
+			await castVote(db.env, lyric, await seedUser("voter-b"), 1)
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION ban_recalc_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ${lyric} AND NEW.score_done_gen <> OLD.score_done_gen THEN RAISE EXCEPTION 'blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER ban_recalc_fail BEFORE UPDATE ON lyrics FOR EACH ROW EXECUTE FUNCTION ban_recalc_fail()"
+			)
+			try {
+				await setBanned(db.env, BANNED_KEY, true)
+			} finally {
+				await db.pool.query("DROP TRIGGER IF EXISTS ban_recalc_fail ON lyrics")
+				await db.pool.query("DROP FUNCTION IF EXISTS ban_recalc_fail()")
+			}
+			expect(await unsettled()).toEqual([{ lyrics_id: lyric }])
+
+			await setBanned(db.env, BANNED_KEY, false)
+			expect(await unsettled()).toEqual([])
+			for (const key of ["voter-c", "voter-d", "voter-e", "voter-f"]) {
+				await castVote(db.env, lyric, await seedUser(key), -1)
+			}
+			await runVoteIntegrity(db.env)
+
+			expect(await reachedMedium(other, lyric)).toBe(1)
 		})
 
 		it("regression: one failed recalculation does not stop the rest of a ban", async () => {

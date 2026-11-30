@@ -1,3 +1,4 @@
+import { settleBans } from "@/db/ban-settlements"
 import { revokeConfidenceXpForLyrics } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
@@ -64,11 +65,12 @@ export async function runVoteIntegrity(
 		}
 	}
 	const swept = await sweepLoyalLyrics(env)
-	if (settled === 0 && swept === 0 && resynced === 0) return result
+	const bans = await settleBans(env)
+	if (settled === 0 && swept === 0 && resynced === 0 && bans === 0) return result
 
 	await evictFeedCaches(env)
 	await invalidateCuratorLeaderboardCache(env)
-	log.info("vote integrity", { ...result, settled, swept, resynced })
+	log.info("vote integrity", { ...result, settled, swept, resynced, bans })
 	return result
 }
 
