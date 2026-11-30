@@ -1,18 +1,23 @@
 import { config } from "@/config"
+import { type PendingSettlement, markSettled, pendingSettlements } from "@/db/ban-settlements"
 import { type AwardedBadge, evaluateAndAward } from "@/db/badges"
 import {
 	awardConfidenceXp,
 	awardConsensusVotes,
 	awardFirstForSongXp,
 	awardPenaltyXp,
+	revokeConfidenceXp,
+	revokePenaltyXp,
 } from "@/db/contribution-events"
 import { invalidateCacheForLyric } from "@/db/lyrics"
-import { updateReputations } from "@/db/reputation"
 import {
 	COUNTED_VOTE_PREDICATE,
 	LOYAL_ONLY_EXPR_JOINED,
+	NOW_EPOCH,
 	VOTE_HIDE_PREDICATE,
 } from "@/db/predicates"
+import { updateReputations } from "@/db/reputation"
+import { advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
 
@@ -33,20 +38,80 @@ interface LyricsScoreUpdate {
 	confidence: Confidence
 }
 
-export async function recalculateScore(env: Env, lyricsId: number): Promise<void> {
+export const SCORE_LOCK_NAMESPACE = 5301
+export const MARK_SCORE_STALE = "score_gen = score_gen + 1"
+
+interface RecalcPass {
+	update: LyricsScoreUpdate
+	gen: string
+}
+
+export async function recalculateScore(
+	env: Env,
+	lyricsId: number,
+	opts: { waitForLock?: boolean; marked?: string } = {}
+): Promise<void> {
+	if (opts.marked === undefined) {
+		const marked = await env.DB.prepare(
+			`UPDATE lyrics SET ${MARK_SCORE_STALE} WHERE id = ? AND deleted_at IS NULL RETURNING id`
+		)
+			.bind(lyricsId)
+			.first<{ id: number }>()
+		if (!marked) return
+	}
+
+	let last: RecalcPass | null = null
+	for (let pass = 0; pass < config.recalc.maxPasses; pass++) {
+		const result = await env.DB.transaction((tx) =>
+			recalcPass({ ...env, DB: tx }, lyricsId, opts.waitForLock === true)
+		)
+		if (result === "locked" && pass === 0 && opts.marked !== undefined) {
+			await waitForScoreGen(env, lyricsId, opts.marked)
+		}
+		if (result === "locked" || result === null) break
+		last = result
+		const stale = await env.DB.prepare(
+			"SELECT score_gen > ?::bigint AS stale FROM lyrics WHERE id = ? AND deleted_at IS NULL"
+		)
+			.bind(result.gen, lyricsId)
+			.first<{ stale: boolean }>()
+		if (!stale?.stale) break
+	}
+	if (!last) return
+
+	await invalidateCacheForLyric(env, lyricsId)
+
+	log.debug("recalculated score", { lyricsId, effective_score: last.update.effective_score })
+}
+
+async function waitForScoreGen(env: Env, lyricsId: number, gen: string): Promise<void> {
+	const deadline = Date.now() + config.recalc.voteWaitMs
+	while (Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, config.recalc.votePollMs))
+		const row = await env.DB.prepare(
+			"SELECT score_done_gen >= ?::bigint AS done FROM lyrics WHERE id = ?"
+		)
+			.bind(gen, lyricsId)
+			.first<{ done: boolean }>()
+		if (!row || row.done) return
+	}
+}
+
+async function recalcPass(
+	env: Env,
+	lyricsId: number,
+	waitForLock: boolean
+): Promise<RecalcPass | "locked" | null> {
+	if (waitForLock) await advisoryXactLockIds(env.DB, SCORE_LOCK_NAMESPACE, lyricsId)
+	else if (!(await tryAdvisoryXactLock(env.DB, SCORE_LOCK_NAMESPACE, lyricsId))) return "locked"
+
 	const row = await env.DB.prepare(
-		`SELECT video_id, deleted_at, submitter_id, ${LOYAL_ONLY_EXPR_JOINED} AS loyal_only
-		FROM lyrics l WHERE l.id = ?`
+		`SELECT l.score_gen::text AS gen, l.video_id, l.submitter_id, ${LOYAL_ONLY_EXPR_JOINED} AS loyal_only
+		FROM lyrics l WHERE l.id = ? AND l.deleted_at IS NULL`
 	)
 		.bind(lyricsId)
-		.first<{
-			video_id: string
-			deleted_at: number | null
-			submitter_id: number | null
-			loyal_only: boolean
-		}>()
-
-	if (!row || row.deleted_at !== null) return
+		.first<{ gen: string; video_id: string; submitter_id: number | null; loyal_only: boolean }>()
+	if (!row) return null
 
 	const votes = await env.DB.prepare(`
 		SELECT v.vote, u.reputation, u.avg_vote, v.is_self_vote
@@ -69,9 +134,11 @@ export async function recalculateScore(env: Env, lyricsId: number): Promise<void
 			vote_count = ?,
 			upvotes = ?,
 			downvotes = ?,
+			score = ?,
 			diversity_bonus = ?,
 			confidence = ?,
 			loyal_only = ?,
+			score_done_gen = ?::bigint,
 			score_updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER
 		WHERE id = ?
 	`)
@@ -80,21 +147,62 @@ export async function recalculateScore(env: Env, lyricsId: number): Promise<void
 			update.vote_count,
 			upvotes,
 			downvotes,
+			upvotes - downvotes,
 			update.diversity_bonus,
 			update.confidence,
 			loyalOnly,
+			row.gen,
 			update.id
 		)
 		.run()
-
-	await invalidateCacheForLyric(env, lyricsId)
-
+	await syncVoteHiddenSince(env, lyricsId)
 	if (typeof row.submitter_id === "number") {
 		await awardConfidenceXp(env, row.submitter_id, lyricsId, update.confidence)
 		await awardFirstForSongXp(env, row.submitter_id, lyricsId, row.video_id, update.confidence)
 	}
 
-	log.debug("recalculated score", { lyricsId, effective_score: update.effective_score })
+	return { update, gen: row.gen }
+}
+
+export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<void> {
+	const hidden = `COALESCE(${VOTE_HIDE_PREDICATE}, FALSE)`
+	const changed = `deleted_at IS NULL AND (vote_hidden_since IS NULL) = ${hidden}`
+	await env.DB.prepare(
+		`UPDATE lyrics SET vote_hidden_since = CASE WHEN ${hidden} THEN ${NOW_EPOCH} END
+		FROM (
+			SELECT id FROM lyrics
+			WHERE ${changed} ${lyricsId === undefined ? "" : "AND id = ?"}
+			ORDER BY id
+			FOR NO KEY UPDATE
+		) target
+		WHERE lyrics.id = target.id AND ${changed}`
+	)
+		.bind(...(lyricsId === undefined ? [] : [lyricsId]))
+		.run()
+}
+
+export async function settleBans(env: Env, lyricsIds?: number[]): Promise<number> {
+	let settled = 0
+	for (const settlement of await pendingSettlements(env.DB, lyricsIds)) {
+		try {
+			await settleBan(env, settlement)
+			settled++
+		} catch (err) {
+			log.error("ban settlement failed", { lyricsId: settlement.lyrics_id, error: String(err) })
+		}
+	}
+	return settled
+}
+
+async function settleBan(env: Env, settlement: PendingSettlement): Promise<void> {
+	await recalculateScore(env, settlement.lyrics_id, { waitForLock: true })
+	if (settlement.submitter_id !== null && !settlement.submitter_banned) {
+		await revokeConfidenceXp(env, settlement.submitter_id, [settlement.lyrics_id], {
+			from: settlement.confidence_before,
+			since: settlement.banned_vote_since ?? undefined,
+		})
+	}
+	await markSettled(env.DB, settlement)
 }
 
 export interface UserBadgeAward {
@@ -105,16 +213,16 @@ export interface UserBadgeAward {
 export async function updateScores(
 	env: Env
 ): Promise<{ updated: number; awarded: UserBadgeAward[] }> {
-	await env.DB.prepare(`
-		UPDATE users SET
-			avg_vote = COALESCE((SELECT AVG(vote) FROM votes WHERE votes.user_id = users.id), 0),
-			vote_count = (SELECT COUNT(*) FROM votes WHERE votes.user_id = users.id)
-	`).run()
+	await syncUserVoteStats(env)
 
 	await updateReputations(env)
 
 	await awardConsensusVotes(env).catch((err) =>
 		log.error("consensus xp failed", { error: (err as Error).message })
+	)
+
+	await settleBans(env).catch((err) =>
+		log.error("ban settlement failed", { error: (err as Error).message })
 	)
 
 	const staleLyrics = await env.DB.prepare(`
@@ -125,23 +233,42 @@ export async function updateScores(
 		JOIN lyrics l ON l.id = v.lyrics_id
 		WHERE v.created_at > (EXTRACT(EPOCH FROM NOW())::INTEGER - 21600)
 			AND l.deleted_at IS NULL
+		UNION
+		SELECT id FROM lyrics WHERE score_gen <> score_done_gen AND deleted_at IS NULL
 	`).all<{ lyrics_id: number }>()
 
 	const staleIds = (staleLyrics.results || []).map((r) => r.lyrics_id)
 
 	let updated = 0
 	for (const lyrics_id of staleIds) {
-		await recalculateScore(env, lyrics_id)
+		await recalculateScore(env, lyrics_id, { waitForLock: true })
 		updated++
 	}
 
 	log.debug("safety-net recalculated stale scores", { count: updated })
+
+	await syncVoteHiddenSince(env)
 
 	await applyAutoHidePenalty(env)
 
 	const awarded = await evaluateAffectedBadges(env, staleIds)
 
 	return { updated, awarded }
+}
+
+async function syncUserVoteStats(env: Env): Promise<void> {
+	await env.DB.prepare(`
+		UPDATE users u SET avg_vote = s.avg_vote, vote_count = s.vote_count
+		FROM (
+			SELECT u.id, COALESCE(AVG(v.vote), 0)::double precision AS avg_vote,
+				COUNT(v.vote)::int AS vote_count
+			FROM users u
+			LEFT JOIN votes v ON v.user_id = u.id
+			GROUP BY u.id
+		) s
+		WHERE s.id = u.id
+			AND (u.avg_vote IS DISTINCT FROM s.avg_vote OR u.vote_count IS DISTINCT FROM s.vote_count)
+	`).run()
 }
 
 async function evaluateAffectedBadges(env: Env, staleIds: number[]): Promise<UserBadgeAward[]> {
@@ -170,12 +297,15 @@ async function evaluateAffectedBadges(env: Env, staleIds: number[]): Promise<Use
 
 export async function recomputeAllScores(env: Env): Promise<{ updated: number }> {
 	const rows = await env.DB.prepare(
-		"SELECT id AS lyrics_id FROM lyrics WHERE deleted_at IS NULL AND vote_count > 0"
+		`SELECT id AS lyrics_id FROM lyrics l
+		WHERE l.deleted_at IS NULL
+			AND (l.vote_count > 0 OR l.score_gen <> l.score_done_gen
+				OR EXISTS (SELECT 1 FROM votes v WHERE v.lyrics_id = l.id))`
 	).all<{ lyrics_id: number }>()
 
 	let updated = 0
 	for (const { lyrics_id } of rows.results || []) {
-		await recalculateScore(env, lyrics_id)
+		await recalculateScore(env, lyrics_id, { waitForLock: true })
 		updated++
 	}
 
@@ -217,6 +347,30 @@ async function applyAutoHidePenalty(env: Env): Promise<void> {
 		affected_submitters: penalized.size,
 		affected_rows: flippedIds.length,
 		lyrics_ids: flippedIds.slice(0, 10),
+	})
+}
+
+export async function liftAutoHidePenalty(env: Env, lyricsIds: number[]): Promise<number[]> {
+	if (lyricsIds.length === 0) return []
+	return env.DB.transaction(async (tx) => {
+		const lifted = await tx
+			.prepare(
+				`UPDATE lyrics SET reputation_penalized = FALSE
+				WHERE id = ANY(?::int[]) AND reputation_penalized
+				RETURNING id, submitter_id`
+			)
+			.bind(lyricsIds)
+			.all<{ id: number; submitter_id: number | null }>()
+		const rows = lifted.results || []
+		await revokePenaltyXp(
+			{ ...env, DB: tx },
+			rows.map((r) => r.id)
+		)
+		const submitters = [
+			...new Set(rows.flatMap((r) => (r.submitter_id === null ? [] : [r.submitter_id]))),
+		]
+		await updateReputations({ ...env, DB: tx }, submitters)
+		return submitters
 	})
 }
 

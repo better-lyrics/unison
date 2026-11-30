@@ -8,7 +8,8 @@ import { canonicalJson, hashPublicKey } from "@/utils/crypto"
 import { describe, expect, it, vi } from "vitest"
 import { voteBotRoutes, voteRoutes } from "./votes"
 
-vi.mock("@/jobs/score-updater", () => ({
+vi.mock("@/jobs/score-updater", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/jobs/score-updater")>()),
 	recalculateScore: vi.fn(() => Promise.resolve()),
 }))
 vi.mock("@/db/users", async () => {
@@ -208,7 +209,7 @@ describe("POST /lyrics/:id/vote bearer path", () => {
 			LYRICS_ROW,
 			{ submitter_id: 99, video_id: "vid7", deleted_at: null },
 			null,
-			null,
+			{ written: 1 },
 			null,
 		])
 		const env = makeEnv(db, cache)
@@ -307,7 +308,7 @@ describe("DELETE /lyrics/:id/vote bearer path", () => {
 			{ id: 11, key_id: keyId },
 			LYRICS_ROW,
 			{ vote: 1, video_id: "vid7" },
-			null,
+			{ written: 1 },
 			null,
 		])
 		const env = makeEnv(db, cache)
@@ -450,7 +451,7 @@ describe("signed-envelope path regression", () => {
 			LYRICS_ROW,
 			{ submitter_id: 99, video_id: "vid7", deleted_at: null },
 			null,
-			null,
+			{ written: 1 },
 			null,
 		])
 		const env = makeEnv(db, makeMockCache())
@@ -485,7 +486,7 @@ describe("signed-envelope path regression", () => {
 			{ id: 22, key_id: keyId },
 			LYRICS_ROW,
 			{ vote: 1, video_id: "vid7" },
-			null,
+			{ written: 1 },
 			null,
 		])
 		const env = makeEnv(db, makeMockCache())
@@ -712,7 +713,7 @@ describe("vote rate limiting", () => {
 			LYRICS_ROW,
 			{ submitter_id: 99, video_id: "vid7", deleted_at: null },
 			null,
-			null,
+			{ written: 1 },
 			null,
 		])
 		const app = voteRoutes(makeEnv(db, cache))
@@ -748,7 +749,7 @@ describe("vote rate limiting", () => {
 			{ id: 11, key_id: keyId },
 			LYRICS_ROW,
 			{ vote: 1, video_id: "vid7" },
-			null,
+			{ written: 1 },
 			null,
 		])
 		const app = voteRoutes(makeEnv(db, cache))

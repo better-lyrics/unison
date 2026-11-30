@@ -1,6 +1,9 @@
 import { config } from "@/config"
 import { CONSENSUS_LYRICS_CTE, COUNTED_VOTE_PREDICATE } from "@/db/predicates"
+import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
+
+const log = new Logger("db")
 
 export interface ContributionEvent {
 	userId: number
@@ -51,9 +54,12 @@ export async function awardConfidenceXp(
 export async function revokeConfidenceXp(
 	env: Env,
 	submitterId: number,
-	lyricsIds: number[]
+	lyricsIds: number[],
+	scope: { from?: Confidence; since?: number } = {}
 ): Promise<number> {
 	if (lyricsIds.length === 0) return 0
+	const from = scope.from ?? null
+	const since = scope.since ?? null
 	const row = await env.DB.prepare(`
 		WITH removed AS (
 			DELETE FROM contribution_events e
@@ -63,16 +69,38 @@ export async function revokeConfidenceXp(
 				AND e.ref_type = 'lyric'
 				AND e.ref_id = ANY(?::int[])
 				AND (
-					(e.kind IN ('reached-medium', 'first-for-song') AND l.confidence = 'low')
-					OR (e.kind = 'reached-high' AND l.confidence <> 'high')
+					(e.kind IN ('reached-medium', 'first-for-song') AND l.confidence = 'low'
+						AND (?::text IS NULL OR ?::text <> 'low' OR e.created_at >= ?::int))
+					OR (e.kind = 'reached-high' AND l.confidence <> 'high'
+						AND (?::text IS NULL OR ?::text = 'high' OR e.created_at >= ?::int))
 				)
 			RETURNING e.delta
 		)
 		SELECT COALESCE(SUM(delta), 0)::int AS xp FROM removed
 	`)
-		.bind(submitterId, lyricsIds)
+		.bind(submitterId, lyricsIds, from, from, since, from, from, since)
 		.first<{ xp: number }>()
 	return row?.xp ?? 0
+}
+
+export async function revokeConfidenceXpForLyrics(
+	env: Env,
+	lyrics: { lyricsId: number; submitterId: number | null }[]
+): Promise<number> {
+	const bySubmitter = new Map<number, number[]>()
+	for (const { lyricsId, submitterId } of lyrics) {
+		if (submitterId === null) continue
+		bySubmitter.set(submitterId, [...(bySubmitter.get(submitterId) ?? []), lyricsId])
+	}
+	let xp = 0
+	for (const [submitterId, ids] of bySubmitter) {
+		try {
+			xp += await revokeConfidenceXp(env, submitterId, ids)
+		} catch (err) {
+			log.error("confidence xp revoke failed", { submitterId, error: String(err) })
+		}
+	}
+	return xp
 }
 
 export async function awardRequestFilledXp(
@@ -124,6 +152,15 @@ export async function awardPenaltyXp(
 		refType: "lyric",
 		refId: lyricsId,
 	})
+}
+
+export async function revokePenaltyXp(env: Env, lyricsIds: number[]): Promise<void> {
+	if (lyricsIds.length === 0) return
+	await env.DB.prepare(
+		"DELETE FROM contribution_events WHERE kind = 'penalized' AND ref_type = 'lyric' AND ref_id = ANY(?::int[])"
+	)
+		.bind(lyricsIds)
+		.run()
 }
 
 export async function awardStrikePenaltyXp(

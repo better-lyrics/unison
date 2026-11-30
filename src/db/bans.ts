@@ -1,40 +1,79 @@
+import { config } from "@/config"
+import { recordBanSettlements } from "@/db/ban-settlements"
 import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
 import type { D1Compat } from "@/infra/database"
-import { recalculateScore } from "@/jobs/score-updater"
+import { Logger } from "@/infra/logger"
+import { settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 
+const log = new Logger("db")
+
 export async function setBanned(env: Env, keyId: string, banned: boolean): Promise<boolean> {
-	const row = await env.DB.transaction(async (tx) => {
-		const user = await tx
-			.prepare("SELECT id FROM users WHERE key_id = ?")
-			.bind(keyId)
-			.first<{ id: number }>()
-		if (!user) return null
-		if (banned) await lockRevisionAuthor(tx, user.id)
+	return (await setBannedMany(env, [keyId], banned)) > 0
+}
+
+export async function setBannedMany(env: Env, keyIds: string[], banned: boolean): Promise<number> {
+	let count = 0
+	const lyricsIds = new Set<number>()
+	const { banChunkSize } = config.moderation
+	try {
+		for (let start = 0; start < keyIds.length; start += banChunkSize) {
+			const chunk = await banChunk(env, keyIds.slice(start, start + banChunkSize), banned)
+			count += chunk.users.length
+			for (const user of chunk.users) await invalidateCacheForAccount(env, user.key_id)
+			const inFlight = await recordBanSettlements(
+				env.DB,
+				chunk.users.map((u) => u.id),
+				{ banned, uncoveredOnly: true }
+			)
+			for (const id of [...chunk.lyricsIds, ...inFlight]) lyricsIds.add(id)
+		}
+	} finally {
+		if (count > 0)
+			await finishBan(
+				env,
+				[...lyricsIds].sort((a, b) => a - b)
+			)
+	}
+	return count
+}
+
+async function finishBan(env: Env, lyricsIds: number[]): Promise<void> {
+	const steps: [string, () => Promise<unknown>][] = [
+		["settle", () => settleBans(env, lyricsIds)],
+		["feed eviction", () => evictFeedCaches(env)],
+		["leaderboard eviction", () => invalidateCuratorLeaderboardCache(env)],
+	]
+	for (const [step, run] of steps) {
+		await run().catch((err) => log.error("ban follow-up failed", { step, error: String(err) }))
+	}
+}
+
+function banChunk(env: Env, keyIds: string[], banned: boolean) {
+	return env.DB.transaction(async (tx) => {
+		const found = await tx
+			.prepare(
+				"SELECT id, key_id FROM users WHERE key_id = ANY(?::text[]) ORDER BY id FOR NO KEY UPDATE"
+			)
+			.bind(keyIds)
+			.all<{ id: number; key_id: string }>()
+		const users = found.results
+		const ids = users.map((u) => u.id)
+		if (banned) for (const user of users) await lockRevisionAuthor(tx, user.id)
 		await tx
 			.prepare(
 				`UPDATE users SET banned_at = CASE WHEN ? THEN COALESCE(banned_at, EXTRACT(EPOCH FROM NOW())::INTEGER) END
-				 WHERE key_id = ?`
+				 WHERE id = ANY(?::int[])`
 			)
-			.bind(banned, keyId)
+			.bind(banned, ids)
 			.run()
-		if (banned) await withdrawPendingSuggestionsBy(tx, user.id)
-		return user
+		const lyricsIds = await recordBanSettlements(tx, ids, { banned })
+		if (banned) for (const user of users) await withdrawPendingSuggestionsBy(tx, user.id)
+		return { users, lyricsIds }
 	})
-	if (!row) return false
-
-	const voted = await env.DB.prepare("SELECT lyrics_id FROM votes WHERE user_id = ?")
-		.bind(row.id)
-		.all<{ lyrics_id: number }>()
-	for (const { lyrics_id } of voted.results) await recalculateScore(env, lyrics_id)
-
-	await invalidateCacheForAccount(env, keyId)
-	await evictFeedCaches(env)
-	await invalidateCuratorLeaderboardCache(env)
-	return true
 }
 
 export async function isBanned(db: D1Compat, userId: number): Promise<boolean> {

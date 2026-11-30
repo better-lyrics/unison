@@ -158,6 +158,7 @@ export const config = {
 
 	moderation: {
 		reportsThreshold: 2,
+		banChunkSize: 500,
 		autoHide: {
 			minVotes: 3,
 			downvoteRatio: 0.8,
@@ -229,6 +230,12 @@ export const config = {
 		minVotesForConfidence: 3,
 		minScoreForConfidence: 0.5,
 		voteWeightFloor: 0.5,
+	},
+
+	recalc: {
+		maxPasses: 50,
+		voteWaitMs: 1500,
+		votePollMs: 25,
 	},
 
 	voteIntegrity: {

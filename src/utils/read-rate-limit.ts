@@ -4,11 +4,13 @@ import { isBlyricsApiRequest } from "@/utils/blyrics-api-auth"
 import { Elysia } from "elysia"
 
 export function clientIp(headers: Record<string, string | undefined>): string {
-	const xff = headers["x-forwarded-for"]
-	if (xff) return xff.split(",")[0].trim()
-	const real = headers["x-real-ip"]
-	if (real) return real
-	return "unknown"
+	const hops = (headers["x-forwarded-for"] ?? "")
+		.split(",")
+		.map((hop) => hop.trim())
+		.filter(Boolean)
+	return (
+		headers["cf-connecting-ip"]?.trim() || headers["x-real-ip"]?.trim() || hops.at(-1) || "unknown"
+	)
 }
 
 export function readBucket(headers: Record<string, string | undefined>): {

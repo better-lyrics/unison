@@ -5,7 +5,11 @@ import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import pg from "pg"
 import { config } from "@/config"
-import { editorsSql } from "@/db/predicates"
+import {
+	BANNED_SUBMITTER_PREDICATE,
+	BANNED_SUBMITTER_PREDICATE_JOINED,
+	editorsSql,
+} from "@/db/predicates"
 import { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import { createStorage, type Storage } from "@/infra/storage"
@@ -98,7 +102,8 @@ export async function materializeDumpSchema(env: Env): Promise<void> {
 					`CREATE TABLE public_dump.lyrics AS SELECT ${LYRICS_KEEP_COLUMNS},
 					(SELECT u.key_id FROM public.users u WHERE u.id = lyrics.submitter_id) AS submitter_key_id,
 					? || video_id || ? || id AS url
-				FROM public.lyrics`
+				FROM public.lyrics
+				WHERE NOT ${BANNED_SUBMITTER_PREDICATE}`
 				)
 				.bind(`${SITE}/song/`, "?variantId="),
 			tx.prepare(
@@ -121,7 +126,8 @@ export async function materializeDumpSchema(env: Env): Promise<void> {
 				SELECT l.id AS lyrics_id, u.key_id, e.last_at AS last_edited_at
 				FROM public.lyrics l
 				CROSS JOIN LATERAL (${editorsSql("l")}) e
-				JOIN public.users u ON u.id = e.author_id`
+				JOIN public.users u ON u.id = e.author_id
+				WHERE NOT ${BANNED_SUBMITTER_PREDICATE_JOINED}`
 			),
 			tx.prepare("CREATE INDEX ON public_dump.lyric_editors (lyrics_id)"),
 			tx.prepare("CREATE INDEX ON public_dump.lyric_editors (key_id)"),

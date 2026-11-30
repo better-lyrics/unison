@@ -1,4 +1,4 @@
-import { revokeConfidenceXp } from "@/db/contribution-events"
+import { revokeConfidenceXpForLyrics } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForSubmitter } from "@/db/lyrics"
@@ -22,7 +22,7 @@ import {
 } from "@/db/vote-strikes"
 import { Logger } from "@/infra/logger"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
-import { recalculateScore } from "@/jobs/score-updater"
+import { recalculateScore, settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 
 const log = new Logger("cron")
@@ -40,6 +40,10 @@ export async function runVoteIntegrity(
 	now = Math.floor(Date.now() / 1000),
 	opts: { all?: boolean } = {}
 ): Promise<{ strikes: number; keys: number }> {
+	const bans = await settleBans(env).catch((err) => {
+		log.error("ban settlement failed", { error: String(err) })
+		return 0
+	})
 	const suspects = await findSuspectKeys(env, { now, all: opts.all })
 	const recorded = suspects.length > 0 ? await recordStrikes(env, suspects, now) : []
 	const rivalStrikes = await strikeRivals(env, now, opts.all)
@@ -64,11 +68,11 @@ export async function runVoteIntegrity(
 		}
 	}
 	const swept = await sweepLoyalLyrics(env)
-	if (settled === 0 && swept === 0 && resynced === 0) return result
+	if (settled === 0 && swept === 0 && resynced === 0 && bans === 0) return result
 
 	await evictFeedCaches(env)
 	await invalidateCuratorLeaderboardCache(env)
-	log.info("vote integrity", { ...result, settled, swept, resynced })
+	log.info("vote integrity", { ...result, settled, swept, resynced, bans })
 	return result
 }
 
@@ -92,26 +96,17 @@ export async function backfillRivalStrikes(
 }
 
 async function sweepLoyalLyrics(env: Env): Promise<number> {
-	const bySubmitter = new Map<number, number[]>()
-	let swept = 0
+	const recalculated: { lyricsId: number; submitterId: number | null }[] = []
 	for (const lyric of await staleLoyalLyrics(env)) {
 		try {
-			await recalculateScore(env, lyric.id)
-			swept++
-			if (lyric.submitterId === null) continue
-			bySubmitter.set(lyric.submitterId, [...(bySubmitter.get(lyric.submitterId) ?? []), lyric.id])
+			await recalculateScore(env, lyric.id, { waitForLock: true })
+			recalculated.push({ lyricsId: lyric.id, submitterId: lyric.submitterId })
 		} catch (err) {
 			log.error("loyal sweep recalculation failed", { lyricsId: lyric.id, error: String(err) })
 		}
 	}
-	for (const [submitterId, ids] of bySubmitter) {
-		try {
-			await revokeConfidenceXp(env, submitterId, ids)
-		} catch (err) {
-			log.error("loyal sweep xp revoke failed", { submitterId, error: String(err) })
-		}
-	}
-	return swept
+	await revokeConfidenceXpForLyrics(env, recalculated)
+	return recalculated.length
 }
 
 async function settleStrike(env: Env, strike: UnsettledStrike, now: number): Promise<void> {
@@ -123,7 +118,7 @@ async function settleStrike(env: Env, strike: UnsettledStrike, now: number): Pro
 
 async function refreshVotedLyrics(env: Env, submitterId: number, keyIds: number[]): Promise<void> {
 	const lyricsIds = await lyricsVotedByKeys(env, keyIds)
-	for (const id of lyricsIds) await recalculateScore(env, id)
+	for (const id of lyricsIds) await recalculateScore(env, id, { waitForLock: true })
 	const scope = new Set([submitterId, ...keyIds, ...(await votersOn(env, lyricsIds))])
 	await updateReputations(env, [...scope])
 }

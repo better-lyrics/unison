@@ -59,6 +59,8 @@ function createMockDB(queue: unknown[]): MockDBResult {
 	}
 }
 
+const locked = [{ id: 1 }, { locked: true }]
+
 describe("calculateScore", () => {
 	it("returns correct weighted score for equal reputation votes", () => {
 		const votes = [
@@ -333,9 +335,7 @@ describe("loyal-only lyrics", () => {
 	})
 
 	it("defaults to not loyal-only", () => {
-		expect(calculateScore(1, diverse).confidence).toBe(
-			calculateScore(1, diverse, false).confidence
-		)
+		expect(calculateScore(1, diverse).confidence).toBe(calculateScore(1, diverse, false).confidence)
 	})
 })
 
@@ -348,12 +348,13 @@ describe("recalculateScore loyal_only", () => {
 
 	it("writes loyal_only and low confidence for a loyal-only lyric", async () => {
 		const { db, calls } = createMockDB([
-			{ video_id: "v1", deleted_at: null, submitter_id: null, loyal_only: true },
+			...locked,
+			{ video_id: "v1", submitter_id: null, loyal_only: true },
 			votes,
 		])
 		await recalculateScore({ DB: db } as unknown as Env, 1)
 
-		const update = calls.find((c) => c.sql.includes("UPDATE lyrics"))
+		const update = calls.find((c) => /loyal_only\s*=\s*\?/.test(c.sql))
 		expect(update?.sql).toMatch(/loyal_only\s*=\s*\?/)
 		expect(update?.params).toContain(true)
 		expect(update?.params).toContain("low")
@@ -361,26 +362,27 @@ describe("recalculateScore loyal_only", () => {
 
 	it("writes loyal_only false for an open lyric", async () => {
 		const { db, calls } = createMockDB([
-			{ video_id: "v1", deleted_at: null, submitter_id: null, loyal_only: false },
+			...locked,
+			{ video_id: "v1", submitter_id: null, loyal_only: false },
 			votes,
 		])
 		await recalculateScore({ DB: db } as unknown as Env, 1)
 
-		const update = calls.find((c) => c.sql.includes("UPDATE lyrics"))
+		const update = calls.find((c) => /loyal_only\s*=\s*\?/.test(c.sql))
 		expect(update?.params).toContain(false)
 		expect(update?.params).toContain("medium")
 	})
 })
 
 describe("soft-delete handling", () => {
-	it("recalculateScore early-returns when the row is deleted (no UPDATE)", async () => {
-		const { db, calls } = createMockDB([{ video_id: "v1", deleted_at: 1700000000 }])
+	it("recalculateScore early-returns when the row is deleted (no score write)", async () => {
+		const { db, calls } = createMockDB([null])
 		const env = { DB: db } as unknown as Env
 
 		await recalculateScore(env, 1)
 
 		expect(calls).toHaveLength(1)
-		expect(calls[0].sql).toMatch(/SELECT\s+video_id,\s+deleted_at/i)
+		expect(calls[0].sql).toMatch(/deleted_at\s+IS\s+NULL/i)
 	})
 
 	it("recalculateScore early-returns when the row does not exist", async () => {
@@ -418,7 +420,7 @@ describe("soft-delete handling", () => {
 
 describe("auto-hide reputation penalty", () => {
 	it("applies penalty to submitters of newly auto-hidden rows", async () => {
-		const { db, calls } = createMockDB([[], [{ id: 10, submitter_id: 42 }]])
+		const { db, calls } = createMockDB([[], [], [{ id: 10, submitter_id: 42 }]])
 		const env = { DB: db } as unknown as Env
 
 		await updateScores(env)
@@ -453,6 +455,7 @@ describe("auto-hide reputation penalty", () => {
 	it("sums penalty when a submitter has multiple newly-hidden rows", async () => {
 		const { db, calls } = createMockDB([
 			[],
+			[],
 			[
 				{ id: 10, submitter_id: 42 },
 				{ id: 11, submitter_id: 42 },
@@ -468,7 +471,7 @@ describe("auto-hide reputation penalty", () => {
 	})
 
 	it("wraps the mark UPDATE and user-penalty updates in a single transaction", async () => {
-		const result = createMockDB([[], [{ id: 10, submitter_id: 42 }]])
+		const result = createMockDB([[], [], [{ id: 10, submitter_id: 42 }]])
 		const env = { DB: result.db } as unknown as Env
 
 		await updateScores(env)
@@ -489,7 +492,7 @@ describe("auto-hide reputation penalty", () => {
 	it("rolls back the mark UPDATE when the user-penalty update throws", async () => {
 		const calls: { sql: string; params: unknown[] }[] = []
 		const state = { transactionCount: 0, committed: true }
-		const queue: unknown[] = [[], [{ id: 10, submitter_id: 42 }]]
+		const queue: unknown[] = [[], [], [{ id: 10, submitter_id: 42 }]]
 		const db = {
 			prepare(sql: string) {
 				let params: unknown[] = []
@@ -586,7 +589,7 @@ describe("recalculateScore vote-count resync", () => {
 			{ vote: 1, reputation: 1.0, avg_vote: 0.3, is_self_vote: 0 },
 			{ vote: -1, reputation: 1.0, avg_vote: -0.1, is_self_vote: 0 },
 		]
-		const { db, calls } = createMockDB([{ video_id: "v1", deleted_at: null }, votes])
+		const { db, calls } = createMockDB([...locked, { video_id: "v1" }, votes])
 		const env = { DB: db } as unknown as Env
 
 		await recalculateScore(env, 1)
@@ -602,7 +605,7 @@ describe("recalculateScore vote-count resync", () => {
 	})
 
 	it("zeroes upvotes and downvotes when a row has no votes", async () => {
-		const { db, calls } = createMockDB([{ video_id: "v1", deleted_at: null }, []])
+		const { db, calls } = createMockDB([...locked, { video_id: "v1" }, []])
 		const env = { DB: db } as unknown as Env
 
 		await recalculateScore(env, 1)
@@ -619,9 +622,12 @@ describe("recomputeAllScores", () => {
 	it("recalculates every live lyric that has votes", async () => {
 		const { db, calls } = createMockDB([
 			[{ lyrics_id: 1 }, { lyrics_id: 2 }],
-			{ video_id: "v1", deleted_at: null },
+			{ id: 1 },
+			{ video_id: "v1" },
 			[{ vote: 1, reputation: 1.0, avg_vote: 0.2, is_self_vote: 0 }],
-			{ video_id: "v2", deleted_at: null },
+			{ stale: false },
+			{ id: 2 },
+			{ video_id: "v2" },
 			[{ vote: -1, reputation: 1.0, avg_vote: -0.1, is_self_vote: 0 }],
 		])
 		const env = { DB: db } as unknown as Env
@@ -647,15 +653,14 @@ describe("recomputeAllScores", () => {
 	})
 
 	it("skips the UPDATE for a row that was deleted after selection", async () => {
-		const { db, calls } = createMockDB([
-			[{ lyrics_id: 1 }],
-			{ video_id: "v1", deleted_at: 1700000000 },
-		])
+		const { db, calls } = createMockDB([[{ lyrics_id: 1 }], null])
 		const env = { DB: db } as unknown as Env
 
 		await recomputeAllScores(env)
 
-		const updates = calls.filter((c) => c.sql.includes("UPDATE lyrics"))
+		const updates = calls.filter(
+			(c) => c.sql.includes("UPDATE lyrics") && /effective_score\s*=\s*\?/.test(c.sql)
+		)
 		expect(updates).toHaveLength(0)
 	})
 })

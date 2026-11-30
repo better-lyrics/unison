@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { castVote, removeVote } from "./votes"
 
 // Mock fire-and-forget side effects so they don't run in tests.
-vi.mock("@/jobs/score-updater", () => ({
+vi.mock("@/jobs/score-updater", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/jobs/score-updater")>()),
 	recalculateScore: vi.fn(() => Promise.resolve()),
 }))
 vi.mock("./users", () => ({
@@ -57,6 +58,7 @@ interface MockDB {
 	calls: DBStep[]
 	queue: unknown[]
 	prepare(sql: string): MockPreparedStatement
+	transaction<T>(fn: (tx: MockDB) => Promise<T>): Promise<T>
 	batch(stmts: MockPreparedStatement[]): Promise<void>
 }
 
@@ -67,6 +69,9 @@ function createMockDB(queue: unknown[] = []): MockDB {
 		queue,
 		prepare(sql: string) {
 			return new MockPreparedStatement(sql, db)
+		},
+		async transaction<T>(fn: (tx: MockDB) => Promise<T>): Promise<T> {
+			return fn(db)
 		},
 		async batch(stmts: MockPreparedStatement[]) {
 			for (const stmt of stmts) {
@@ -125,6 +130,8 @@ describe("castVote", () => {
 		const db = createMockDB([
 			{ submitter_id: 99, video_id: "vidABC" }, // SELECT submitter_id, video_id
 			null, // SELECT existing vote (none)
+			{ written: 1 },
+			{ gen: "1" },
 			[{ video_id: "vidABC" }], // invalidateCacheForLyric fan-out
 		])
 		const env = createEnv(db, cache)
@@ -140,6 +147,8 @@ describe("castVote", () => {
 		const db = createMockDB([
 			{ submitter_id: 99, video_id: "vidXYZ" }, // SELECT lyrics row
 			{ vote: 1 }, // SELECT existing vote (was upvote)
+			{ written: 1 },
+			{ gen: "1" },
 			[{ video_id: "vidXYZ" }], // invalidateCacheForLyric fan-out
 		])
 		const env = createEnv(db, cache)
@@ -170,6 +179,8 @@ describe("castVote", () => {
 		const db = createMockDB([
 			{ submitter_id: 99, video_id: "vid" },
 			null,
+			{ written: 1 },
+			{ gen: "1" },
 			[{ video_id: "vid" }], // invalidateCacheForLyric fan-out
 		])
 		const env = createEnv(db, cache)
@@ -186,6 +197,7 @@ describe("castVote", () => {
 		const db = createMockDB([
 			{ submitter_id: 42, video_id: "vid" }, // submitter == voter
 			null,
+			{ written: 1 },
 		])
 		const env = createEnv(db, cache)
 
@@ -202,6 +214,7 @@ describe("castVote", () => {
 		const db = createMockDB([
 			{ submitter_id: 99, video_id: "vid" }, // different submitter
 			null,
+			{ written: 1 },
 		])
 		const env = createEnv(db, cache)
 
@@ -213,7 +226,7 @@ describe("castVote", () => {
 
 	it("fetches submitter_id and deleted_at in a single round-trip", async () => {
 		const cache = createMockCache()
-		const db = createMockDB([{ submitter_id: 1, deleted_at: null }, null])
+		const db = createMockDB([{ submitter_id: 1, deleted_at: null }, null, { written: 1 }])
 		const env = createEnv(db, cache)
 
 		await castVote(env, 1, 42, 1)
@@ -230,6 +243,8 @@ describe("removeVote", () => {
 		const cache = createMockCache()
 		const db = createMockDB([
 			{ vote: 1, video_id: "vidREM" }, // SELECT vote + joined video_id
+			{ written: 1 },
+			{ gen: "1" },
 			[{ video_id: "vidREM" }], // invalidateCacheForLyric fan-out
 		])
 		const env = createEnv(db, cache)
@@ -264,18 +279,17 @@ describe("removeVote", () => {
 		expect(sql).toContain("v.vote")
 	})
 
-	it("issues UPDATE lyrics with vote-magnitude reversal", async () => {
+	it("leaves the vote counts to the recalculation", async () => {
 		const cache = createMockCache()
-		const db = createMockDB([{ vote: 1, video_id: "vid" }])
+		const db = createMockDB([{ vote: 1, video_id: "vid" }, { written: 1 }, { gen: "1" }])
 		const env = createEnv(db, cache)
 
 		await removeVote(env, 1, 42)
 
-		const updateCall = db.calls.find((c) => c.sql.includes("UPDATE lyrics"))
-		expect(updateCall).toBeDefined()
-		// vote (param 0,1,2) is the original vote being undone
-		expect(updateCall?.params[0]).toBe(1)
-		expect(updateCall?.params[3]).toBe(1) // lyricsId
+		const updates = db.calls.filter((c) => c.sql.includes("UPDATE lyrics"))
+		expect(updates).toHaveLength(1)
+		expect(updates[0].sql).toContain("score_gen = score_gen + 1")
+		expect(updates[0].sql).not.toMatch(/\b(upvotes|downvotes|vote_count|score)\s*=/)
 	})
 })
 

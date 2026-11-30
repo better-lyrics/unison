@@ -225,6 +225,11 @@ ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS reputation_penalized BOOLEAN DEFAULT
 
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS loyal_only BOOLEAN NOT NULL DEFAULT FALSE;
 
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS score_gen BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS score_done_gen BIGINT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_lyrics_score_stale ON lyrics(id) WHERE score_gen <> score_done_gen;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS vote_hidden_since INTEGER;
+
 -- Language detection metadata.
 -- `language` keeps its semantic meaning (NULL = unknown).
 -- `language_source` records whether the language came from the submitter or
@@ -734,6 +739,17 @@ CREATE TABLE IF NOT EXISTS report_case_votes (
 );
 
 -- ---- vote integrity ----
+
+CREATE TABLE IF NOT EXISTS ban_settlements (
+    lyrics_id INTEGER PRIMARY KEY REFERENCES lyrics(id) ON DELETE CASCADE,
+    confidence_before TEXT NOT NULL CHECK (confidence_before IN ('low', 'medium', 'high')),
+    created_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
+    banned_vote_since INTEGER,
+    settled_at INTEGER,
+    revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ban_settlements_unsettled
+    ON ban_settlements(lyrics_id) WHERE settled_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS vote_strikes (
     id SERIAL PRIMARY KEY,

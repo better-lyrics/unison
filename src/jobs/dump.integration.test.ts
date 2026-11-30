@@ -67,13 +67,15 @@ describeIntegration("dump pipeline (integration)", () => {
 			VALUES
 				(1, 'abc123', 'Song A', 'Artist A', 180, 'song a', 'artist a', 'gzipped-base64', 'lrc', 1),
 				(2, 'def456', 'Song B', 'Artist B', 200, 'song b', 'artist b', 'gzipped-base64', 'plain', 1),
-				(3, 'ghi789', 'Song C', 'Artist C', 210, 'song c', 'artist c', 'gzipped-base64', 'plain', 2)
+				(3, 'ghi789', 'Song C', 'Artist C', 210, 'song c', 'artist c', 'gzipped-base64', 'plain', 2),
+				(4, 'jkl012', 'Song D', 'Artist D', 190, 'song d', 'artist d', 'gzipped-base64', 'plain', 4)
 		`)
 		await sourcePool.query(`
 			INSERT INTO lyric_revisions (lyrics_id, rev_no, lyrics, format, sync_type, content_hash, author_id, status, created_at)
 			VALUES
 				(1, 2, 'gzipped-base64', 'lrc', 'linesync', 'edit-a', 3, 'live', 1700000000),
-				(2, 2, 'gzipped-base64', 'plain', 'plain', 'edit-b', 4, 'live', 1700000000)
+				(2, 2, 'gzipped-base64', 'plain', 'plain', 'edit-b', 4, 'live', 1700000000),
+				(4, 2, 'gzipped-base64', 'plain', 'plain', 'edit-d', 2, 'live', 1700000000)
 		`)
 		await sourcePool.query(`
 			INSERT INTO requested_songs (video_id, song, artist) VALUES ('xyz789', 'Wanted', 'Someone')

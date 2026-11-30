@@ -134,3 +134,23 @@ export function isUniqueViolation(err: unknown): boolean {
 export async function advisoryXactLock(tx: D1Compat, key: string): Promise<void> {
 	await tx.prepare("SELECT pg_advisory_xact_lock(hashtext(?))").bind(key).run()
 }
+
+export async function advisoryXactLockIds(
+	tx: D1Compat,
+	namespace: number,
+	id: number
+): Promise<void> {
+	await tx.prepare("SELECT pg_advisory_xact_lock(?::int, ?::int)").bind(namespace, id).run()
+}
+
+export async function tryAdvisoryXactLock(
+	tx: D1Compat,
+	namespace: number,
+	id: number
+): Promise<boolean> {
+	const row = await tx
+		.prepare("SELECT pg_try_advisory_xact_lock(?::int, ?::int) AS locked")
+		.bind(namespace, id)
+		.first<{ locked: boolean }>()
+	return row?.locked === true
+}
