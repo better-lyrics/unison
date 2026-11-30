@@ -5,7 +5,7 @@ import { lapseUnqualifiedCases, reopenCasesReportedBy } from "@/db/flags"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
-import { releaseStrikeKeys, releasedFromStrike } from "@/db/vote-strikes"
+import { releaseStrikeKeys, releasedKeys } from "@/db/vote-strikes"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
@@ -83,16 +83,15 @@ function banChunk(env: Env, keyIds: string[], banned: boolean, cohortId: number 
 		let users = found.results
 		if (banned && cohortId !== null) {
 			if (!(await cohortStillOpen(tx, cohortId))) return { users: [], lyricsIds: [] }
-			const released = await releasedFromStrike(
+			const released = await releasedKeys(
 				tx,
-				cohortId,
 				users.map((u) => u.id)
 			)
 			users = users.filter((u) => !released.has(u.id))
 		}
 		const ids = users.map((u) => u.id)
 		if (banned) for (const user of users) await lockRevisionAuthor(tx, user.id)
-		else await releaseStrikeKeys(tx, ids)
+		if (!banned || cohortId === null) await releaseStrikeKeys(tx, ids)
 		await tx
 			.prepare(
 				`UPDATE users SET ban_cohort_id = CASE WHEN ? AND banned_at IS NOT NULL AND ?::int IS NOT NULL

@@ -290,6 +290,7 @@ export const config = {
 			minJaccard: 0.5,
 			minKeys: 3,
 			maxExactKeys: 200,
+			readTimeoutMs: 60_000,
 		},
 	},
 

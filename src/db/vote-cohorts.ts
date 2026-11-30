@@ -77,19 +77,6 @@ export async function findCohortKeys(env: Env, now: number): Promise<CohortKey[]
 	})
 }
 
-export async function bannedCohortCreations(env: Env, from: number, to: number): Promise<number[]> {
-	const res = await env.DB.prepare(
-		`SELECT u.created_at FROM vote_strike_holds h
-		JOIN vote_strikes s ON s.id = h.strike_id
-		JOIN users u ON u.id = h.user_id
-		WHERE h.acted AND NOT h.released AND s.kind = 'cohort' AND s.undone_at IS NULL
-			AND u.banned_at IS NOT NULL AND u.created_at BETWEEN ?::int AND ?::int`
-	)
-		.bind(from, to)
-		.all<{ created_at: number }>()
-	return res.results.map((r) => r.created_at)
-}
-
 export async function openHolds(env: Env, userIds: number[]): Promise<Map<number, number>> {
 	const res = await env.DB.prepare(
 		`SELECT DISTINCT ON (h.user_id) h.user_id, h.strike_id FROM vote_strike_holds h
@@ -190,7 +177,14 @@ export interface CliquePair {
 
 export async function findCliquePairs(env: Env, now: number): Promise<CliquePair[]> {
 	const { windowSec, fanOutCap, minShared, minJaccard } = config.voteIntegrity.clique
-	const res = await env.DB.prepare(`
+	return env.DB.transaction(async (tx) => {
+		await tx
+			.prepare(
+				`SET LOCAL statement_timeout = ${Math.floor(config.voteIntegrity.clique.readTimeoutMs)}`
+			)
+			.run()
+		const res = await tx
+			.prepare(`
 		WITH eligible AS (
 			SELECT v.user_id, v.lyrics_id, v.vote
 			FROM votes v
@@ -226,14 +220,15 @@ export async function findCliquePairs(env: Env, now: number): Promise<CliquePair
 		WHERE p.shared::float8 / (sa.n + sb.n - p.shared) >= ?::float8
 		ORDER BY p.a, p.b
 	`)
-		.bind(now - windowSec, COMMUNITY_KEY_ID, fanOutCap, minShared, minShared, minJaccard)
-		.all<{ a: number; b: number; shared: number | string; jaccard: number }>()
-	return res.results.map((r) => ({
-		a: r.a,
-		b: r.b,
-		shared: Number(r.shared),
-		jaccard: Number(r.jaccard),
-	}))
+			.bind(now - windowSec, COMMUNITY_KEY_ID, fanOutCap, minShared, minShared, minJaccard)
+			.all<{ a: number; b: number; shared: number | string; jaccard: number }>()
+		return res.results.map((r) => ({
+			a: r.a,
+			b: r.b,
+			shared: Number(r.shared),
+			jaccard: Number(r.jaccard),
+		}))
+	})
 }
 
 export async function cliqueCaseKeys(env: Env): Promise<Set<number>> {

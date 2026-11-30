@@ -745,7 +745,8 @@ export async function claimHeldKeysForBan(
 			.prepare(
 				`SELECT u.key_id FROM vote_strike_holds h
 				JOIN users u ON u.id = h.user_id
-				WHERE h.strike_id = ? AND NOT h.acted AND NOT h.released AND u.banned_at IS NULL
+				WHERE h.strike_id = ? AND NOT h.acted AND u.banned_at IS NULL
+					AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)
 					AND u.key_id <> ?
 					AND u.id NOT IN (SELECT user_id FROM committee_members)
 				ORDER BY u.id`
@@ -827,16 +828,12 @@ export async function unfinishedCohortUnbans(env: Env): Promise<string[]> {
 	return res.results.map((r) => r.key_id)
 }
 
-export async function releasedFromStrike(
-	tx: D1Compat,
-	strikeId: number,
-	userIds: number[]
-): Promise<Set<number>> {
+export async function releasedKeys(tx: D1Compat, userIds: number[]): Promise<Set<number>> {
 	const res = await tx
 		.prepare(
-			"SELECT user_id FROM vote_strike_holds WHERE strike_id = ? AND released AND user_id = ANY(?::int[])"
+			"SELECT DISTINCT user_id FROM vote_strike_holds WHERE released AND user_id = ANY(?::int[])"
 		)
-		.bind(strikeId, userIds)
+		.bind(userIds)
 		.all<{ user_id: number }>()
 	return new Set(res.results.map((r) => r.user_id))
 }

@@ -7,8 +7,8 @@ import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForSubmitter } from "@/db/lyrics"
 import { updateReputations } from "@/db/reputation"
 import {
+	type CliquePair,
 	type CohortKey,
-	bannedCohortCreations,
 	cliqueCaseKeys,
 	cohortTargets,
 	findCliquePairs,
@@ -278,14 +278,7 @@ async function detectCohorts(env: Env, now: number, dryRun: boolean): Promise<Co
 	}
 	const freshVotes = await alertOnVolume(env, now)
 	const actions: CohortRunAction[] = []
-	const keys = await findCohortKeys(env, now)
-	const span = config.voteIntegrity.cohort.creationClusterSec
-	const created = keys.map((k) => k.createdAt)
-	const bannedCreations =
-		keys.length === 0
-			? []
-			: await bannedCohortCreations(env, Math.min(...created) - span, Math.max(...created) + span)
-	for (const group of planCohorts(keys, bannedCreations)) {
+	for (const group of planCohorts(await findCohortKeys(env, now))) {
 		try {
 			const action = dryRun
 				? await previewCohort(env, group, now)
@@ -398,18 +391,13 @@ interface CohortPlan {
 	keys: CohortKey[]
 }
 
-function planCohorts(keys: CohortKey[], bannedCreations: number[]): CohortPlan[] {
+function planCohorts(keys: CohortKey[]): CohortPlan[] {
 	const { creationClusterSec, banMinKeys, minKeys } = config.voteIntegrity.cohort
-	const anchors = bannedCreations.map((createdAt) => ({ createdAt, key: null }))
 	const plans: CohortPlan[] = []
 	for (const direction of ["down", "up"] as const) {
 		const candidates = keys.filter((k) => k.direction === direction)
-		const eligible = candidates
-			.filter((k) => !k.exempt && machinePaced(k.medianGapSec))
-			.map((key) => ({ createdAt: key.createdAt, key }))
-		const banClusters = creationClusters([...eligible, ...anchors], creationClusterSec, banMinKeys)
-			.map((cluster) => cluster.flatMap((entry) => (entry.key ? [entry.key] : [])))
-			.filter((cluster) => cluster.length > 0)
+		const eligible = candidates.filter((k) => !k.exempt && machinePaced(k.medianGapSec))
+		const banClusters = creationClusters(eligible, creationClusterSec, banMinKeys)
 		const banned = new Set(banClusters.flat().map((k) => k.userId))
 		for (const cluster of banClusters) plans.push({ direction, action: "ban", keys: cluster })
 		const rest = candidates.filter((k) => !banned.has(k.userId))
@@ -542,18 +530,22 @@ export async function runCliquePass(
 	opts: { dryRun?: boolean } = {}
 ): Promise<{ cases: number; keys: number }> {
 	const dryRun = opts.dryRun ?? config.voteIntegrity.cohort.dryRun
-	const result = await withVoteIntegrityLock(env, true, () => findCliques(env, now, dryRun))
+	const found = await findCliquePairs(env, now)
+	const result = await withVoteIntegrityLock(env, true, () =>
+		recordCliques(env, now, found, dryRun)
+	)
 	return result ?? { cases: 0, keys: 0 }
 }
 
-async function findCliques(
+async function recordCliques(
 	env: Env,
 	now: number,
+	found: CliquePair[],
 	dryRun: boolean
 ): Promise<{ cases: number; keys: number }> {
 	const { windowSec, minKeys } = config.voteIntegrity.clique
 	const known = await cliqueCaseKeys(env)
-	const pairs = (await findCliquePairs(env, now)).filter((p) => !known.has(p.a) && !known.has(p.b))
+	const pairs = found.filter((p) => !known.has(p.a) && !known.has(p.b))
 	const groups = cliqueGroups(
 		pairs.map((p) => [p.a, p.b]),
 		minKeys
