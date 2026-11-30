@@ -7,6 +7,34 @@ export function machinePaced(medianGapSec: number | null): boolean {
 	return medianGapSec !== null && medianGapSec < config.voteIntegrity.cohort.machineGapSec
 }
 
+export function sharedTargetKeys(
+	rows: { userId: number; target: number; votes: number }[],
+	topTargets: number,
+	minShare: number
+): Set<number> {
+	const totals = new Map<number, number>()
+	const perKey = new Map<number, number>()
+	for (const r of rows) {
+		totals.set(r.target, (totals.get(r.target) ?? 0) + r.votes)
+		perKey.set(r.userId, (perKey.get(r.userId) ?? 0) + r.votes)
+	}
+	const top = new Set(
+		[...totals]
+			.sort((a, b) => b[1] - a[1] || a[0] - b[0])
+			.slice(0, topTargets)
+			.map(([target]) => target)
+	)
+	const onTop = new Map<number, number>()
+	for (const r of rows) {
+		if (top.has(r.target)) onTop.set(r.userId, (onTop.get(r.userId) ?? 0) + r.votes)
+	}
+	const passing = new Set<number>()
+	for (const [userId, votes] of perKey) {
+		if ((onTop.get(userId) ?? 0) >= minShare * votes) passing.add(userId)
+	}
+	return passing
+}
+
 export function creationClusters<T extends { createdAt: number }>(
 	keys: T[],
 	windowSec: number,

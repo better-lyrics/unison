@@ -77,6 +77,36 @@ export async function findCohortKeys(env: Env, now: number): Promise<CohortKey[]
 	})
 }
 
+export interface KeyTargetVotes {
+	userId: number
+	target: number
+	votes: number
+}
+
+export async function keyTargetVotes(
+	env: Env,
+	keyIds: number[],
+	opts: { since: number; until: number; vote: 1 | -1; freshSubmitterSince: number }
+): Promise<KeyTargetVotes[]> {
+	const res = await env.DB.prepare(
+		`SELECT v.user_id, CASE WHEN s.created_at >= ?::int THEN 0 ELSE l.submitter_id END AS target,
+			COUNT(*) AS votes
+		FROM votes v
+		JOIN lyrics l ON l.id = v.lyrics_id
+		JOIN users s ON s.id = l.submitter_id
+		WHERE v.user_id = ANY(?::int[]) AND v.created_at >= ?::int AND v.created_at <= ?::int
+			AND v.vote = ?::int AND v.is_self_vote = 0
+		GROUP BY 1, 2`
+	)
+		.bind(opts.freshSubmitterSince, keyIds, opts.since, opts.until, opts.vote)
+		.all<{ user_id: number; target: number; votes: number | string }>()
+	return res.results.map((r) => ({
+		userId: r.user_id,
+		target: r.target,
+		votes: Number(r.votes),
+	}))
+}
+
 export async function openHolds(env: Env, userIds: number[]): Promise<Map<number, number>> {
 	const res = await env.DB.prepare(
 		`SELECT DISTINCT ON (h.user_id) h.user_id, h.strike_id FROM vote_strike_holds h

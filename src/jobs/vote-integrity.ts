@@ -14,6 +14,7 @@ import {
 	findCliquePairs,
 	findCohortKeys,
 	freshKeyVotes,
+	keyTargetVotes,
 	openHolds,
 } from "@/db/vote-cohorts"
 import {
@@ -55,6 +56,7 @@ import {
 	creationClusters,
 	machinePaced,
 	median,
+	sharedTargetKeys,
 } from "@/utils/vote-cohort"
 
 const log = new Logger("cron")
@@ -272,13 +274,11 @@ export async function runCohortDetector(
 
 async function detectCohorts(env: Env, now: number, dryRun: boolean): Promise<CohortRun> {
 	await finishCohortUnbans(env)
-	if (!dryRun) {
-		await settleLeftoverBans(env)
-		await finishCohortBans(env)
-	}
+	await finishCohortBans(env)
+	if (!dryRun) await settleLeftoverBans(env)
 	const freshVotes = await alertOnVolume(env, now)
 	const actions: CohortRunAction[] = []
-	for (const group of planCohorts(await findCohortKeys(env, now))) {
+	for (const group of await planCohorts(env, await findCohortKeys(env, now), now)) {
 		try {
 			const action = dryRun
 				? await previewCohort(env, group, now)
@@ -391,21 +391,48 @@ interface CohortPlan {
 	keys: CohortKey[]
 }
 
-function planCohorts(keys: CohortKey[]): CohortPlan[] {
-	const { creationClusterSec, banMinKeys, minKeys } = config.voteIntegrity.cohort
+async function planCohorts(env: Env, keys: CohortKey[], now: number): Promise<CohortPlan[]> {
+	const { creationClusterSec, banClusterSec, banMinKeys, minKeys } = config.voteIntegrity.cohort
 	const plans: CohortPlan[] = []
 	for (const direction of ["down", "up"] as const) {
 		const candidates = keys.filter((k) => k.direction === direction)
 		const eligible = candidates.filter((k) => !k.exempt && machinePaced(k.medianGapSec))
-		const banClusters = creationClusters(eligible, creationClusterSec, banMinKeys)
-		const banned = new Set(banClusters.flat().map((k) => k.userId))
-		for (const cluster of banClusters) plans.push({ direction, action: "ban", keys: cluster })
+		const banned = new Set<number>()
+		for (const cluster of creationClusters(eligible, banClusterSec, banMinKeys)) {
+			const shared = await sharingKeys(env, cluster, direction, now)
+			const passing = cluster.filter((k) => shared.has(k.userId))
+			for (const ban of creationClusters(passing, banClusterSec, banMinKeys)) {
+				plans.push({ direction, action: "ban", keys: ban })
+				for (const k of ban) banned.add(k.userId)
+			}
+		}
 		const rest = candidates.filter((k) => !banned.has(k.userId))
 		for (const cluster of creationClusters(rest, creationClusterSec, minKeys)) {
 			plans.push({ direction, action: "hold", keys: cluster })
 		}
 	}
 	return plans
+}
+
+async function sharingKeys(
+	env: Env,
+	cluster: CohortKey[],
+	direction: CohortDirection,
+	now: number
+): Promise<Set<number>> {
+	const { windowSec, banTopCurators, banTargetShare, freshSubmitterSec } =
+		config.voteIntegrity.cohort
+	const rows = await keyTargetVotes(
+		env,
+		cluster.map((k) => k.userId),
+		{
+			since: now - windowSec,
+			until: now,
+			vote: direction === "up" ? 1 : -1,
+			freshSubmitterSince: now - freshSubmitterSec,
+		}
+	)
+	return sharedTargetKeys(rows, banTopCurators, banTargetShare)
 }
 
 async function evidenceFor(env: Env, plan: CohortPlan, now: number): Promise<CohortEvidence> {

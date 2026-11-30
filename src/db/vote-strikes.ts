@@ -745,7 +745,7 @@ export async function claimHeldKeysForBan(
 			.prepare(
 				`SELECT u.key_id FROM vote_strike_holds h
 				JOIN users u ON u.id = h.user_id
-				WHERE h.strike_id = ? AND NOT h.acted AND u.banned_at IS NULL
+				WHERE h.strike_id = ? AND u.banned_at IS NULL
 					AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)
 					AND u.key_id <> ?
 					AND u.id NOT IN (SELECT user_id FROM committee_members)
@@ -793,10 +793,7 @@ export async function releaseStrikeKeys(tx: D1Compat, userIds: number[]): Promis
 	if (userIds.length === 0) return
 	await tx
 		.prepare(
-			`UPDATE vote_strike_holds h SET released = TRUE
-			FROM users u
-			WHERE u.id = h.user_id AND h.strike_id = u.ban_cohort_id AND u.banned_at IS NOT NULL
-				AND u.id = ANY(?::int[]) AND NOT h.released`
+			"UPDATE vote_strike_holds SET released = TRUE WHERE user_id = ANY(?::int[]) AND NOT released"
 		)
 		.bind(userIds)
 		.run()

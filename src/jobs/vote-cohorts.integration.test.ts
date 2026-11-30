@@ -64,11 +64,18 @@ const vote = (userId: number, lyricsId: number, dir: 1 | -1, at: number) =>
 
 async function burst(
 	targets: number[],
-	opts: { keys: number; dir: 1 | -1; perKey: number; gapSec: number; start: number }
+	opts: {
+		keys: number
+		dir: 1 | -1
+		perKey: number
+		gapSec: number
+		start: number
+		createdAt?: number
+	}
 ): Promise<number[]> {
 	const keys: number[] = []
 	for (let k = 0; k < opts.keys; k++) {
-		const key = await seedKey(opts.start - 5 * MINUTE + k)
+		const key = await seedKey((opts.createdAt ?? opts.start - 5 * MINUTE) + k)
 		for (let i = 0; i < opts.perKey; i++) {
 			const target = targets[(k + i) % targets.length]
 			await vote(key, target, opts.dir, opts.start + k * 2 + i * opts.gapSec)
@@ -380,6 +387,45 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
 		})
 
+		it("regression: an admin ban mid-run is not re-applied by the next run after the admin unbans", async () => {
+			const { lyrics } = await curatorWith(12)
+			const keys = await burst(lyrics, {
+				keys: 20,
+				dir: -1,
+				perKey: 12,
+				gapSec: 5,
+				start: NOW - 30 * MINUTE,
+			})
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION midrun_ban_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ${keys[19]} AND NEW.banned_at IS NOT NULL THEN RAISE EXCEPTION 'blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER midrun_ban_fail BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION midrun_ban_fail()"
+			)
+			try {
+				await detect()
+			} finally {
+				await db.pool.query("DROP TRIGGER IF EXISTS midrun_ban_fail ON users")
+				await db.pool.query("DROP FUNCTION IF EXISTS midrun_ban_fail()")
+			}
+			const { rows } = await db.pool.query<{ key_id: string }>(
+				"SELECT key_id FROM users WHERE id = $1",
+				[keys[0]]
+			)
+			await setBannedMany(db.env, [rows[0].key_id], true)
+			await setBannedMany(db.env, [rows[0].key_id], false)
+
+			await detect(NOW + 5 * MINUTE)
+
+			const state = await userState(keys)
+			expect(state[0].banned).toBe(false)
+			expect(state.slice(1).every((u) => u.banned)).toBe(true)
+		})
+
 		it("regression: a retried undo unbans keys a failed first attempt left banned", async () => {
 			const { lyrics } = await curatorWith(12)
 			const keys = await burst(lyrics, {
@@ -582,6 +628,22 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState([keys[0]]))[0].banned).toBe(false)
 		})
 
+		it("regression: twenty unrelated fresh users voting fast on different curators are not banned", async () => {
+			const fans: number[] = []
+			for (let k = 0; k < 20; k++) {
+				const fan = await seedKey(NOW - 50 * MINUTE + k * 20)
+				for (let i = 0; i < 12; i++) {
+					const [lyricId] = (await curatorWith(1)).lyrics
+					await vote(fan, lyricId, 1, NOW - 40 * MINUTE + k * 60 + i * 20)
+				}
+				fans.push(fan)
+			}
+
+			await detect()
+
+			expect((await userState(fans)).some((u) => u.banned || u.discounted)).toBe(false)
+		})
+
 		it("upgrades held keys to a ban once their cluster grows past the ban floor", async () => {
 			const { lyrics } = await curatorWith(12)
 			const early = await burst(lyrics, {
@@ -599,6 +661,7 @@ describeIntegration("vote cohort detector", () => {
 				perKey: 12,
 				gapSec: 5,
 				start: NOW - 20 * MINUTE,
+				createdAt: NOW - 54 * MINUTE,
 			})
 
 			await detect()
@@ -968,7 +1031,7 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState([farm[0]]))[0].banned).toBe(false)
 		})
 
-		it("regression: unbanning a key that was never banned leaves its holds open", async () => {
+		it("regression: an admin ban and unban of a held key keeps it out of a later held-key ban", async () => {
 			const targets = (await curatorWith(6)).lyrics
 			const farm: number[] = []
 			for (let k = 0; k < 3; k++) {
@@ -982,13 +1045,43 @@ describeIntegration("vote cohort detector", () => {
 				"SELECT key_id FROM users WHERE id = $1",
 				[farm[0]]
 			)
-
+			await setBannedMany(db.env, [rows[0].key_id], true)
 			await setBannedMany(db.env, [rows[0].key_id], false)
 
-			expect(await holds(strike.id)).toEqual(farm)
-			expect(
-				await banHeldVoters(db.env, strike.id, await seedCouncilMember(db, `nb-${process.pid}`))
-			).toBe("banned")
+			await banHeldVoters(db.env, strike.id, await seedCouncilMember(db, `nb-${process.pid}`))
+
+			expect((await userState(farm)).map((u) => u.banned)).toEqual([false, true, true])
+		})
+
+		it("regression: a held ban that failed can be retried from the dashboard", async () => {
+			const targets = (await curatorWith(6)).lyrics
+			const farm: number[] = []
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(NOW - 300 * DAY)
+				for (const [i, id] of targets.entries()) await vote(key, id, -1, NOW - 15 * DAY + i * DAY)
+				farm.push(key)
+			}
+			await runCliquePass(db.env, NOW, LIVE)
+			const [strike] = await strikes()
+			const admin = await seedCouncilMember(db, `retry-held-${process.pid}`)
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION held_retry_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ${farm[2]} AND NEW.banned_at IS NOT NULL THEN RAISE EXCEPTION 'blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER held_retry_fail BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION held_retry_fail()"
+			)
+			try {
+				await expect(banHeldVoters(db.env, strike.id, admin)).rejects.toThrow("blocked")
+			} finally {
+				await db.pool.query("DROP TRIGGER IF EXISTS held_retry_fail ON users")
+				await db.pool.query("DROP FUNCTION IF EXISTS held_retry_fail()")
+			}
+
+			expect(await banHeldVoters(db.env, strike.id, admin)).toBe("banned")
 			expect((await userState(farm)).every((u) => u.banned)).toBe(true)
 		})
 
@@ -1021,7 +1114,7 @@ describeIntegration("vote cohort detector", () => {
 				await db.pool.query("DROP FUNCTION IF EXISTS held_ban_fail()")
 			}
 
-			await detect()
+			await runCohortDetector(db.env, NOW, { dryRun: true })
 
 			expect((await userState(farm)).every((u) => u.banned && u.ban_cohort_id === strike.id)).toBe(
 				true
