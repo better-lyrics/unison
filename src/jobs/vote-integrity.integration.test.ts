@@ -532,7 +532,7 @@ describeIntegration("runVoteIntegrity", () => {
 
 		it("honest voters lose consensus credit once the lyrics drop below the vote floor", async () => {
 			const f = await voravit()
-			for (const target of f.targets) await seedVerdictConfirmer(db.pool, target, 1, NOW - 39 * DAY)
+			for (const target of f.targets) await seedVerdictConfirmer(db.pool, target, 1)
 			await updateReputations(db.env)
 			const honestBefore = await reputation(f.honest[0])
 			expect(honestBefore).toBeGreaterThan(config.reputation.default)

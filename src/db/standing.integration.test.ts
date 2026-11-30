@@ -237,6 +237,21 @@ describeIntegration("standing (integration)", () => {
 		expect(await hasStanding(honest)).toBe(true)
 	})
 
+	it("regression: a standing vote cast before a downvote burst does not confirm the burst", async () => {
+		const member = await seedCouncilMember(db, `council-${++seq}`)
+		const keys = [await user(), await user(), await user()]
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await vote(target, member, -1, T0)
+			for (const [i, key] of keys.entries()) await vote(target, key, -1, T0 + 100 + i)
+			await recalculateScore(db.env, target)
+		}
+
+		await refreshStanding(db.env)
+
+		for (const key of keys) expect(await hasStanding(key)).toBe(false)
+	})
+
 	it("needs the agreeing early votes to span two submitters", async () => {
 		const submitter = await user()
 		const voter = await user()

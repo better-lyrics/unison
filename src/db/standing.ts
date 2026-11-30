@@ -32,7 +32,7 @@ export const confirmedEarlyVotesSql = ({
 			SELECT COUNT(*) FROM votes v
 			JOIN users u ON u.id = v.user_id
 			WHERE v.lyrics_id = r.lyrics_id AND v.user_id <> r.user_id AND v.is_self_vote = 0
-				AND v.vote = ${VERDICT} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
+				AND v.first_cast_at > r.first_cast_at AND v.vote = ${VERDICT} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
 		) >= ${minConfirmers})`
 
 const earnedSql = `WITH early AS (${confirmedEarlyVotesSql({
