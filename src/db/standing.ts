@@ -1,11 +1,9 @@
 import { config } from "@/config"
-import { COUNTED_VOTE_PREDICATE, NOW_EPOCH, inConsensus } from "@/db/predicates"
+import { COUNTED_VOTE_PREDICATE, NOW_EPOCH, countedFrom, inConsensus } from "@/db/predicates"
 import type { D1Compat } from "@/infra/database"
 import type { Env } from "@/types"
 
 const { earlyVoters, minNet, minConfirmers, maxRefreshPasses } = config.standing
-
-const countedFrom = (v: string) => `GREATEST(${v}.first_cast_at, COALESCE(${v}.counts_at, 0))`
 
 const rankedVotes = (
 	lyricFilter: string

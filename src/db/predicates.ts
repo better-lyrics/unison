@@ -103,6 +103,9 @@ export const RIVAL_DOWNVOTE_EXPR = `(v.vote = -1 AND EXISTS (
 
 export const VOTE_COUNTS_NOW = `(v.counts_at IS NULL OR v.counts_at <= ${NOW_EPOCH})`
 
+export const countedFrom = (v: string) =>
+	`GREATEST(${v}.first_cast_at, COALESCE(${v}.counts_at, 0))`
+
 export const COUNTED_VOTE_PREDICATE = `(${COUNTED_VOTER_PREDICATE} AND ${VOTE_COUNTS_NOW} AND NOT ${RIVAL_DOWNVOTE_EXPR})`
 
 export const VOTE_HIDE_KEEP_RULE = `COALESCE((
