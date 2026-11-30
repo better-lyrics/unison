@@ -4,6 +4,8 @@ import { useSession } from "@/auth/useSession"
 import { usePresence } from "@/hooks/usePresence"
 import { useVoteMutations } from "@/hooks/useVoteMutations"
 import { cn } from "@/lib/cn"
+import { formatRemaining } from "@/lib/format"
+import { Tooltip } from "./Tooltip"
 import { chipClass, glassClass, popoverSurfaceClass } from "./ui"
 import { REPORT_REASONS, REPORT_REASON_LABEL, type ReportReason } from "@/lib/report-reasons"
 import { BlDownvoteIcon, BlReportIcon, BlUpvoteIcon } from "./icons/BlVoteIcons"
@@ -65,38 +67,46 @@ export function VoteControls({ variantId, videoId, variant, beforeReport }: Vote
 
   const upActive = variant.userVote === 1
   const downActive = variant.userVote === -1
+  const heldLabel = (vote: 1 | -1) =>
+    mutations.held?.vote === vote && variant.userVote === vote
+      ? `Your vote counts in ${formatRemaining(mutations.held.countsAt - Math.floor(Date.now() / 1000))}`
+      : null
 
   return (
     <>
       <div className={cn(glassClass, "inline-flex h-[30px] select-none items-center rounded-[10px] text-[13px] [corner-shape:superellipse(1.6)] [text-shadow:none]")}>
-        <button
-          type="button"
-          aria-label={`Upvote variant, score ${variant.score}`}
-          aria-pressed={upActive}
-          disabled={disabled}
-          title={disabledTitle}
-          onClick={handleUp}
-          className={cn(
-            VOTE_BUTTON,
-            "pr-3 pl-2.5 font-bold tabular-nums",
-            upActive ? "text-[#86efac]" : "text-unison-text",
-          )}
-        >
-          <BlUpvoteIcon size={15} />
-          <NumberFlow key={variantId} value={variant.score} />
-        </button>
+        <Tooltip label={heldLabel(1)}>
+          <button
+            type="button"
+            aria-label={`Upvote variant, score ${variant.score}`}
+            aria-pressed={upActive}
+            disabled={disabled}
+            title={disabledTitle}
+            onClick={handleUp}
+            className={cn(
+              VOTE_BUTTON,
+              "pr-3 pl-2.5 font-bold tabular-nums",
+              upActive ? "text-[#86efac]" : "text-unison-text",
+            )}
+          >
+            <BlUpvoteIcon size={15} />
+            <NumberFlow key={variantId} value={variant.score} />
+          </button>
+        </Tooltip>
         <span aria-hidden="true" className="h-5 w-px bg-white/[0.14]" />
-        <button
-          type="button"
-          aria-label="Downvote variant"
-          aria-pressed={downActive}
-          disabled={disabled}
-          title={disabledTitle}
-          onClick={handleDown}
-          className={cn(VOTE_BUTTON, "pr-2.5 pl-2", downActive ? "text-[#fcd34d]" : "text-unison-text")}
-        >
-          <BlDownvoteIcon size={15} />
-        </button>
+        <Tooltip label={heldLabel(-1)}>
+          <button
+            type="button"
+            aria-label="Downvote variant"
+            aria-pressed={downActive}
+            disabled={disabled}
+            title={disabledTitle}
+            onClick={handleDown}
+            className={cn(VOTE_BUTTON, "pr-2.5 pl-2", downActive ? "text-[#fcd34d]" : "text-unison-text")}
+          >
+            <BlDownvoteIcon size={15} />
+          </button>
+        </Tooltip>
       </div>
       {beforeReport}
       <div ref={containerRef} className="relative">

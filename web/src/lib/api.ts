@@ -270,13 +270,17 @@ async function unwrapMutationError(res: Response): Promise<never> {
   throw new Error(message ?? AUTHED_FETCH_ERRORS.REQUEST_FAILED)
 }
 
-export async function voteVariant(id: number, value: 1 | -1): Promise<void> {
-  if (IS_SPA_EXPANSION_SEED) return (await import("./dev-seed-spa-expansion")).seedVote(id, value)
-  await authedFetch<unknown>(`/lyrics/${id}/vote`, {
+export async function voteVariant(id: number, value: 1 | -1): Promise<number | null> {
+  if (IS_SPA_EXPANSION_SEED) {
+    await (await import("./dev-seed-spa-expansion")).seedVote(id, value)
+    return null
+  }
+  const data = await authedFetch<{ counted?: boolean; countsAt?: number }>(`/lyrics/${id}/vote`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ vote: value }),
   })
+  return data.counted === false && typeof data.countsAt === "number" ? data.countsAt : null
 }
 
 export async function unvoteVariant(id: number): Promise<void> {
