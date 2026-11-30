@@ -150,6 +150,28 @@ describeIntegration("vote cases (integration)", () => {
 			expect((await cases()).map((c) => c.status)).toEqual(["kept", "open"])
 		})
 
+		it("reopens after a keep when a downvote cast before it starts to count after it", async () => {
+			await downvotedBy(10, 3)
+			await keep(await openCaseId(), council[0])
+			await db.pool.query(
+				"UPDATE votes SET created_at = 1700000000, first_cast_at = 1700000000 WHERE lyrics_id = $1",
+				[lyricsId]
+			)
+			await db.pool.query(
+				"UPDATE report_cases SET decided_at = decided_at - 60 WHERE lyrics_id = $1",
+				[lyricsId]
+			)
+			const now = Math.floor(Date.now() / 1000)
+			await db.pool.query(
+				"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at, counts_at) VALUES ($1, $2, -1, 0, $3, $3, $4)",
+				[lyricsId, await voter(40), now - 120, now - 30]
+			)
+			await recalculateScore(db.env, lyricsId, { waitForLock: true })
+			await syncVoteCases(db.env)
+
+			expect((await cases()).map((c) => c.status)).toEqual(["kept", "open"])
+		})
+
 		it("reopens after a keep when a voter flips an earlier upvote to a downvote", async () => {
 			const flipper = await voter(30)
 			await db.pool.query(
