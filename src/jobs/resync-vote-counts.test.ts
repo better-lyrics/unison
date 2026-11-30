@@ -45,7 +45,7 @@ describe("resyncVoteCounts", () => {
 		const result = await resyncVoteCounts({ DB: db } as unknown as Env)
 
 		expect(result.repaired).toBe(2)
-		const recalculated = calls.filter((c) => c.sql.includes("FROM lyrics l WHERE l.id = ?"))
+		const recalculated = calls.filter((c) => c.sql.includes("SET score_dirty = TRUE"))
 		expect(recalculated.map((c) => c.params[0])).toEqual([3, 9])
 	})
 })

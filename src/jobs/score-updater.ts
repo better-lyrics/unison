@@ -11,9 +11,11 @@ import { invalidateCacheForLyric } from "@/db/lyrics"
 import {
 	COUNTED_VOTE_PREDICATE,
 	LOYAL_ONLY_EXPR_JOINED,
+	NOW_EPOCH,
 	VOTE_HIDE_PREDICATE,
 } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
+import { tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
 
@@ -34,20 +36,55 @@ interface LyricsScoreUpdate {
 	confidence: Confidence
 }
 
+export const SCORE_LOCK_NAMESPACE = 5301
+const MAX_RECALC_PASSES = 5
+
+interface RecalcPass {
+	videoId: string
+	submitterId: number | null
+	update: LyricsScoreUpdate
+}
+
 export async function recalculateScore(env: Env, lyricsId: number): Promise<void> {
-	const row = await env.DB.prepare(
-		`SELECT video_id, deleted_at, submitter_id, ${LOYAL_ONLY_EXPR_JOINED} AS loyal_only
-		FROM lyrics l WHERE l.id = ?`
+	const marked = await env.DB.prepare(
+		"UPDATE lyrics SET score_dirty = TRUE WHERE id = ? AND deleted_at IS NULL RETURNING id"
 	)
 		.bind(lyricsId)
-		.first<{
-			video_id: string
-			deleted_at: number | null
-			submitter_id: number | null
-			loyal_only: boolean
-		}>()
+		.first<{ id: number }>()
+	if (!marked) return
 
-	if (!row || row.deleted_at !== null) return
+	let last: RecalcPass | null = null
+	for (let pass = 0; pass < MAX_RECALC_PASSES; pass++) {
+		const result = await env.DB.transaction((tx) => recalcPass({ ...env, DB: tx }, lyricsId))
+		if (result === "locked" || result === null) break
+		last = result
+		const dirty = await env.DB.prepare("SELECT score_dirty FROM lyrics WHERE id = ?")
+			.bind(lyricsId)
+			.first<{ score_dirty: boolean }>()
+		if (!dirty?.score_dirty) break
+	}
+	if (!last) return
+
+	await invalidateCacheForLyric(env, lyricsId)
+
+	if (typeof last.submitterId === "number") {
+		await awardConfidenceXp(env, last.submitterId, lyricsId, last.update.confidence)
+		await awardFirstForSongXp(env, last.submitterId, lyricsId, last.videoId, last.update.confidence)
+	}
+
+	log.debug("recalculated score", { lyricsId, effective_score: last.update.effective_score })
+}
+
+async function recalcPass(env: Env, lyricsId: number): Promise<RecalcPass | "locked" | null> {
+	if (!(await tryAdvisoryXactLock(env.DB, SCORE_LOCK_NAMESPACE, lyricsId))) return "locked"
+
+	const row = await env.DB.prepare(
+		`UPDATE lyrics l SET score_dirty = FALSE WHERE l.id = ? AND l.deleted_at IS NULL
+		RETURNING video_id, submitter_id, ${LOYAL_ONLY_EXPR_JOINED} AS loyal_only`
+	)
+		.bind(lyricsId)
+		.first<{ video_id: string; submitter_id: number | null; loyal_only: boolean }>()
+	if (!row) return null
 
 	const votes = await env.DB.prepare(`
 		SELECT v.vote, u.reputation, u.avg_vote, v.is_self_vote
@@ -89,15 +126,20 @@ export async function recalculateScore(env: Env, lyricsId: number): Promise<void
 			update.id
 		)
 		.run()
+	await syncVoteHiddenSince(env, lyricsId)
 
-	await invalidateCacheForLyric(env, lyricsId)
+	return { videoId: row.video_id, submitterId: row.submitter_id, update }
+}
 
-	if (typeof row.submitter_id === "number") {
-		await awardConfidenceXp(env, row.submitter_id, lyricsId, update.confidence)
-		await awardFirstForSongXp(env, row.submitter_id, lyricsId, row.video_id, update.confidence)
-	}
-
-	log.debug("recalculated score", { lyricsId, effective_score: update.effective_score })
+export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<void> {
+	const hidden = `COALESCE(${VOTE_HIDE_PREDICATE}, FALSE)`
+	await env.DB.prepare(
+		`UPDATE lyrics SET vote_hidden_since = CASE WHEN ${hidden} THEN ${NOW_EPOCH} END
+		WHERE deleted_at IS NULL AND (vote_hidden_since IS NULL) = ${hidden}
+			${lyricsId === undefined ? "" : "AND id = ?"}`
+	)
+		.bind(...(lyricsId === undefined ? [] : [lyricsId]))
+		.run()
 }
 
 export interface UserBadgeAward {
@@ -108,11 +150,7 @@ export interface UserBadgeAward {
 export async function updateScores(
 	env: Env
 ): Promise<{ updated: number; awarded: UserBadgeAward[] }> {
-	await env.DB.prepare(`
-		UPDATE users SET
-			avg_vote = COALESCE((SELECT AVG(vote) FROM votes WHERE votes.user_id = users.id), 0),
-			vote_count = (SELECT COUNT(*) FROM votes WHERE votes.user_id = users.id)
-	`).run()
+	await syncUserVoteStats(env)
 
 	await updateReputations(env)
 
@@ -128,6 +166,8 @@ export async function updateScores(
 		JOIN lyrics l ON l.id = v.lyrics_id
 		WHERE v.created_at > (EXTRACT(EPOCH FROM NOW())::INTEGER - 21600)
 			AND l.deleted_at IS NULL
+		UNION
+		SELECT id FROM lyrics WHERE score_dirty AND deleted_at IS NULL
 	`).all<{ lyrics_id: number }>()
 
 	const staleIds = (staleLyrics.results || []).map((r) => r.lyrics_id)
@@ -140,11 +180,28 @@ export async function updateScores(
 
 	log.debug("safety-net recalculated stale scores", { count: updated })
 
+	await syncVoteHiddenSince(env)
+
 	await applyAutoHidePenalty(env)
 
 	const awarded = await evaluateAffectedBadges(env, staleIds)
 
 	return { updated, awarded }
+}
+
+async function syncUserVoteStats(env: Env): Promise<void> {
+	await env.DB.prepare(`
+		UPDATE users u SET avg_vote = s.avg_vote, vote_count = s.vote_count
+		FROM (
+			SELECT u.id, COALESCE(AVG(v.vote), 0)::double precision AS avg_vote,
+				COUNT(v.vote)::int AS vote_count
+			FROM users u
+			LEFT JOIN votes v ON v.user_id = u.id
+			GROUP BY u.id
+		) s
+		WHERE s.id = u.id
+			AND (u.avg_vote IS DISTINCT FROM s.avg_vote OR u.vote_count IS DISTINCT FROM s.vote_count)
+	`).run()
 }
 
 async function evaluateAffectedBadges(env: Env, staleIds: number[]): Promise<UserBadgeAward[]> {

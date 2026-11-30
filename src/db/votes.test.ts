@@ -264,18 +264,15 @@ describe("removeVote", () => {
 		expect(sql).toContain("v.vote")
 	})
 
-	it("issues UPDATE lyrics with vote-magnitude reversal", async () => {
+	it("leaves the vote counts to the recalculation", async () => {
 		const cache = createMockCache()
 		const db = createMockDB([{ vote: 1, video_id: "vid" }])
 		const env = createEnv(db, cache)
 
 		await removeVote(env, 1, 42)
 
-		const updateCall = db.calls.find((c) => c.sql.includes("UPDATE lyrics"))
-		expect(updateCall).toBeDefined()
-		// vote (param 0,1,2) is the original vote being undone
-		expect(updateCall?.params[0]).toBe(1)
-		expect(updateCall?.params[3]).toBe(1) // lyricsId
+		const updates = db.calls.filter((c) => c.sql.includes("UPDATE lyrics"))
+		expect(updates.map((c) => c.sql).join()).not.toMatch(/upvotes|downvotes|vote_count|score/)
 	})
 })
 

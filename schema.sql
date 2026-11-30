@@ -221,6 +221,10 @@ ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS reputation_penalized BOOLEAN DEFAULT
 
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS loyal_only BOOLEAN NOT NULL DEFAULT FALSE;
 
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS score_dirty BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS idx_lyrics_score_dirty ON lyrics(id) WHERE score_dirty;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS vote_hidden_since INTEGER;
+
 -- Language detection metadata.
 -- `language` keeps its semantic meaning (NULL = unknown).
 -- `language_source` records whether the language came from the submitter or

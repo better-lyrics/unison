@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs"
 import { config } from "@/config"
 import { awardConsensusVotes, getXp } from "@/db/contribution-events"
+import { castVote } from "@/db/votes"
 import { D1Compat } from "@/infra/database"
-import { recalculateScore, updateScores } from "@/jobs/score-updater"
+import { SCORE_LOCK_NAMESPACE, recalculateScore, updateScores } from "@/jobs/score-updater"
 import { wipeCouncilTables } from "@/test/integration-harness"
 import type { Env } from "@/types"
 import pg from "pg"
@@ -621,6 +622,125 @@ describeIntegration("score-updater xp emission (integration)", () => {
 
 			const second = await updateScores(env)
 			expect(second.awarded.find((a) => a.userId === submitter)).toBeUndefined()
+		})
+	})
+
+	describe("vote counts", () => {
+		const countsOf = (lyricsId: number) =>
+			one<{ upvotes: number; downvotes: number; score: number; vote_count: number }>(
+				"SELECT upvotes, downvotes, score, vote_count FROM lyrics WHERE id = $1",
+				[lyricsId]
+			)
+
+		it("regression: concurrent votes leave the counts equal to the counted votes", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidConcurrent")
+			const voters = await Promise.all(Array.from({ length: 21 }, () => insertUser()))
+			await pool.query("UPDATE users SET votes_discounted_at = 1 WHERE id = ANY($1::int[])", [
+				voters.filter((_, i) => i % 2 === 1 || i === 20),
+			])
+			const burst = voters.slice(0, 20)
+			const struckLate = voters[20]
+
+			await Promise.all(
+				burst.map((voter, i) => castVote(env, lyricId, voter, i % 3 === 0 ? -1 : 1))
+			)
+			while (pool.idleCount < pool.totalCount) await new Promise((r) => setTimeout(r, 5))
+			await castVote(env, lyricId, struckLate, 1)
+
+			expect(await countsOf(lyricId)).toEqual({
+				upvotes: 6,
+				downvotes: 4,
+				score: 2,
+				vote_count: 10,
+			})
+		})
+
+		it("a recalc that loses the lock leaves the lyric dirty for the holder to rerun", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidContended")
+			await upvote(lyricId, 1.0, 0)
+			await recalculateScore(env, lyricId)
+
+			const holder = await pool.connect()
+			try {
+				await holder.query("BEGIN")
+				await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [SCORE_LOCK_NAMESPACE, lyricId])
+				await upvote(lyricId, 1.0, 0)
+
+				await recalculateScore(env, lyricId)
+
+				expect(await countsOf(lyricId)).toMatchObject({ upvotes: 1, vote_count: 1 })
+				const dirty = await one<{ score_dirty: boolean }>(
+					"SELECT score_dirty FROM lyrics WHERE id = $1",
+					[lyricId]
+				)
+				expect(dirty.score_dirty).toBe(true)
+				await holder.query("COMMIT")
+			} finally {
+				holder.release()
+			}
+			await pool.query("UPDATE votes SET created_at = created_at - 86400 WHERE lyrics_id = $1", [
+				lyricId,
+			])
+
+			await updateScores(env)
+
+			expect(await countsOf(lyricId)).toMatchObject({ upvotes: 2, vote_count: 2 })
+			const after = await one<{ score_dirty: boolean }>(
+				"SELECT score_dirty FROM lyrics WHERE id = $1",
+				[lyricId]
+			)
+			expect(after.score_dirty).toBe(false)
+		})
+	})
+
+	describe("vote_hidden_since", () => {
+		const hiddenSince = async (lyricsId: number): Promise<number | null> =>
+			(
+				await one<{ vote_hidden_since: number | null }>(
+					"SELECT vote_hidden_since FROM lyrics WHERE id = $1",
+					[lyricsId]
+				)
+			).vote_hidden_since
+
+		it("is set when a lyric is vote-hidden, kept while it stays hidden and cleared once it is not", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidHiddenSince")
+			await downvote(lyricId, 1.0, 0)
+			await downvote(lyricId, 1.0, 0)
+			await downvote(lyricId, 1.0, 0)
+
+			await recalculateScore(env, lyricId)
+			expect(await hiddenSince(lyricId)).not.toBeNull()
+
+			await pool.query("UPDATE lyrics SET vote_hidden_since = 1700000000 WHERE id = $1", [lyricId])
+			await recalculateScore(env, lyricId)
+			expect(await hiddenSince(lyricId)).toBe(1700000000)
+
+			for (let i = 0; i < 5; i++) await upvote(lyricId, 1.0, 0)
+			await recalculateScore(env, lyricId)
+			expect(await hiddenSince(lyricId)).toBeNull()
+		})
+
+		it("the score job sets it for a lyric that ages into the decisive hide with no new vote", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidAgesHidden")
+			await downvote(lyricId, 1.0, 0)
+			await downvote(lyricId, 1.0, 0)
+			await recalculateScore(env, lyricId)
+			expect(await hiddenSince(lyricId)).toBeNull()
+
+			const fourDaysAgo = Math.floor(Date.now() / 1000) - 4 * 86400
+			await pool.query("UPDATE lyrics SET created_at = $1 WHERE id = $2", [fourDaysAgo, lyricId])
+			await pool.query("UPDATE votes SET created_at = $1 WHERE lyrics_id = $2", [
+				fourDaysAgo,
+				lyricId,
+			])
+
+			await updateScores(env)
+
+			expect(await hiddenSince(lyricId)).not.toBeNull()
 		})
 	})
 })

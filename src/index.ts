@@ -25,7 +25,7 @@ import { backfillXp } from "@/jobs/backfill-xp"
 import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
 import { runDumpJob } from "@/jobs/dump"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
-import { updateScores } from "@/jobs/score-updater"
+import { syncVoteHiddenSince, updateScores } from "@/jobs/score-updater"
 import { auditThresholds } from "@/jobs/threshold-audit"
 import {
 	backfillRivalStrikes,
@@ -293,6 +293,10 @@ backfillArtworkFallbacks(env)
 		if (copied > 0) log.info("artwork fallback backfill complete", { copied })
 	})
 	.catch((err) => log.error("artwork fallback backfill failed", { error: (err as Error).message }))
+
+syncVoteHiddenSince(env).catch((err) =>
+	log.error("vote hidden backfill failed", { error: (err as Error).message })
+)
 
 backfillVoteIntegrity(env)
 	.then((result) => {

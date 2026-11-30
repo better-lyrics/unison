@@ -44,23 +44,12 @@ export async function castVote(
 			env.DB.prepare(
 				"UPDATE votes SET vote = ?, created_at = EXTRACT(EPOCH FROM NOW())::INTEGER WHERE lyrics_id = ? AND user_id = ?"
 			).bind(vote, lyricsId, userId),
-			env.DB.prepare(
-				`
-				UPDATE lyrics SET
-					upvotes = upvotes + CASE WHEN ? = 1 THEN 1 ELSE -1 END,
-					downvotes = downvotes + CASE WHEN ? = -1 THEN 1 ELSE -1 END,
-					score = score + (? * 2),
-					updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER
-				WHERE id = ?
-				`
-			).bind(vote, vote, vote, lyricsId),
+			touchLyric(env, lyricsId),
 		])
 
 		await invalidateCacheForLyric(env, lyricsId)
 		await updateUserAvgVote(env, userId)
-		recalculateScore(env, lyricsId).catch((err) =>
-			log.error("background recalculation failed", { lyricsId, error: String(err) })
-		)
+		await recalculateAfterVote(env, lyricsId)
 		log.info("vote changed", { lyricsId, userId, vote })
 		return { success: true, message: "Vote updated" }
 	}
@@ -69,24 +58,12 @@ export async function castVote(
 		env.DB.prepare(
 			"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES (?, ?, ?, ?)"
 		).bind(lyricsId, userId, vote, isSelfVote),
-		env.DB.prepare(
-			`
-			UPDATE lyrics SET
-				upvotes = upvotes + CASE WHEN ? = 1 THEN 1 ELSE 0 END,
-				downvotes = downvotes + CASE WHEN ? = -1 THEN 1 ELSE 0 END,
-				score = score + ?,
-				vote_count = vote_count + 1,
-				updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER
-			WHERE id = ?
-			`
-		).bind(vote, vote, vote, lyricsId),
+		touchLyric(env, lyricsId),
 	])
 
 	await invalidateCacheForLyric(env, lyricsId)
 	await updateUserAvgVote(env, userId)
-	recalculateScore(env, lyricsId).catch((err) =>
-		log.error("background recalculation failed", { lyricsId, error: String(err) })
-	)
+	await recalculateAfterVote(env, lyricsId)
 	log.info("vote cast", { lyricsId, userId, vote, selfVote: !!isSelfVote })
 	return { success: true, message: "Vote recorded" }
 }
@@ -139,28 +116,26 @@ export async function removeVote(
 		return { success: false, message: "No vote to remove" }
 	}
 
-	const vote = existing.vote
-
 	await env.DB.batch([
 		env.DB.prepare("DELETE FROM votes WHERE lyrics_id = ? AND user_id = ?").bind(lyricsId, userId),
-		env.DB.prepare(
-			`
-			UPDATE lyrics SET
-				upvotes = upvotes - CASE WHEN ? = 1 THEN 1 ELSE 0 END,
-				downvotes = downvotes - CASE WHEN ? = -1 THEN 1 ELSE 0 END,
-				score = score - ?,
-				vote_count = vote_count - 1,
-				updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER
-			WHERE id = ?
-			`
-		).bind(vote, vote, vote, lyricsId),
+		touchLyric(env, lyricsId),
 	])
 
 	await invalidateCacheForLyric(env, lyricsId)
 	await updateUserAvgVote(env, userId)
-	recalculateScore(env, lyricsId).catch((err) =>
-		log.error("background recalculation failed", { lyricsId, error: String(err) })
-	)
+	await recalculateAfterVote(env, lyricsId)
 	log.info("vote removed", { lyricsId, userId })
 	return { success: true, message: "Vote removed" }
+}
+
+function touchLyric(env: Env, lyricsId: number) {
+	return env.DB.prepare(
+		"UPDATE lyrics SET updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER WHERE id = ?"
+	).bind(lyricsId)
+}
+
+async function recalculateAfterVote(env: Env, lyricsId: number): Promise<void> {
+	await recalculateScore(env, lyricsId).catch((err) =>
+		log.error("vote recalculation failed", { lyricsId, error: String(err) })
+	)
 }
