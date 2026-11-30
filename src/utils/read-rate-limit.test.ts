@@ -3,23 +3,29 @@ import { config } from "@/config"
 import { clientIp, readBucket } from "./read-rate-limit"
 
 describe("clientIp", () => {
-	it("uses first hop of X-Forwarded-For", () => {
+	it("prefers CF-Connecting-IP, which Cloudflare overwrites", () => {
+		expect(
+			clientIp({
+				"cf-connecting-ip": "1.2.3.4",
+				"x-real-ip": "9.9.9.9",
+				"x-forwarded-for": "8.8.8.8",
+			})
+		).toBe("1.2.3.4")
+	})
+
+	it("regression: ignores a spoofed first X-Forwarded-For entry", () => {
+		expect(clientIp({ "x-forwarded-for": "  6.6.6.6 , 10.0.0.1, 1.2.3.4 " })).toBe("1.2.3.4")
+	})
+
+	it("uses a single X-Forwarded-For entry", () => {
 		expect(clientIp({ "x-forwarded-for": "1.2.3.4" })).toBe("1.2.3.4")
 	})
 
-	it("strips whitespace and takes left-most when XFF has multiple hops", () => {
-		expect(clientIp({ "x-forwarded-for": "  1.2.3.4 , 10.0.0.1, 172.16.0.1" })).toBe("1.2.3.4")
+	it("prefers X-Real-IP over X-Forwarded-For when both present", () => {
+		expect(clientIp({ "x-forwarded-for": "1.2.3.4", "x-real-ip": "9.9.9.9" })).toBe("9.9.9.9")
 	})
 
-	it("falls back to X-Real-IP when XFF is absent", () => {
-		expect(clientIp({ "x-real-ip": "5.6.7.8" })).toBe("5.6.7.8")
-	})
-
-	it("prefers X-Forwarded-For over X-Real-IP when both present", () => {
-		expect(clientIp({ "x-forwarded-for": "1.2.3.4", "x-real-ip": "9.9.9.9" })).toBe("1.2.3.4")
-	})
-
-	it("returns 'unknown' when neither header is set", () => {
+	it("returns 'unknown' when no header is set", () => {
 		expect(clientIp({})).toBe("unknown")
 	})
 

@@ -4,11 +4,12 @@ import { isBlyricsApiRequest } from "@/utils/blyrics-api-auth"
 import { Elysia } from "elysia"
 
 export function clientIp(headers: Record<string, string | undefined>): string {
-	const xff = headers["x-forwarded-for"]
-	if (xff) return xff.split(",")[0].trim()
+	const cloudflare = headers["cf-connecting-ip"]
+	if (cloudflare) return cloudflare
 	const real = headers["x-real-ip"]
 	if (real) return real
-	return "unknown"
+	const lastHop = headers["x-forwarded-for"]?.split(",").at(-1)?.trim()
+	return lastHop || "unknown"
 }
 
 export function readBucket(headers: Record<string, string | undefined>): {
