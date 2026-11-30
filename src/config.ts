@@ -226,6 +226,8 @@ export const config = {
 	standing: {
 		earlyVoters: 5,
 		minNet: 2,
+		minConfirmers: 1,
+		maxRefreshPasses: 10,
 	},
 
 	recalc: {

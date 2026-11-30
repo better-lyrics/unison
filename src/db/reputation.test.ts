@@ -5,6 +5,7 @@ import {
 	RIVAL_DOWNVOTE_EXPR,
 } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
+import { confirmedEarlyVotesSql } from "@/db/standing"
 import { isReputationRefresh, refreshParams } from "@/test/reputation-refresh"
 import type { Env } from "@/types"
 import { describe, expect, it } from "vitest"
@@ -39,8 +40,7 @@ describe("updateReputations", () => {
 		const { env, calls } = createMockEnv()
 		await updateReputations(env)
 		const sql = calls[0].sql
-		expect(sql).toMatch(/WITH\s+consensus_lyrics\s+AS/i)
-		expect(sql).toMatch(/JOIN\s+consensus_lyrics/i)
+		expect(sql).toContain(confirmedEarlyVotesSql({ current: true }))
 		expect(sql).toMatch(/UPDATE\s+users/i)
 		expect(sql).toMatch(/GREATEST\(.+LEAST\(/i)
 	})

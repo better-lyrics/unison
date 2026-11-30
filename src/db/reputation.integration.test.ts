@@ -7,6 +7,7 @@ import {
 	describeIntegration,
 	openIntegrationDb,
 	seedUser,
+	seedVerdictConfirmer,
 	wipeRevisionData,
 } from "@/test/integration-harness"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
@@ -27,6 +28,7 @@ describeIntegration("derived reputation (integration)", () => {
 			 RETURNING id`,
 			[`REPVID${String(++seq).padStart(5, "0")}`, submitterId, score]
 		)
+		if (Math.abs(score) > 0.5) await seedVerdictConfirmer(db.pool, rows[0].id, score > 0 ? 1 : -1)
 		return rows[0].id
 	}
 

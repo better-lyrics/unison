@@ -18,11 +18,14 @@ export async function insertOpenCase(
 ): Promise<number | null> {
 	const opened = await db
 		.prepare(
-			`INSERT INTO report_cases (lyrics_id, source) VALUES (?, ?)
+			`INSERT INTO report_cases (lyrics_id, source)
+				SELECT ?, ? WHERE NOT EXISTS (
+					SELECT 1 FROM report_cases WHERE lyrics_id = ? AND source = ? AND status = 'open'
+				)
 				ON CONFLICT (lyrics_id, source) WHERE status = 'open' DO NOTHING
 				RETURNING id`
 		)
-		.bind(lyricsId, source)
+		.bind(lyricsId, source, lyricsId, source)
 		.first<{ id: number }>()
 	return opened ? Number(opened.id) : null
 }

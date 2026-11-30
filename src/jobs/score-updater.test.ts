@@ -430,9 +430,7 @@ describe("updateScores pipeline order", () => {
 			(c) => c.sql.includes("UPDATE users") && c.sql.includes("avg_vote =")
 		)
 		const standingIdx = calls.findIndex((c) => c.sql.includes("UPDATE users SET standing_at"))
-		const reputationIdx = calls.findIndex(
-			(c) => c.sql.includes("consensus_lyrics") || c.sql.includes("WITH consensus_lyrics")
-		)
+		const reputationIdx = calls.findIndex((c) => c.sql.includes("WITH consensus AS"))
 		const safetyNetIdx = calls.findIndex(
 			(c) => c.sql.includes("SELECT") && c.sql.includes("id AS lyrics_id")
 		)

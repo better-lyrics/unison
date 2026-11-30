@@ -102,6 +102,20 @@ describeIntegration("vote cases (integration)", () => {
 			expect((await findByVideoId(db.env, VIDEO))?.id).toBe(lyricsId)
 		})
 
+		it("does not spend a case id when a recalc finds the case already open", async () => {
+			await downvotedBy(10, 3)
+			const seq = async () =>
+				Number(
+					(await db.pool.query("SELECT last_value FROM report_cases_id_seq")).rows[0].last_value
+				)
+			const before = await seq()
+
+			for (let i = 0; i < 3; i++) await recalculateScore(db.env, lyricsId, { waitForLock: true })
+
+			expect(await seq()).toBe(before)
+			expect(await cases()).toHaveLength(1)
+		})
+
 		it("hides instead of opening a case when enough downvoters have standing", async () => {
 			await downvotedBy(10, 3, config.moderation.autoHide.minStandingDownvotes)
 			expect(await cases()).toEqual([])

@@ -3,7 +3,7 @@ import { config } from "@/config"
 import { getXp } from "@/db/contribution-events"
 import { D1Compat } from "@/infra/database"
 import { backfillXp } from "@/jobs/backfill-xp"
-import { wipeCouncilTables } from "@/test/integration-harness"
+import { seedVerdictConfirmer, wipeCouncilTables } from "@/test/integration-harness"
 import type { Env } from "@/types"
 import pg from "pg"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
@@ -85,6 +85,9 @@ describeIntegration("backfill xp (integration)", () => {
 			WHERE id = $3`,
 			[effectiveScore, voteCount, lyricsId]
 		)
+		if (Math.abs(effectiveScore) > 0.5 && voteCount >= 3) {
+			await seedVerdictConfirmer(pool, lyricsId, effectiveScore > 0 ? 1 : -1)
+		}
 	}
 
 	async function insertFulfillment(

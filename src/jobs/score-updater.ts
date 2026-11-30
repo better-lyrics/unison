@@ -315,7 +315,7 @@ export async function recomputeAllScores(env: Env): Promise<{ updated: number }>
 }
 
 export async function applyStanding(env: Env): Promise<number[]> {
-	const flipped = await refreshStanding(env)
+	const { flipped, passes } = await refreshStanding(env)
 	if (flipped.length === 0) return []
 	const voted = await env.DB.prepare(
 		`SELECT DISTINCT v.lyrics_id FROM votes v JOIN lyrics l ON l.id = v.lyrics_id
@@ -323,7 +323,7 @@ export async function applyStanding(env: Env): Promise<number[]> {
 	)
 		.bind(flipped)
 		.all<{ lyrics_id: number }>()
-	log.info("standing changed", { users: flipped.length, lyrics: voted.results.length })
+	log.info("standing changed", { users: flipped.length, passes, lyrics: voted.results.length })
 	return voted.results.map((r) => Number(r.lyrics_id))
 }
 

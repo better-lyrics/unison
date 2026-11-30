@@ -1,6 +1,6 @@
 import { config } from "@/config"
-import { CONSENSUS_LYRICS_CTE, HIDE_PENALTY_PREDICATE } from "@/db/predicates"
-import { earlyVotesSql } from "@/db/standing"
+import { HIDE_PENALTY_PREDICATE } from "@/db/predicates"
+import { confirmedEarlyVotesSql } from "@/db/standing"
 import type { Env } from "@/types"
 
 export async function updateReputations(env: Env, userIds?: number[]): Promise<void> {
@@ -11,12 +11,10 @@ export async function updateReputations(env: Env, userIds?: number[]): Promise<v
 		? "v.lyrics_id IN (SELECT lyrics_id FROM votes WHERE user_id = ANY(?::int[]))"
 		: undefined
 	// Deleted lyrics stay in: reputation is historical voting signal.
-	await env.DB.prepare(`${CONSENSUS_LYRICS_CTE},
-		consensus AS (
+	await env.DB.prepare(`WITH consensus AS (
 			SELECT e.user_id,
-				SUM(CASE WHEN e.vote = cl.consensus THEN 1 ELSE -1 END) AS net
-			FROM (${earlyVotesSql(lyricScope)}) e
-			JOIN consensus_lyrics cl ON e.lyrics_id = cl.id
+				SUM(CASE WHEN e.vote = e.verdict THEN 1 ELSE -1 END) AS net
+			FROM (${confirmedEarlyVotesSql({ lyricScope, current: true })}) e
 			WHERE TRUE ${scoped("e.user_id")}
 			GROUP BY e.user_id
 		),

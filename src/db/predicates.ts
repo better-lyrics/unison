@@ -201,10 +201,5 @@ export const PROVEN_EXPR_JOINED = `(
 	OR l.committee_approved_at IS NOT NULL
 )`
 
-export const IN_CONSENSUS = `(ABS(effective_score) > 0.5 AND vote_count >= ${config.reputation.minVotesForConfidence})`
-
-export const CONSENSUS_LYRICS_CTE = `WITH consensus_lyrics AS (
-	SELECT id, CASE WHEN effective_score > 0 THEN 1 ELSE -1 END AS consensus
-	FROM lyrics
-	WHERE ${IN_CONSENSUS}
-)`
+export const inConsensus = (prefix = "") =>
+	`(ABS(${prefix}effective_score) > 0.5 AND ${prefix}vote_count >= ${config.reputation.minVotesForConfidence})`

@@ -69,6 +69,7 @@ describeIntegration("shadowban (integration)", () => {
 		await db.pool.query("DELETE FROM contribution_events")
 		await db.pool.query("DELETE FROM lyrics")
 		await wipeCouncilTables(db.pool)
+		await db.pool.query("DELETE FROM committee_members")
 		await db.pool.query("DELETE FROM users")
 	})
 

@@ -4,7 +4,7 @@ import { awardConsensusVotes, getXp } from "@/db/contribution-events"
 import { castVote } from "@/db/votes"
 import { D1Compat } from "@/infra/database"
 import { SCORE_LOCK_NAMESPACE, recalculateScore, updateScores } from "@/jobs/score-updater"
-import { wipeCouncilTables } from "@/test/integration-harness"
+import { seedVerdictConfirmer, wipeCouncilTables } from "@/test/integration-harness"
 import type { Env } from "@/types"
 import pg from "pg"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
@@ -198,6 +198,7 @@ describeIntegration("score-updater xp emission (integration)", () => {
 				"UPDATE lyrics SET effective_score = 0.9, vote_count = 3, consensus_at = 2000000000, consensus_sign = 1 WHERE id = $1",
 				[lyricId]
 			)
+			await seedVerdictConfirmer(pool, lyricId, 1)
 
 			await awardConsensusVotes(env)
 
@@ -474,6 +475,9 @@ describeIntegration("score-updater xp emission (integration)", () => {
 				WHERE id = $3`,
 				[effectiveScore, voteCount, lyricId]
 			)
+			if (Math.abs(effectiveScore) > 0.5 && voteCount >= 3) {
+				await seedVerdictConfirmer(pool, lyricId, effectiveScore > 0 ? 1 : -1)
+			}
 		}
 
 		const consensusCount = (userId: number): Promise<number> =>

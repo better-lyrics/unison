@@ -176,6 +176,28 @@ export async function seedCouncilMember(db: IntegrationDb, keyId: string): Promi
 	return id
 }
 
+let confirmerSeq = 0
+
+export async function seedVerdictConfirmer(
+	pool: pg.Pool,
+	lyricsId: number,
+	vote: 1 | -1,
+	castAt = 2_100_000_000
+): Promise<number> {
+	const { rows } = await pool.query<{ id: number }>(
+		"INSERT INTO users (key_id, created_at) VALUES ($1, 1500000000) RETURNING id",
+		[`verdict-confirmer-${process.pid}-${++confirmerSeq}`]
+	)
+	await pool.query("INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')", [
+		rows[0].id,
+	])
+	await pool.query(
+		"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at) VALUES ($1, $2, $3, 0, 1600000000, $4)",
+		[lyricsId, rows[0].id, vote, castAt]
+	)
+	return rows[0].id
+}
+
 export function seedSession(db: IntegrationDb, token: string, keyId: string): void {
 	const issuedAt = Math.floor(Date.now() / 1000)
 	db.cache.store.set(

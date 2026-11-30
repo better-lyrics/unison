@@ -1,8 +1,8 @@
 import { config } from "@/config"
-import { COUNTED_VOTE_PREDICATE, IN_CONSENSUS, NOW_EPOCH } from "@/db/predicates"
+import { COUNTED_VOTE_PREDICATE, NOW_EPOCH, inConsensus } from "@/db/predicates"
 import type { Env } from "@/types"
 
-const { earlyVoters, minNet } = config.standing
+const { earlyVoters, minNet, minConfirmers, maxRefreshPasses } = config.standing
 
 const rankedVotes = (
 	lyricFilter: string
@@ -12,12 +12,30 @@ const rankedVotes = (
 	JOIN users u ON u.id = v.user_id
 	WHERE v.is_self_vote = 0 AND ${COUNTED_VOTE_PREDICATE} AND ${lyricFilter}`
 
-export const earlyVotesSql = (
-	lyricScope = "TRUE"
-) => `SELECT r.user_id, r.lyrics_id, r.vote, cl.consensus_sign, cl.submitter_id
-	FROM (${rankedVotes(`v.lyrics_id IN (SELECT id FROM lyrics WHERE consensus_at IS NOT NULL) AND ${lyricScope}`)}) r
-	JOIN lyrics cl ON cl.id = r.lyrics_id
-	WHERE r.early_rank <= ${earlyVoters}`
+const isConfirmer = (user: string) =>
+	`(${user}.standing_at IS NOT NULL OR ${user}.id IN (SELECT user_id FROM committee_members))`
+
+const verdict = `CASE
+	WHEN vl.committee_approved_at IS NOT NULL THEN 1
+	WHEN ${inConsensus("vl.")} THEN SIGN(vl.effective_score)::int
+	ELSE vl.consensus_sign
+END`
+
+export const confirmedEarlyVotesSql = ({
+	lyricScope = "TRUE",
+	current = false,
+}: { lyricScope?: string; current?: boolean } = {}) => `SELECT r.user_id, r.lyrics_id, r.vote,
+		vl.submitter_id, ${verdict} AS verdict
+	FROM (${rankedVotes(`v.lyrics_id IN (SELECT id FROM lyrics WHERE consensus_at IS NOT NULL OR committee_approved_at IS NOT NULL) AND ${lyricScope}`)}) r
+	JOIN lyrics vl ON vl.id = r.lyrics_id
+	WHERE r.early_rank <= ${earlyVoters}
+		${current ? `AND (vl.committee_approved_at IS NOT NULL OR ${inConsensus("vl.")})` : ""}
+		AND (vl.committee_approved_at IS NOT NULL OR (
+			SELECT COUNT(*) FROM votes v
+			JOIN users u ON u.id = v.user_id
+			WHERE v.lyrics_id = r.lyrics_id AND v.user_id <> r.user_id AND v.is_self_vote = 0
+				AND v.vote = ${verdict} AND ${COUNTED_VOTE_PREDICATE} AND ${isConfirmer("u")}
+		) >= ${minConfirmers})`
 
 const historicalConsensusAt = `COALESCE((
 	SELECT MAX(r.first_cast_at) FROM (${rankedVotes("v.lyrics_id = lyrics.id")}) r
@@ -28,20 +46,32 @@ export async function syncConsensusAt(env: Env, lyricsId?: number): Promise<void
 	await env.DB.prepare(
 		`UPDATE lyrics SET consensus_at = ${lyricsId === undefined ? historicalConsensusAt : NOW_EPOCH},
 			consensus_sign = CASE WHEN effective_score > 0 THEN 1 ELSE -1 END
-		WHERE consensus_at IS NULL AND ${IN_CONSENSUS} ${lyricsId === undefined ? "" : "AND id = ?"}`
+		WHERE consensus_at IS NULL AND ${inConsensus()} ${lyricsId === undefined ? "" : "AND id = ?"}`
 	)
 		.bind(...(lyricsId === undefined ? [] : [lyricsId]))
 		.run()
 }
 
-export async function refreshStanding(env: Env): Promise<number[]> {
+export async function refreshStanding(env: Env): Promise<{ flipped: number[]; passes: number }> {
+	const flipped = new Set<number>()
+	let passes = 0
+	while (passes < maxRefreshPasses) {
+		passes++
+		const changed = await refreshPass(env)
+		for (const id of changed) flipped.add(id)
+		if (changed.length === 0) break
+	}
+	return { flipped: [...flipped], passes }
+}
+
+async function refreshPass(env: Env): Promise<number[]> {
 	const flipped = await env.DB.prepare(
-		`WITH early AS (${earlyVotesSql()}),
+		`WITH early AS (${confirmedEarlyVotesSql()}),
 		earned AS (
 			SELECT user_id FROM early
 			GROUP BY user_id
-			HAVING SUM(CASE WHEN vote = consensus_sign THEN 1 ELSE -1 END) >= ${minNet}
-				AND COUNT(DISTINCT submitter_id) FILTER (WHERE vote = consensus_sign) >= 2
+			HAVING SUM(CASE WHEN vote = verdict THEN 1 ELSE -1 END) >= ${minNet}
+				AND COUNT(DISTINCT submitter_id) FILTER (WHERE vote = verdict) >= 2
 		),
 		qualified AS (
 			SELECT user_id FROM earned

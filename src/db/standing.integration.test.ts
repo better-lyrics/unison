@@ -1,11 +1,12 @@
 import { config } from "@/config"
 import { refreshStanding, syncConsensusAt } from "@/db/standing"
 import { castVote } from "@/db/votes"
-import { recalculateScore } from "@/jobs/score-updater"
+import { recalculateScore, updateScores } from "@/jobs/score-updater"
 import {
 	type IntegrationDb,
 	describeIntegration,
 	openIntegrationDb,
+	seedCouncilMember,
 	seedUser,
 	wipeRevisionData,
 } from "@/test/integration-harness"
@@ -36,9 +37,21 @@ describeIntegration("standing (integration)", () => {
 			[lyricsId, userId, value, at]
 		)
 
-	async function consensusOn(lyricsId: number, voters: number[], value: 1 | -1, from = T0) {
+	async function confirm(lyricsId: number, value: 1 | -1) {
+		await vote(lyricsId, await seedCouncilMember(db, `council-${++seq}`), value, T0 + 5000)
+		await recalculateScore(db.env, lyricsId)
+	}
+
+	async function consensusOn(
+		lyricsId: number,
+		voters: number[],
+		value: 1 | -1,
+		from = T0,
+		confirmed = true
+	) {
 		for (const [i, voter] of voters.entries()) await vote(lyricsId, voter, value, from + i)
 		await recalculateScore(db.env, lyricsId)
+		if (confirmed) await confirm(lyricsId, value)
 	}
 
 	const hasStanding = async (userId: number): Promise<boolean> =>
@@ -91,7 +104,7 @@ describeIntegration("standing (integration)", () => {
 			await recalculateScore(db.env, target)
 		}
 
-		const flipped = await refreshStanding(db.env)
+		const { flipped } = await refreshStanding(db.env)
 
 		expect(flipped).toContain(early)
 		expect(await hasStanding(early)).toBe(true)
@@ -111,6 +124,110 @@ describeIntegration("standing (integration)", () => {
 
 		expect(await hasStanding(late)).toBe(true)
 	})
+
+	it("earns nothing by agreeing early with a verdict no standing voter confirmed", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(
+				await lyric(await user()),
+				[voter, await user(), await user()],
+				1,
+				T0,
+				false
+			)
+		}
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
+	it("gains standing once a standing voter later confirms the verdicts it agreed with early", async () => {
+		const voter = await user()
+		const targets = []
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [voter, await user(), await user()], 1, T0, false)
+			targets.push(target)
+		}
+		await refreshStanding(db.env)
+		expect(await hasStanding(voter)).toBe(false)
+
+		for (const target of targets) await confirm(target, 1)
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(true)
+	})
+
+	it("treats a sealed lyric as a confirmed positive verdict", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await vote(target, voter, 1, T0)
+			await db.pool.query("UPDATE lyrics SET committee_approved_at = $2 WHERE id = $1", [
+				target,
+				T0 + 10,
+			])
+		}
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(true)
+	})
+
+	it("grows standing outward from the council in one refresh", async () => {
+		const first = await user()
+		const second = await user()
+		const firstRound = []
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [first, await user(), await user()], 1)
+			firstRound.push(target)
+		}
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [second, await user(), await user()], 1, T0, false)
+			await vote(target, first, 1, T0 + 6000)
+			await recalculateScore(db.env, target)
+		}
+
+		const { passes } = await refreshStanding(db.env)
+
+		expect(await hasStanding(first)).toBe(true)
+		expect(await hasStanding(second)).toBe(true)
+		expect(passes).toBeGreaterThanOrEqual(3)
+	})
+
+	it("regression: fresh keys that create a downvote consensus on low-vote curators earn nothing and hide nothing", async () => {
+		const curators = [await user(), await user()]
+		const targets: number[] = []
+		for (const curator of curators) {
+			for (let i = 0; i < 3; i++) {
+				const target = await lyric(curator)
+				await vote(target, await user(), 1, T0 - 100)
+				await recalculateScore(db.env, target)
+				targets.push(target)
+			}
+		}
+		const keys: number[] = []
+		for (let k = 0; k < 8; k++) keys.push(await user())
+		for (const key of keys) for (const target of targets) await castVote(db.env, target, key, -1)
+
+		await updateScores(db.env)
+		for (const target of targets) await recalculateScore(db.env, target)
+		await updateScores(db.env)
+
+		const { rows } = await db.pool.query(
+			`SELECT
+				(SELECT COUNT(*)::int FROM users WHERE id = ANY($1::int[]) AND standing_at IS NOT NULL) AS standing,
+				(SELECT COUNT(*)::int FROM users WHERE id = ANY($1::int[]) AND reputation > $3) AS raised,
+				(SELECT COUNT(*)::int FROM contribution_events WHERE user_id = ANY($1::int[]) AND kind = 'consensus-vote') AS xp,
+				(SELECT COUNT(*)::int FROM lyrics WHERE id = ANY($2::int[]) AND vote_hidden_since IS NOT NULL) AS hidden,
+				(SELECT COUNT(*)::int FROM report_cases WHERE lyrics_id = ANY($2::int[]) AND source = 'votes' AND status = 'open') AS cases`,
+			[keys, targets, config.reputation.default]
+		)
+		expect(rows[0]).toEqual({ standing: 0, raised: 0, xp: 0, hidden: 0, cases: targets.length })
+	}, 60_000)
 
 	it("needs the agreeing early votes to span two submitters", async () => {
 		const submitter = await user()
@@ -170,7 +287,7 @@ describeIntegration("standing (integration)", () => {
 			member,
 		])
 
-		const flipped = await refreshStanding(db.env)
+		const { flipped } = await refreshStanding(db.env)
 
 		expect(await hasStanding(banned)).toBe(false)
 		expect(await hasStanding(discounted)).toBe(false)
@@ -187,7 +304,7 @@ describeIntegration("standing (integration)", () => {
 		const before = (await db.pool.query("SELECT standing_at FROM users WHERE id = $1", [member]))
 			.rows[0].standing_at
 
-		expect(await refreshStanding(db.env)).toEqual([])
+		expect((await refreshStanding(db.env)).flipped).toEqual([])
 		const after = (await db.pool.query("SELECT standing_at FROM users WHERE id = $1", [member]))
 			.rows[0].standing_at
 		expect(after).toBe(before)
