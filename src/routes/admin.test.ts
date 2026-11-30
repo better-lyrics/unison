@@ -722,23 +722,23 @@ describe("/admin/users/:keyId/ban", () => {
 	})
 
 	it("PUT bans the key and returns banned:true", async () => {
-		const db = makeMockDB([{ id: 180 }, []])
+		const db = makeMockDB([[{ id: 180, key_id: KEY }], []])
 		const app = adminRoutes(makeEnv(db, makeMockCache()))
 		const res = await app.handle(put(`/admin/users/${KEY}/ban`))
 		expect(res.status).toBe(200)
 		expect((await json(res)).data).toEqual({ keyId: KEY, banned: true })
 		const update = db.calls.find((c) => c.sql.includes("UPDATE users SET banned_at"))
-		expect(update?.params).toEqual([true, KEY])
+		expect(update?.params).toEqual([true, [180]])
 	})
 
 	it("DELETE lifts the ban and returns banned:false", async () => {
-		const db = makeMockDB([{ id: 180 }, []])
+		const db = makeMockDB([[{ id: 180, key_id: KEY }], []])
 		const app = adminRoutes(makeEnv(db, makeMockCache()))
 		const res = await app.handle(del(`/admin/users/${KEY}/ban`))
 		expect(res.status).toBe(200)
 		expect((await json(res)).data).toEqual({ keyId: KEY, banned: false })
 		const update = db.calls.find((c) => c.sql.includes("UPDATE users SET banned_at"))
-		expect(update?.params).toEqual([false, KEY])
+		expect(update?.params).toEqual([false, [180]])
 	})
 
 	it("returns 404 NOT_FOUND for an unknown key", async () => {
