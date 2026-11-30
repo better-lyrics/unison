@@ -17,16 +17,16 @@ export const earlyVotesSql = (
 ) => `SELECT r.user_id, r.lyrics_id, r.vote, cl.consensus_sign, cl.submitter_id
 	FROM (${rankedVotes(`v.lyrics_id IN (SELECT id FROM lyrics WHERE consensus_at IS NOT NULL) AND ${lyricScope}`)}) r
 	JOIN lyrics cl ON cl.id = r.lyrics_id
-	WHERE r.early_rank <= ${earlyVoters} AND r.first_cast_at <= cl.consensus_at`
+	WHERE r.early_rank <= ${earlyVoters}`
 
-const consensusAtExpr = `COALESCE((
+const historicalConsensusAt = `COALESCE((
 	SELECT MAX(r.first_cast_at) FROM (${rankedVotes("v.lyrics_id = lyrics.id")}) r
 	WHERE r.early_rank <= ${earlyVoters}
 ), ${NOW_EPOCH})`
 
 export async function syncConsensusAt(env: Env, lyricsId?: number): Promise<void> {
 	await env.DB.prepare(
-		`UPDATE lyrics SET consensus_at = ${consensusAtExpr},
+		`UPDATE lyrics SET consensus_at = ${lyricsId === undefined ? historicalConsensusAt : NOW_EPOCH},
 			consensus_sign = CASE WHEN effective_score > 0 THEN 1 ELSE -1 END
 		WHERE consensus_at IS NULL AND ${IN_CONSENSUS} ${lyricsId === undefined ? "" : "AND id = ?"}`
 	)

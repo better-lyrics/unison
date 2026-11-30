@@ -23,6 +23,7 @@ import { backfillVideoIds } from "@/jobs/backfill-video-ids"
 import { backfillVideoLinks } from "@/jobs/backfill-video-links"
 import { backfillXp } from "@/jobs/backfill-xp"
 import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
+import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
 import { runDumpJob } from "@/jobs/dump"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { prepareStanding, updateScores } from "@/jobs/score-updater"
@@ -294,9 +295,12 @@ backfillArtworkFallbacks(env)
 	})
 	.catch((err) => log.error("artwork fallback backfill failed", { error: (err as Error).message }))
 
-prepareStanding(env).catch((err) =>
-	log.error("standing refresh failed", { error: (err as Error).message })
-)
+prepareStanding(env)
+	.then(() => evictContestedPrimaries(env))
+	.then((evicted) => {
+		if (evicted !== null) log.info("primary lookup caches evicted", { videos: evicted })
+	})
+	.catch((err) => log.error("standing refresh failed", { error: (err as Error).message }))
 
 backfillVoteIntegrity(env)
 	.then((result) => {

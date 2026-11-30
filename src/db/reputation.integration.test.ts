@@ -160,6 +160,21 @@ describeIntegration("derived reputation (integration)", () => {
 			)
 		})
 
+		it("deleting a council-hidden lyric does not dodge the penalty", async () => {
+			const submitter = await user()
+			const lyric = await consensusLyric(submitter, 0.9)
+			await db.pool.query("UPDATE lyrics SET council_hidden_at = $2 WHERE id = $1", [
+				lyric,
+				Math.floor(Date.now() / 1000) - 60,
+			])
+
+			await softDeleteLyrics(db.env, lyric, submitter, "submitter")
+
+			expect(await reputationOf(submitter)).toBeCloseTo(
+				config.reputation.default - config.moderation.autoHide.reputationPenalty
+			)
+		})
+
 		it("the vote-hide penalty survives the next score run", async () => {
 			const submitter = await user()
 			const lyric = await consensusLyric(submitter, -0.9)
@@ -240,23 +255,26 @@ describeIntegration("derived reputation (integration)", () => {
 		})
 	})
 
-	it("counts only the first early votes on a lyric, never later ones", async () => {
+	it("counts only the first earlyVoters votes on a lyric, never later ones", async () => {
 		const submitter = await user()
 		const lyric = await consensusLyric(submitter, 0.9)
-		const early = await user()
-		const late = await user()
-		await vote(lyric, early, 1)
-		await db.pool.query(
-			"UPDATE votes SET first_cast_at = 1700000000 WHERE lyrics_id = $1 AND user_id = $2",
-			[lyric, early]
-		)
-		await db.pool.query("UPDATE lyrics SET consensus_at = 1700000001 WHERE id = $1", [lyric])
-		await vote(lyric, late, 1)
+		const voters = []
+		for (let i = 0; i <= config.standing.earlyVoters; i++) {
+			const voter = await user()
+			await vote(lyric, voter, 1)
+			await db.pool.query(
+				"UPDATE votes SET first_cast_at = $3 WHERE lyrics_id = $1 AND user_id = $2",
+				[lyric, voter, 1700000000 + i]
+			)
+			voters.push(voter)
+		}
 
 		await updateReputations(db.env)
 
-		expect(await reputationOf(early)).toBeCloseTo(1.1)
-		expect(await reputationOf(late)).toBeCloseTo(config.reputation.default)
+		expect(await reputationOf(voters[0])).toBeCloseTo(1.1)
+		expect(await reputationOf(voters[config.standing.earlyVoters])).toBeCloseTo(
+			config.reputation.default
+		)
 	})
 
 	describe("edge cases", () => {

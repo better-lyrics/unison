@@ -814,6 +814,22 @@ END $$;
 
 -- ---- standing ----
 
+-- Keeps existing hides when this deploys before the previous boot sync ever ran.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'standing_at'
+    ) THEN
+        UPDATE lyrics SET vote_hidden_since = EXTRACT(EPOCH FROM NOW())::INTEGER
+        WHERE deleted_at IS NULL AND vote_hidden_since IS NULL AND (
+            (vote_count >= 3 AND downvotes >= 0.8 * vote_count AND effective_score < -0.5)
+            OR (vote_count >= 2 AND downvotes = vote_count
+                AND EXTRACT(EPOCH FROM NOW())::INTEGER - created_at >= 259200)
+        );
+    END IF;
+END $$;
+
 ALTER TABLE votes ADD COLUMN IF NOT EXISTS first_cast_at INTEGER;
 ALTER TABLE votes ALTER COLUMN first_cast_at SET DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER);
 UPDATE votes SET first_cast_at = created_at WHERE first_cast_at IS NULL;
@@ -826,7 +842,14 @@ ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS consensus_sign SMALLINT;
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_up INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_down INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS council_hidden_at INTEGER;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS vote_unhidden_at INTEGER;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS vote_last_hidden_since INTEGER;
 CREATE INDEX IF NOT EXISTS idx_lyrics_consensus_at ON lyrics(id) WHERE consensus_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS boot_tasks (
+    name TEXT PRIMARY KEY,
+    done_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER)
+);
 
 -- On a live lyric the flag only ever meant a vote hide, which the derived term now charges from 24h.
 UPDATE lyrics SET reputation_penalized = FALSE,

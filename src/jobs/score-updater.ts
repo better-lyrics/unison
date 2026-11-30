@@ -183,7 +183,14 @@ export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<
 		ELSE ${VOTE_HIDE_KEEP_RULE} END, FALSE)`
 	const changed = `deleted_at IS NULL AND (vote_hidden_since IS NULL) = ${hidden}`
 	await env.DB.prepare(
-		`UPDATE lyrics SET vote_hidden_since = CASE WHEN ${hidden} THEN ${NOW_EPOCH} END
+		`UPDATE lyrics SET
+			vote_hidden_since = CASE WHEN ${hidden} THEN CASE
+				WHEN vote_unhidden_at >= ${NOW_EPOCH} - ${config.moderation.autoHide.rehideGraceSec}
+				THEN COALESCE(vote_last_hidden_since, ${NOW_EPOCH})
+				ELSE ${NOW_EPOCH}
+			END END,
+			vote_unhidden_at = CASE WHEN ${hidden} THEN vote_unhidden_at ELSE ${NOW_EPOCH} END,
+			vote_last_hidden_since = CASE WHEN ${hidden} THEN vote_last_hidden_since ELSE vote_hidden_since END
 		FROM (
 			SELECT id FROM lyrics
 			WHERE ${changed} ${lyricsId === undefined ? "" : "AND id = ?"}

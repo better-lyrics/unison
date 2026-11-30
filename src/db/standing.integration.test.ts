@@ -64,11 +64,11 @@ describeIntegration("standing (integration)", () => {
 		const voters = [await user(), await user(), await user()]
 		await consensusOn(target, voters, 1)
 
-		const first = await db.pool.query(
-			"SELECT consensus_at, consensus_sign FROM lyrics WHERE id = $1",
-			[target]
-		)
-		expect(first.rows[0]).toEqual({ consensus_at: T0 + 2, consensus_sign: 1 })
+		const first = (
+			await db.pool.query("SELECT consensus_at, consensus_sign FROM lyrics WHERE id = $1", [target])
+		).rows[0]
+		expect(first.consensus_sign).toBe(1)
+		expect(first.consensus_at).toBeGreaterThan(T0)
 
 		for (let i = 0; i < 4; i++) await vote(target, await user(), -1, T0 + 100 + i)
 		await recalculateScore(db.env, target)
@@ -76,15 +76,17 @@ describeIntegration("standing (integration)", () => {
 			"SELECT consensus_at, consensus_sign FROM lyrics WHERE id = $1",
 			[target]
 		)
-		expect(later.rows[0]).toEqual({ consensus_at: T0 + 2, consensus_sign: 1 })
+		expect(later.rows[0]).toEqual(first)
 	})
 
-	it("an early voter who agreed across two submitters gains standing, a later bandwagon voter does not", async () => {
+	it("an early voter who agreed across two submitters gains standing, a bandwagon voter does not", async () => {
 		const early = await user()
 		const bandwagon = await user()
 		for (let s = 0; s < 2; s++) {
 			const target = await lyric(await user())
-			await consensusOn(target, [early, await user(), await user()], 1)
+			const crowd = []
+			for (let i = 0; i < config.standing.earlyVoters - 1; i++) crowd.push(await user())
+			await consensusOn(target, [early, ...crowd], 1)
 			await vote(target, bandwagon, 1, T0 + 1000)
 			await recalculateScore(db.env, target)
 		}
@@ -94,6 +96,20 @@ describeIntegration("standing (integration)", () => {
 		expect(flipped).toContain(early)
 		expect(await hasStanding(early)).toBe(true)
 		expect(await hasStanding(bandwagon)).toBe(false)
+	})
+
+	it("counts a vote cast after consensus as early while it is among the first earlyVoters", async () => {
+		const late = await user()
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [await user(), await user(), await user()], 1)
+			await vote(target, late, 1, T0 + 1000)
+			await recalculateScore(db.env, target)
+		}
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(late)).toBe(true)
 	})
 
 	it("needs the agreeing early votes to span two submitters", async () => {

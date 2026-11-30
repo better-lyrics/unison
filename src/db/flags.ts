@@ -1,7 +1,7 @@
 import { config } from "@/config"
 import { isCommittee } from "@/db/committee"
 import { type CouncilEventKind, type CouncilSource, recordCouncilEvent } from "@/db/council-events"
-import { softDeleteLyrics } from "@/db/lyrics"
+import { invalidateCacheForLyric, softDeleteLyrics } from "@/db/lyrics"
 import { COUNTED_VOTER_PREDICATE, COUNTED_VOTE_PREDICATE, NOW_EPOCH } from "@/db/predicates"
 import {
 	type CaseSource,
@@ -13,8 +13,10 @@ import {
 } from "@/db/report-cases"
 import { updateReputations } from "@/db/reputation"
 import type { D1Compat } from "@/infra/database"
+import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
 
+const log = new Logger("db")
 const { reportHide } = config.moderation
 
 const reasonList = reportHide.reasons.map(() => "?").join(", ")
@@ -130,26 +132,32 @@ export function openCaseIfQualified(env: Env, lyricsId: number): Promise<number 
 	})
 }
 
-export async function lapseCasesReportedBy(env: Env, userIds: number[]): Promise<number[]> {
-	const open = await env.DB.prepare(
-		`SELECT DISTINCT c.lyrics_id FROM report_cases c
-		JOIN reports r ON r.lyrics_id = c.lyrics_id
-		WHERE c.status = 'open' AND c.source = 'reports' AND r.user_id = ANY(?::int[])
-		ORDER BY c.lyrics_id`
+export async function recheckCasesReportedBy(env: Env, userIds: number[]): Promise<void> {
+	const reported = await env.DB.prepare(
+		`SELECT DISTINCT r.lyrics_id FROM reports r
+		JOIN lyrics l ON l.id = r.lyrics_id AND l.deleted_at IS NULL
+		WHERE r.user_id = ANY(?::int[])
+		ORDER BY r.lyrics_id`
 	)
 		.bind(userIds)
 		.all<{ lyrics_id: number }>()
-	const lapsed: number[] = []
-	for (const { lyrics_id } of open.results) {
+	for (const { lyrics_id } of reported.results) {
 		const lyricsId = Number(lyrics_id)
-		const closed = await env.DB.transaction(async (tx) => {
-			await lockLyricCases(tx, lyricsId)
-			if (await hasQualifyingReports(tx, lyricsId)) return false
-			return closeOpenCaseForLyric(tx, lyricsId, "reports", "lapsed")
-		})
-		if (closed) lapsed.push(lyricsId)
+		try {
+			if (await recheckCase(env, lyricsId)) await invalidateCacheForLyric(env, lyricsId)
+		} catch (err) {
+			log.error("report case recheck failed", { lyricsId, error: String(err) })
+		}
 	}
-	return lapsed
+}
+
+async function recheckCase(env: Env, lyricsId: number): Promise<boolean> {
+	const lapsed = await env.DB.transaction(async (tx) => {
+		await lockLyricCases(tx, lyricsId)
+		if (await hasQualifyingReports(tx, lyricsId)) return false
+		return closeOpenCaseForLyric(tx, lyricsId, "reports", "lapsed")
+	})
+	return lapsed || (await openCaseIfQualified(env, lyricsId)) !== null
 }
 
 export async function castFlagVote(

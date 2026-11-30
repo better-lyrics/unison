@@ -534,8 +534,12 @@ async function cacheResult(env: Env, result: LyricsRow, videoId: string): Promis
 }
 
 export async function invalidateCache(env: Env, videoId: string): Promise<void> {
-	await env.CACHE.delete(`v:${videoId}`)
-	notifyLyricsInvalidated(env, [videoId])
+	await invalidateCacheForVideos(env, [videoId])
+}
+
+export async function invalidateCacheForVideos(env: Env, videoIds: string[]): Promise<void> {
+	await Promise.all(videoIds.map((videoId) => env.CACHE.delete(`v:${videoId}`)))
+	notifyLyricsInvalidated(env, videoIds)
 }
 
 export async function invalidateCacheForLyric(env: Env, lyricsId: number): Promise<void> {
@@ -546,8 +550,7 @@ export async function invalidateCacheForLyric(env: Env, lyricsId: number): Promi
 	)
 		.bind(lyricsId, lyricsId)
 		.all<{ video_id: string }>()
-	await Promise.all(rows.results.map((r) => env.CACHE.delete(`v:${r.video_id}`)))
-	notifyLyricsInvalidated(
+	await invalidateCacheForVideos(
 		env,
 		rows.results.map((r) => r.video_id)
 	)
@@ -568,8 +571,7 @@ export async function invalidateCacheForSubmitter(env: Env, keyId: string): Prom
 	)
 		.bind(keyId, keyId)
 		.all<{ video_id: string }>()
-	await Promise.all(rows.results.map((r) => env.CACHE.delete(`v:${r.video_id}`)))
-	notifyLyricsInvalidated(
+	await invalidateCacheForVideos(
 		env,
 		rows.results.map((r) => r.video_id)
 	)
@@ -585,8 +587,7 @@ export async function invalidateCacheForEditor(env: Env, keyId: string): Promise
 	)
 		.bind(keyId, keyId)
 		.all<{ video_id: string }>()
-	await Promise.all(rows.results.map((r) => env.CACHE.delete(`v:${r.video_id}`)))
-	notifyLyricsInvalidated(
+	await invalidateCacheForVideos(
 		env,
 		rows.results.map((r) => r.video_id)
 	)
@@ -615,7 +616,7 @@ export async function softDeleteLyrics(
 ): Promise<SoftDeleteResult> {
 	const row = await env.DB.prepare(
 		`SELECT id, video_id, submitter_id, deleted_at,
-			vote_count, effective_score, reputation_penalized, vote_hidden_since
+			vote_count, effective_score, reputation_penalized, vote_hidden_since, council_hidden_at
 		FROM lyrics WHERE id = ?`
 	)
 		.bind(lyricsId)
@@ -628,6 +629,7 @@ export async function softDeleteLyrics(
 			effective_score: number
 			reputation_penalized: boolean
 			vote_hidden_since: number | null
+			council_hidden_at: number | null
 		}>()
 
 	if (!row) return { deleted: false, reason: "not_found" }
@@ -645,6 +647,7 @@ export async function softDeleteLyrics(
 				(role === "submitter" &&
 					(flagged ||
 						row.vote_hidden_since != null ||
+						row.council_hidden_at != null ||
 						(row.vote_count >= 2 && row.effective_score < 0))))
 
 		if (shouldPenalise && row.submitter_id) {

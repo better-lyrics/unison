@@ -156,6 +156,7 @@ export const config = {
 			maxEffectiveScore: -0.5,
 			minStandingDownvotes: 2,
 			penaltyAfterSec: 24 * 3600,
+			rehideGraceSec: 24 * 3600,
 			reputationPenalty: 0.2,
 		},
 		reportHide: {
@@ -357,6 +358,7 @@ export const config = {
 
 	cache: {
 		ttlSeconds: 604800, // 1 week
+		bulkEvict: { batch: 50, gapMs: 100 },
 	},
 
 	http: {

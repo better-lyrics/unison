@@ -525,23 +525,21 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			expect(await getXp(env, nonDecisiveVoter.voterId)).toBe(0)
 		})
 
-		it("does not credit a vote cast after the lyric reached consensus", async () => {
+		it("does not credit a vote beyond the first earlyVoters", async () => {
 			const submitter = await insertUser()
 			const decisive = await insertLyric(submitter, "vidConsensusLate")
 			await setScore(decisive, 1.0, 3)
-			const early = await castVote(decisive, 1, 0)
-			await pool.query("UPDATE lyrics SET consensus_at = $2 WHERE id = $1", [
-				decisive,
-				Math.floor(Date.now() / 1000) - 60,
-			])
-			await pool.query("UPDATE votes SET first_cast_at = first_cast_at - 120 WHERE id = $1", [
-				early.voteId,
-			])
+			const early = []
+			for (let i = 0; i < config.standing.earlyVoters; i++)
+				early.push(await castVote(decisive, 1, 0))
 			const late = await castVote(decisive, 1, 0)
+			await pool.query("UPDATE votes SET first_cast_at = first_cast_at + 60 WHERE id = $1", [
+				late.voteId,
+			])
 
 			await awardConsensusVotes(env)
 
-			expect(await consensusCount(early.voterId)).toBe(1)
+			expect(await consensusCount(early[0].voterId)).toBe(1)
 			expect(await consensusCount(late.voterId)).toBe(0)
 		})
 
@@ -873,6 +871,46 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			expect(
 				await one("SELECT standing_up, standing_down FROM lyrics WHERE id = $1", [lyricId])
 			).toEqual({ standing_up: 0, standing_down: 1 })
+		})
+
+		it("regression: a short unhide does not restart the hide clock", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidShortGap")
+			await standingDownvote(lyricId)
+			await standingDownvote(lyricId)
+			await downvote(lyricId, 1.0, 0)
+			await recalculateScore(env, lyricId)
+			const since = Math.floor(Date.now() / 1000) - 23 * 3600
+			await pool.query("UPDATE lyrics SET vote_hidden_since = $2 WHERE id = $1", [lyricId, since])
+
+			const sock = await insertUser()
+			await pool.query(
+				"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES ($1,$2,1,0)",
+				[lyricId, sock]
+			)
+			await recalculateScore(env, lyricId)
+			expect(await hiddenSince(lyricId)).toBeNull()
+
+			await pool.query("DELETE FROM votes WHERE lyrics_id = $1 AND user_id = $2", [lyricId, sock])
+			await recalculateScore(env, lyricId)
+			expect(await hiddenSince(lyricId)).toBe(since)
+		})
+
+		it("starts a new hide clock when the lyric was visible for longer than the grace period", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidLongGap")
+			await standingDownvote(lyricId)
+			await standingDownvote(lyricId)
+			await downvote(lyricId, 1.0, 0)
+			const longAgo = Math.floor(Date.now() / 1000) - 10 * 86400
+			await pool.query(
+				"UPDATE lyrics SET vote_unhidden_at = $2, vote_last_hidden_since = $3 WHERE id = $1",
+				[lyricId, longAgo, longAgo - 86400]
+			)
+
+			await recalculateScore(env, lyricId)
+
+			expect(await hiddenSince(lyricId)).toBeGreaterThan(longAgo)
 		})
 
 		it("keeps an existing hide while the downvote share holds, even without standing voters", async () => {

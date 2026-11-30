@@ -1,7 +1,7 @@
 import { config } from "@/config"
 import { recordBanSettlements, settleBans } from "@/db/ban-settlements"
 import { evictFeedCaches } from "@/db/feed"
-import { lapseCasesReportedBy } from "@/db/flags"
+import { recheckCasesReportedBy } from "@/db/flags"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
@@ -30,7 +30,7 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 		env,
 		[...lyricsIds].sort((a, b) => a - b)
 	)
-	await lapseCasesReportedBy(env, userIds)
+	await recheckCasesReportedBy(env, userIds)
 	await evictFeedCaches(env)
 	await invalidateCuratorLeaderboardCache(env)
 	return count
