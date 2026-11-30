@@ -28,7 +28,7 @@ describeIntegration("score-updater xp emission (integration)", () => {
 	async function insertUser(reputation = 1.0, avgVote = 0): Promise<number> {
 		keyCounter++
 		const row = await one<{ id: number }>(
-			"INSERT INTO users (key_id, reputation, avg_vote) VALUES ($1, $2, $3) RETURNING id",
+			"INSERT INTO users (key_id, reputation, avg_vote, created_at) VALUES ($1, $2, $3, 1700000000) RETURNING id",
 			[`key-${keyCounter}`, reputation, avgVote]
 		)
 		return row.id

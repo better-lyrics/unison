@@ -79,27 +79,52 @@ describeIntegration("vote budgets (integration)", () => {
 		submitter = await agedUser()
 	})
 
-	it("holds a fresh key's upvotes past the budget until a day after the key was made, then counts them", async () => {
-		const voter = await seedUser(db, `fresh-${++seq}`)
-		const created = (
+	const createdAt = async (userId: number): Promise<number> =>
+		(
 			await db.pool.query<{ created_at: number }>("SELECT created_at FROM users WHERE id = $1", [
-				voter,
+				userId,
 			])
 		).rows[0].created_at
-		const targets = await lyrics(config.voteBudget.freshUp + 1)
-		const results = []
-		for (const id of targets) results.push(await castVote(db.env, id, voter, 1))
 
-		const held = targets[targets.length - 1]
-		expect(results.slice(0, -1).every((r) => r.countsAt === null)).toBe(true)
-		expect(results[results.length - 1]).toMatchObject({ success: true, countsAt: created + DAY })
-		expect(await countsAt(held, voter)).toBe(created + DAY)
-		expect((await counts(held)).upvotes).toBe(0)
-		expect((await counts(targets[0])).upvotes).toBe(1)
+	it("holds every vote from a fresh key until the key is a day old, then counts it", async () => {
+		const voter = await seedUser(db, `fresh-${++seq}`)
+		const until = (await createdAt(voter)) + config.voteBudget.freshKeyHoldSec
+		const [up, down] = await lyrics(2)
 
-		await mature(held, voter)
+		expect(await castVote(db.env, up, voter, 1)).toMatchObject({ success: true, countsAt: until })
+		expect(await castVote(db.env, down, voter, -1)).toMatchObject({
+			success: true,
+			countsAt: until,
+		})
+		expect(await counts(up)).toMatchObject({ upvotes: 0 })
+		expect(await counts(down)).toMatchObject({ downvotes: 0 })
+
+		await mature(up, voter)
+		await mature(down, voter)
 		await resyncVoteCounts(db.env)
-		expect((await counts(held)).upvotes).toBe(1)
+		expect(await counts(up)).toMatchObject({ upvotes: 1 })
+		expect(await counts(down)).toMatchObject({ downvotes: 1 })
+	})
+
+	it("spreads a fresh key's held downvotes over the downvote budget once it is a day old", async () => {
+		const voter = await seedUser(db, `fresh-${++seq}`)
+		const until = (await createdAt(voter)) + config.voteBudget.freshKeyHoldSec
+		const results = []
+		for (const id of await lyrics(config.voteBudget.down * 2)) {
+			results.push((await castVote(db.env, id, voter, -1)).countsAt)
+		}
+
+		expect(results).toEqual([
+			...Array(config.voteBudget.down).fill(until),
+			...Array(config.voteBudget.down).fill(until + config.voteBudget.windowSec),
+		])
+	})
+
+	it("leaves a fresh key's self vote alone", async () => {
+		const voter = await seedUser(db, `fresh-${++seq}`)
+		submitter = voter
+		const own = await lyric()
+		expect(await castVote(db.env, own, voter, 1)).toMatchObject({ success: true, countsAt: null })
 	})
 
 	it("holds downvotes past the rolling budget at any key age, and a held standing downvote counts nowhere until it matures", async () => {
@@ -142,7 +167,7 @@ describeIntegration("vote budgets (integration)", () => {
 
 	it("council members are exempt", async () => {
 		const member = await seedCouncilMember(db, `council-${++seq}`)
-		const targets = await lyrics(Math.max(config.voteBudget.down, config.voteBudget.freshUp) + 2)
+		const targets = await lyrics(config.voteBudget.down + 2)
 		for (const id of targets) await castVote(db.env, id, member, -1)
 		const rows = await db.pool.query(
 			"SELECT 1 FROM votes WHERE user_id = $1 AND counts_at IS NOT NULL",
@@ -195,6 +220,8 @@ describeIntegration("vote budgets (integration)", () => {
 			"SELECT lyrics_id FROM vote_budget_ledger WHERE user_id = $1 ORDER BY lyrics_id",
 			[voter]
 		)
-		expect(rows.map((r) => r.lyrics_id)).toEqual([recentlyCounted, recent, waiting])
+		expect(rows.map((r) => r.lyrics_id)).toEqual(
+			[recentlyCounted, recent, waiting].sort((a, b) => a - b)
+		)
 	})
 })

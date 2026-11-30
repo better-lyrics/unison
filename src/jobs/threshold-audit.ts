@@ -95,7 +95,6 @@ function registry(): Audited[] {
 			target: t.reportsThreshold,
 			histogram: reportsHistogram,
 		},
-		// Distinct lyrics a voter downvoted per day, and upvoted in a key's first day.
 		{
 			name: "voteBudgetDown",
 			current: config.voteBudget.down,
@@ -105,17 +104,6 @@ function registry(): Audited[] {
 					env,
 					"v.vote = -1",
 					`v.user_id, v.first_cast_at / ${config.voteBudget.windowSec}`
-				),
-		},
-		{
-			name: "voteBudgetFreshUp",
-			current: config.voteBudget.freshUp,
-			target: t.voteBudgetFreshUp,
-			histogram: (env) =>
-				voterHistogram(
-					env,
-					`v.vote = 1 AND v.first_cast_at < u.created_at + ${config.voteBudget.windowSec}`,
-					"v.user_id"
 				),
 		},
 	]

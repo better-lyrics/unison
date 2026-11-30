@@ -178,7 +178,7 @@ describeIntegration("standing (integration)", () => {
 		expect(passes).toBeGreaterThanOrEqual(3)
 	})
 
-	it("regression: fresh keys that create a downvote consensus on low-vote curators earn nothing and hide nothing", async () => {
+	it("regression: keys with no record that create a downvote consensus on low-vote curators earn nothing and hide nothing", async () => {
 		const curators = [await user(), await user()]
 		const targets: number[] = []
 		for (const curator of curators) {
@@ -191,6 +191,10 @@ describeIntegration("standing (integration)", () => {
 		}
 		const keys: number[] = []
 		for (let k = 0; k < 8; k++) keys.push(await user())
+		await db.pool.query("UPDATE users SET created_at = $1 WHERE id = ANY($2::int[])", [
+			T0 - 100 * 86400,
+			keys,
+		])
 		for (const key of keys) for (const target of targets) await castVote(db.env, target, key, -1)
 
 		await updateScores(db.env)

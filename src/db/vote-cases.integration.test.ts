@@ -50,6 +50,7 @@ describeIntegration("vote cases (integration)", () => {
 
 	const voter = async (n: number, standing = false): Promise<number> => {
 		const id = await seedUser(db, kid(n))
+		await db.pool.query("UPDATE users SET created_at = 1700000000 WHERE id = $1", [id])
 		if (standing) {
 			await db.pool.query("UPDATE users SET standing_at = $2 WHERE id = $1", [id, STANDING_AT])
 		}

@@ -241,7 +241,7 @@ export const config = {
 
 	voteBudget: {
 		down: 5,
-		freshUp: 5,
+		freshKeyHoldSec: 24 * 3600,
 		windowSec: 24 * 3600,
 		maturedLookbackSec: 12 * 3600,
 	},
@@ -358,7 +358,6 @@ export const config = {
 			autoHideMinVotes: { targetFraction: 0.15, floor: 2, ceil: 10 },
 			reportsThreshold: { targetFraction: 0.15, floor: 2, ceil: 10 },
 			voteBudgetDown: { targetFraction: 0.005, floor: 3, ceil: 10 },
-			voteBudgetFreshUp: { targetFraction: 0.01, floor: 3, ceil: 10 },
 		},
 	},
 

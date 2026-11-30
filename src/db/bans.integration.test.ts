@@ -49,8 +49,12 @@ describeIntegration("shadowban (integration)", () => {
 	let db: IntegrationDb
 
 	const seedUser = async (keyId: string): Promise<number> =>
-		(await db.pool.query("INSERT INTO users (key_id) VALUES ($1) RETURNING id", [keyId])).rows[0]
-			.id as number
+		(
+			await db.pool.query(
+				"INSERT INTO users (key_id, created_at) VALUES ($1, 1700000000) RETURNING id",
+				[keyId]
+			)
+		).rows[0].id as number
 
 	const submit = async (userId: number, over: Partial<LyricsSubmission> = {}) =>
 		(await submitLyrics(db.env, submission(over), userId)).id

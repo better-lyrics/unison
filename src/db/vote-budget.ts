@@ -5,7 +5,7 @@ import type { Env } from "@/types"
 
 const VOTE_BUDGET_LOCK_NAMESPACE = 5302
 
-const { down, freshUp, windowSec } = config.voteBudget
+const { down, freshKeyHoldSec, windowSec } = config.voteBudget
 
 // Call inside the vote's transaction: the per-voter lock keeps concurrent votes from one key in budget.
 export async function spendVoteBudget(
@@ -58,29 +58,20 @@ async function holdUntil(
 	now: number,
 	createdAt: number
 ): Promise<number | null> {
-	if (vote === -1) {
-		const slot = await tx
-			.prepare(
-				`SELECT COALESCE(counts_at, first_at) AS counted_at FROM vote_budget_ledger
-				WHERE user_id = ? AND direction = -1
-				ORDER BY counted_at DESC OFFSET ? LIMIT 1`
-			)
-			.bind(userId, down - 1)
-			.first<{ counted_at: number }>()
-		const freeAt = slot ? Number(slot.counted_at) + windowSec : null
-		return freeAt !== null && freeAt > now ? freeAt : null
-	}
+	const freshUntil = Number(createdAt) + freshKeyHoldSec
+	const earliest = Math.max(now, freshUntil)
+	if (vote === 1) return earliest > now ? earliest : null
 
-	const freshUntil = Number(createdAt) + windowSec
-	if (freshUntil <= now) return null
-	const used = await tx
+	const slot = await tx
 		.prepare(
-			`SELECT COUNT(*)::int AS n FROM vote_budget_ledger
-			WHERE user_id = ? AND direction = 1 AND first_at < ?`
+			`SELECT COALESCE(counts_at, first_at) AS counted_at FROM vote_budget_ledger
+			WHERE user_id = ? AND direction = -1
+			ORDER BY counted_at DESC OFFSET ? LIMIT 1`
 		)
-		.bind(userId, freshUntil)
-		.first<{ n: number }>()
-	return Number(used?.n ?? 0) >= freshUp ? freshUntil : null
+		.bind(userId, down - 1)
+		.first<{ counted_at: number }>()
+	const countsAt = slot ? Math.max(earliest, Number(slot.counted_at) + windowSec) : earliest
+	return countsAt > now ? countsAt : null
 }
 
 export async function pruneVoteBudgetLedger(env: Env): Promise<number> {

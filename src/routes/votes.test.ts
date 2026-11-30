@@ -244,7 +244,6 @@ describe("POST /lyrics/:id/vote bearer path", () => {
 			{ written: 1 },
 			null, // voter lock
 			{ now, created_at: createdAt, exempt: false, spent: false, spent_counts_at: null },
-			{ n: config.voteBudget.freshUp },
 		])
 		const app = voteRoutes(makeEnv(db, cache))
 
@@ -258,7 +257,11 @@ describe("POST /lyrics/:id/vote bearer path", () => {
 		expect(res.status).toBe(200)
 		expect(await res.json()).toEqual({
 			success: true,
-			data: { message: "Vote recorded", counted: false, countsAt: createdAt + 86400 },
+			data: {
+				message: "Vote recorded",
+				counted: false,
+				countsAt: createdAt + config.voteBudget.freshKeyHoldSec,
+			},
 		})
 	})
 

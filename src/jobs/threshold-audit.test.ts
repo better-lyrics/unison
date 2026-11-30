@@ -54,7 +54,7 @@ afterEach(() => {
 	process.env.NTFY_TOPIC_URL = ""
 })
 
-// Populations in registry order: confidence, autoHideMinVotes, reports, then the two vote budgets.
+// Populations in registry order: confidence, autoHideMinVotes, reports, then the downvote budget.
 // Confidence has a drifting shape
 // (current 3 -> recommended 4); the rest are empty (no drift).
 // cov@3 = 240/600 = 0.40 > target 0.25, and 0.40 - 0.25 = 0.15 > 0.10 tolerance.
@@ -76,7 +76,7 @@ describe("auditThresholds", () => {
 
 		const result = await auditThresholds(env)
 
-		expect(result.checked).toBe(5)
+		expect(result.checked).toBe(4)
 		expect(result.drifted).toContain("minVotesForConfidence")
 		expect(result.notified).toBe(true)
 		expect(fetchSpy).toHaveBeenCalledTimes(1)
