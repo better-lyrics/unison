@@ -1,6 +1,6 @@
 import { config } from "@/config"
 import { setBannedMany } from "@/db/bans"
-import { refreshStanding } from "@/db/standing"
+import { confirmedEarlyVotesSql, refreshStanding } from "@/db/standing"
 import { castVote } from "@/db/votes"
 import { prepareStanding, recalculateScore, updateScores } from "@/jobs/score-updater"
 import {
@@ -241,6 +241,24 @@ describeIntegration("standing (integration)", () => {
 		await refreshStanding(db.env)
 
 		expect(await hasStanding(honest)).toBe(true)
+	})
+
+	it("regression: a held vote ranks by when it starts to count, not when it was cast", async () => {
+		const target = await lyric(await user())
+		const held = await user()
+		await db.pool.query(
+			"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at, counts_at) VALUES ($1, $2, 1, 0, $3, $3, $4)",
+			[target, held, T0, T0 + 1000]
+		)
+		const honest = []
+		for (let i = 0; i < config.standing.earlyVoters; i++) honest.push(await user())
+		await consensusOn(target, honest, 1, T0 + 1)
+
+		const { rows } = await db.pool.query<{ user_id: number }>(
+			`SELECT user_id FROM (${confirmedEarlyVotesSql()}) e WHERE lyrics_id = $1 ORDER BY user_id`,
+			[target]
+		)
+		expect(rows.map((r) => r.user_id)).toEqual(honest)
 	})
 
 	it("regression: a standing vote cast before a downvote burst does not confirm the burst", async () => {

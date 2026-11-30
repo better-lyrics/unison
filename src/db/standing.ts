@@ -5,10 +5,12 @@ import type { Env } from "@/types"
 
 const { earlyVoters, minNet, minConfirmers, maxRefreshPasses } = config.standing
 
+const countedFrom = (v: string) => `GREATEST(${v}.first_cast_at, COALESCE(${v}.counts_at, 0))`
+
 const rankedVotes = (
 	lyricFilter: string
-) => `SELECT v.user_id, v.lyrics_id, v.vote, v.first_cast_at,
-		ROW_NUMBER() OVER (PARTITION BY v.lyrics_id ORDER BY v.first_cast_at, v.user_id) AS early_rank
+) => `SELECT v.user_id, v.lyrics_id, v.vote, ${countedFrom("v")} AS counted_from,
+		ROW_NUMBER() OVER (PARTITION BY v.lyrics_id ORDER BY ${countedFrom("v")}, v.user_id) AS early_rank
 	FROM votes v
 	JOIN users u ON u.id = v.user_id
 	WHERE v.is_self_vote = 0 AND ${COUNTED_VOTE_PREDICATE} AND ${lyricFilter}`
@@ -32,7 +34,7 @@ export const confirmedEarlyVotesSql = ({
 			SELECT COUNT(*) FROM votes v
 			JOIN users u ON u.id = v.user_id
 			WHERE v.lyrics_id = r.lyrics_id AND v.user_id <> r.user_id AND v.is_self_vote = 0
-				AND v.first_cast_at > r.first_cast_at AND v.vote = ${VERDICT} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
+				AND ${countedFrom("v")} > r.counted_from AND v.vote = ${VERDICT} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
 		) >= ${minConfirmers})`
 
 const earnedSql = `WITH early AS (${confirmedEarlyVotesSql({
