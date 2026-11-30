@@ -8,7 +8,8 @@ import { canonicalJson, hashPublicKey } from "@/utils/crypto"
 import { describe, expect, it, vi } from "vitest"
 import { voteBotRoutes, voteRoutes } from "./votes"
 
-vi.mock("@/jobs/score-updater", () => ({
+vi.mock("@/jobs/score-updater", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/jobs/score-updater")>()),
 	recalculateScore: vi.fn(() => Promise.resolve()),
 }))
 vi.mock("@/db/users", async () => {

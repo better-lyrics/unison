@@ -1,7 +1,7 @@
 import { invalidateCacheForLyric } from "@/db/lyrics"
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
-import { recalculateScore } from "@/jobs/score-updater"
+import { MARK_SCORE_STALE, recalculateScore } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 import { updateUserAvgVote } from "./users"
 
@@ -164,7 +164,7 @@ async function writeVote(
 		if (!(await voteWrite(tx).first())) return { written: false, gen: null }
 		const row = await tx
 			.prepare(
-				`UPDATE lyrics SET updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER, score_gen = score_gen + 1
+				`UPDATE lyrics SET updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER, ${MARK_SCORE_STALE}
 				WHERE id = ? RETURNING score_gen::text AS gen`
 			)
 			.bind(lyricsId)

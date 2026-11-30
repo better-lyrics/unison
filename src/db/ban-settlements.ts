@@ -12,12 +12,12 @@ export async function recordBanSettlements(
 ): Promise<number[]> {
 	const res = await db
 		.prepare(
-			`INSERT INTO ban_settlements AS s (lyrics_id, confidence_before, xp_event_floor)
-			SELECT l.id, COALESCE(l.confidence, 'low'),
-				(SELECT COALESCE(MAX(id), 0) FROM contribution_events)
+			`INSERT INTO ban_settlements AS s (lyrics_id, confidence_before, banned_vote_since)
+			SELECT l.id, COALESCE(l.confidence, 'low'), MIN(v.created_at)
 			FROM lyrics l
+			JOIN votes v ON v.lyrics_id = l.id AND v.user_id = ANY(?::int[])
 			WHERE l.deleted_at IS NULL
-				AND l.id IN (SELECT lyrics_id FROM votes WHERE user_id = ANY(?::int[]))
+			GROUP BY l.id, l.confidence
 			ORDER BY l.id
 			ON CONFLICT (lyrics_id) DO UPDATE SET
 				confidence_before = CASE
@@ -30,9 +30,9 @@ export async function recordBanSettlements(
 					WHEN s.settled_at IS NOT NULL THEN EXCLUDED.created_at
 					ELSE LEAST(s.created_at, EXCLUDED.created_at)
 				END,
-				xp_event_floor = CASE
-					WHEN s.settled_at IS NOT NULL THEN EXCLUDED.xp_event_floor
-					ELSE LEAST(s.xp_event_floor, EXCLUDED.xp_event_floor)
+				banned_vote_since = CASE
+					WHEN s.settled_at IS NOT NULL THEN EXCLUDED.banned_vote_since
+					ELSE LEAST(s.banned_vote_since, EXCLUDED.banned_vote_since)
 				END,
 				settled_at = NULL,
 				revision = s.revision + 1
@@ -47,7 +47,7 @@ export async function recordBanSettlements(
 export interface PendingSettlement {
 	lyrics_id: number
 	confidence_before: Confidence
-	xp_event_floor: number
+	banned_vote_since: number
 	revision: number
 	submitter_id: number | null
 	submitter_banned: boolean
@@ -60,7 +60,7 @@ export async function pendingSettlements(
 	const scoped = lyricsIds !== undefined
 	const res = await db
 		.prepare(
-			`SELECT s.lyrics_id, s.confidence_before, s.xp_event_floor, s.revision, l.submitter_id,
+			`SELECT s.lyrics_id, s.confidence_before, s.banned_vote_since, s.revision, l.submitter_id,
 				${bannedUserPredicate("l.submitter_id")} AS submitter_banned
 			FROM ban_settlements s
 			JOIN lyrics l ON l.id = s.lyrics_id

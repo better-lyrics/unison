@@ -39,7 +39,7 @@ interface LyricsScoreUpdate {
 }
 
 export const SCORE_LOCK_NAMESPACE = 5301
-const MAX_RECALC_PASSES = 50
+export const MARK_SCORE_STALE = "score_gen = score_gen + 1"
 
 interface RecalcPass {
 	update: LyricsScoreUpdate
@@ -53,7 +53,7 @@ export async function recalculateScore(
 ): Promise<void> {
 	if (opts.marked === undefined) {
 		const marked = await env.DB.prepare(
-			"UPDATE lyrics SET score_gen = score_gen + 1 WHERE id = ? AND deleted_at IS NULL RETURNING id"
+			`UPDATE lyrics SET ${MARK_SCORE_STALE} WHERE id = ? AND deleted_at IS NULL RETURNING id`
 		)
 			.bind(lyricsId)
 			.first<{ id: number }>()
@@ -61,7 +61,7 @@ export async function recalculateScore(
 	}
 
 	let last: RecalcPass | null = null
-	for (let pass = 0; pass < MAX_RECALC_PASSES; pass++) {
+	for (let pass = 0; pass < config.recalc.maxPasses; pass++) {
 		const result = await env.DB.transaction((tx) =>
 			recalcPass({ ...env, DB: tx }, lyricsId, opts.waitForLock === true)
 		)
@@ -199,7 +199,7 @@ async function settleBan(env: Env, settlement: PendingSettlement): Promise<void>
 	if (settlement.submitter_id !== null && !settlement.submitter_banned) {
 		await revokeConfidenceXp(env, settlement.submitter_id, [settlement.lyrics_id], {
 			from: settlement.confidence_before,
-			afterEventId: settlement.xp_event_floor,
+			since: settlement.banned_vote_since,
 		})
 	}
 	await markSettled(env.DB, settlement)

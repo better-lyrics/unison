@@ -1,4 +1,5 @@
 import { setBanned, setBannedMany } from "@/db/bans"
+import { createBoost } from "@/db/boost"
 import { getGlobalFeed } from "@/db/feed"
 import {
 	findByVideoId,
@@ -37,6 +38,13 @@ function submission(over: Partial<LyricsSubmission> = {}): LyricsSubmission {
 	}
 }
 
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const outcome = <T>(p: Promise<T>) =>
+	p.then(
+		() => "ok",
+		(err) => String(err)
+	)
+
 describeIntegration("shadowban (integration)", () => {
 	let db: IntegrationDb
 
@@ -69,8 +77,10 @@ describeIntegration("shadowban (integration)", () => {
 		await db.pool.query("DELETE FROM lyrics_video_ids")
 		await db.pool.query("DELETE FROM contribution_events")
 		await db.pool.query("DELETE FROM badge_awards")
+		await db.pool.query("DELETE FROM boosts")
 		await db.pool.query("DELETE FROM lyrics")
 		await wipeCouncilTables(db.pool)
+		await db.pool.query("DELETE FROM committee_members")
 		await db.pool.query("DELETE FROM users")
 	})
 
@@ -240,19 +250,30 @@ describeIntegration("shadowban (integration)", () => {
 			const other = await seedUser(OTHER_KEY)
 			const harsh = await seedUser("voter-harsh")
 			const generous = await seedUser("voter-generous")
+			const leaving = await seedUser("voter-leaving")
 			await db.pool.query("UPDATE users SET avg_vote = -0.5 WHERE id = $1", [harsh])
 			await db.pool.query("UPDATE users SET avg_vote = 0.5 WHERE id = ANY($1::int[])", [
-				[banned, generous],
+				[banned, generous, leaving],
 			])
 			const lyric = await submit(other)
-			for (const voter of [banned, harsh, generous]) {
-				await db.pool.query(
+			const upvote = (voter: number) =>
+				db.pool.query(
 					"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES ($1, $2, 1, 0)",
 					[lyric, voter]
 				)
-			}
+			for (const voter of [harsh, generous, leaving]) await upvote(voter)
 			await recalculateScore(db.env, lyric)
 			await db.pool.query("UPDATE users SET avg_vote = 0.5 WHERE id = $1", [harsh])
+			await recalculateScore(db.env, lyric)
+			await db.pool.query(
+				"UPDATE contribution_events SET created_at = created_at - 3600 WHERE user_id = $1",
+				[other]
+			)
+			await upvote(banned)
+			await db.pool.query("DELETE FROM votes WHERE lyrics_id = $1 AND user_id = $2", [
+				lyric,
+				leaving,
+			])
 			await recalculateScore(db.env, lyric)
 			const confidence = await db.pool.query("SELECT confidence FROM lyrics WHERE id = $1", [lyric])
 			expect(confidence.rows[0].confidence).toBe("medium")
@@ -285,12 +306,6 @@ describeIntegration("shadowban (integration)", () => {
 			const admin = await seedUser("admin-key")
 			const lyric = await submit(submitter)
 			await castVote(db.env, lyric, submitter, 1)
-			const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
-			const outcome = <T>(p: Promise<T>) =>
-				p.then(
-					() => "ok",
-					(err) => String(err)
-				)
 			const gate = await db.pool.connect()
 			let ban: Promise<string>
 			let removal: Promise<string>
@@ -342,17 +357,36 @@ describeIntegration("shadowban (integration)", () => {
 			expect(await reachedMedium(other, lyric)).toBe(0)
 		})
 
+		it("regression: banning a council member while they seal a lyric does not deadlock", async () => {
+			const member = await seedUser(BANNED_KEY)
+			await db.pool.query("INSERT INTO committee_members (user_id) VALUES ($1)", [member])
+			const lyric = await submit(await seedUser(OTHER_KEY))
+			await castVote(db.env, lyric, member, 1)
+			const gate = await db.pool.connect()
+			let ban: Promise<string>
+			let seal: Promise<string>
+			try {
+				await gate.query("BEGIN")
+				await gate.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+					`lyric-revisions:author:${member}`,
+				])
+				ban = outcome(setBanned(db.env, BANNED_KEY, true))
+				await pause(300)
+				seal = outcome(createBoost(db.env, member, lyric, "web"))
+				await pause(300)
+				await gate.query("COMMIT")
+			} finally {
+				gate.release()
+			}
+
+			expect({ ban: await ban, seal: await seal }).toEqual({ ban: "ok", seal: "ok" })
+		})
+
 		it("regression: banning keys that are still voting does not deadlock", async () => {
 			const x = await seedUser(BANNED_KEY)
 			const z = await seedUser("banned-key-z")
 			const lyric = await submit(await seedUser(OTHER_KEY))
 			await castVote(db.env, lyric, z, -1)
-			const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
-			const outcome = <T>(p: Promise<T>) =>
-				p.then(
-					() => "ok",
-					(err) => String(err)
-				)
 			const gate = await db.pool.connect()
 			let ban: Promise<string>
 			let vote: Promise<string>
@@ -445,7 +479,6 @@ describeIntegration("shadowban (integration)", () => {
 			const gen = (
 				await db.pool.query("SELECT score_gen::text AS gen FROM lyrics WHERE id = $1", [lyric])
 			).rows[0].gen as string
-			const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
 			const holder = await db.pool.connect()
 			let ban: Promise<boolean>
 			let staleRecalc: Promise<void>
@@ -538,6 +571,55 @@ describeIntegration("shadowban (integration)", () => {
 			expect(db.cache.store.has("v:VID00000002")).toBe(false)
 		})
 
+		it("regression: revokes confidence xp a pass that counted the banned vote commits after the ban", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const lyric = await submit(other)
+			for (const key of ["voter-a", "voter-b"]) {
+				await db.pool.query(
+					"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES ($1, $2, 1, 0)",
+					[lyric, await seedUser(key)]
+				)
+			}
+			await recalculateScore(db.env, lyric)
+			await db.pool.query(
+				"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES ($1, $2, 1, 0)",
+				[lyric, banned]
+			)
+			const gen = (
+				await db.pool.query(
+					"UPDATE lyrics SET score_gen = score_gen + 1 WHERE id = $1 RETURNING score_gen::text AS gen",
+					[lyric]
+				)
+			).rows[0].gen as string
+			const blocker = await db.pool.connect()
+			let pass: Promise<void>
+			let ban: Promise<boolean>
+			try {
+				await blocker.query("BEGIN")
+				await blocker.query(
+					"INSERT INTO contribution_events (user_id, delta, kind, ref_type, ref_id) VALUES ($1, 1, 'first-for-song', 'lyric', $2)",
+					[other, lyric]
+				)
+				pass = recalculateScore(db.env, lyric, { marked: gen })
+				await pause(300)
+				await db.pool.query(
+					"INSERT INTO contribution_events (user_id, delta, kind, ref_type, ref_id) VALUES ($1, 1, 'request-filled', 'fulfillment', 1)",
+					[await seedUser("unrelated")]
+				)
+				ban = setBanned(db.env, BANNED_KEY, true)
+				await pause(300)
+				await blocker.query("ROLLBACK")
+			} finally {
+				blocker.release()
+			}
+			await Promise.all([pass, ban])
+
+			const row = await db.pool.query("SELECT confidence FROM lyrics WHERE id = $1", [lyric])
+			expect(row.rows[0].confidence).toBe("low")
+			expect(await reachedMedium(other, lyric)).toBe(0)
+		})
+
 		it("regression: keeps confidence xp on a lyric that was already low before the ban", async () => {
 			const banned = await seedUser(BANNED_KEY)
 			const other = await seedUser(OTHER_KEY)
@@ -548,6 +630,10 @@ describeIntegration("shadowban (integration)", () => {
 			for (const key of ["voter-d", "voter-e", "voter-f"]) {
 				await castVote(db.env, lyric, await seedUser(key), -1)
 			}
+			await db.pool.query(
+				"UPDATE contribution_events SET created_at = created_at - 3600 WHERE user_id = $1",
+				[other]
+			)
 			await castVote(db.env, lyric, banned, -1)
 			const confidence = await db.pool.query("SELECT confidence FROM lyrics WHERE id = $1", [lyric])
 			expect(confidence.rows[0].confidence).toBe("low")

@@ -5,8 +5,11 @@ import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
 import type { D1Compat } from "@/infra/database"
+import { Logger } from "@/infra/logger"
 import { settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
+
+const log = new Logger("db")
 
 export async function setBanned(env: Env, keyId: string, banned: boolean): Promise<boolean> {
 	return (await setBannedMany(env, [keyId], banned)) > 0
@@ -29,16 +32,24 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 			for (const id of [...chunk.lyricsIds, ...inFlight]) lyricsIds.add(id)
 		}
 	} finally {
-		if (count > 0) {
-			await settleBans(
+		if (count > 0)
+			await finishBan(
 				env,
 				[...lyricsIds].sort((a, b) => a - b)
 			)
-			await evictFeedCaches(env)
-			await invalidateCuratorLeaderboardCache(env)
-		}
 	}
 	return count
+}
+
+async function finishBan(env: Env, lyricsIds: number[]): Promise<void> {
+	const steps: [string, () => Promise<unknown>][] = [
+		["settle", () => settleBans(env, lyricsIds)],
+		["feed eviction", () => evictFeedCaches(env)],
+		["leaderboard eviction", () => invalidateCuratorLeaderboardCache(env)],
+	]
+	for (const [step, run] of steps) {
+		await run().catch((err) => log.error("ban follow-up failed", { step, error: String(err) }))
+	}
 }
 
 function banChunk(env: Env, keyIds: string[], banned: boolean) {
