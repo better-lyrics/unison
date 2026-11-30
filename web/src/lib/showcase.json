@@ -10,6 +10,17 @@
     ]
   },
   {
+    "name": "AMuseic",
+    "description": "A native Apple Music desktop client built with Rust and Qt 6",
+    "url": "https://github.com/ibratabian17/amuseic",
+    "icon": "/showcase/amuseic-8382d27f.png",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ]
+  },
+  {
     "name": "ArchiveTune",
     "description": "The Cutest Music Player With Support Local File and Youtube Music for Android!",
     "url": "https://archivetune.miuka.moe",
