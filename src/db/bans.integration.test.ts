@@ -278,14 +278,48 @@ describeIntegration("shadowban (integration)", () => {
 		const unsettled = async () =>
 			(await db.pool.query("SELECT lyrics_id FROM ban_settlements WHERE settled_at IS NULL")).rows
 
-		it("regression: a ban that fails in a later chunk is settled by the vote integrity job", async () => {
+		it("regression: banning keys that are still voting does not deadlock", async () => {
+			const x = await seedUser(BANNED_KEY)
+			const z = await seedUser("banned-key-z")
+			const lyric = await submit(await seedUser(OTHER_KEY))
+			await castVote(db.env, lyric, z, -1)
+			const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+			const outcome = <T>(p: Promise<T>) =>
+				p.then(
+					() => "ok",
+					(err) => String(err)
+				)
+			const gate = await db.pool.connect()
+			let ban: Promise<string>
+			let vote: Promise<string>
+			try {
+				await gate.query("BEGIN")
+				await gate.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+					`lyric-revisions:author:${x}`,
+				])
+				ban = outcome(setBannedMany(db.env, [BANNED_KEY, "banned-key-z"], true))
+				await pause(300)
+				vote = outcome(castVote(db.env, lyric, x, -1))
+				await pause(300)
+				await gate.query("COMMIT")
+			} finally {
+				gate.release()
+			}
+
+			expect({ ban: await ban, vote: await vote }).toEqual({ ban: "ok", vote: "ok" })
+		})
+
+		it("regression: a ban that fails in a later chunk settles what committed, and the job settles the rest", async () => {
 			const banned = await seedUser(BANNED_KEY)
 			const other = await seedUser(OTHER_KEY)
-			const lyric = await submit(other)
-			await castVote(db.env, lyric, banned, 1)
-			await castVote(db.env, lyric, await seedUser("voter-a"), 1)
-			await castVote(db.env, lyric, await seedUser("voter-b"), 1)
-			expect(await reachedMedium(other, lyric)).toBe(1)
+			const stuck = await submit(other)
+			const settledNow = await submit(other, { videoId: "VID00000002" })
+			for (const lyric of [stuck, settledNow]) {
+				await castVote(db.env, lyric, banned, 1)
+				await castVote(db.env, lyric, await seedUser(`voter-a-${lyric}`), 1)
+				await castVote(db.env, lyric, await seedUser(`voter-b-${lyric}`), 1)
+				expect(await reachedMedium(other, lyric)).toBe(1)
+			}
 			await db.pool.query(
 				"INSERT INTO users (key_id) SELECT 'filler-' || g FROM generate_series(1, 499) g"
 			)
@@ -298,7 +332,17 @@ describeIntegration("shadowban (integration)", () => {
 				END $$ LANGUAGE plpgsql`
 			)
 			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION ban_recalc_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ${stuck} AND NEW.score_done_gen <> OLD.score_done_gen THEN RAISE EXCEPTION 'recalc blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
 				"CREATE TRIGGER ban_chunk_fail BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION ban_chunk_fail()"
+			)
+			await db.pool.query(
+				"CREATE TRIGGER ban_recalc_fail BEFORE UPDATE ON lyrics FOR EACH ROW EXECUTE FUNCTION ban_recalc_fail()"
 			)
 			const keys = [
 				BANNED_KEY,
@@ -309,16 +353,19 @@ describeIntegration("shadowban (integration)", () => {
 				await expect(setBannedMany(db.env, keys, true)).rejects.toThrow("blocked")
 			} finally {
 				await db.pool.query("DROP TRIGGER IF EXISTS ban_chunk_fail ON users")
+				await db.pool.query("DROP TRIGGER IF EXISTS ban_recalc_fail ON lyrics")
 				await db.pool.query("DROP FUNCTION IF EXISTS ban_chunk_fail()")
+				await db.pool.query("DROP FUNCTION IF EXISTS ban_recalc_fail()")
 			}
-			expect(await unsettled()).toEqual([{ lyrics_id: lyric }])
+			expect(await unsettled()).toEqual([{ lyrics_id: stuck }])
+			expect(await reachedMedium(other, settledNow)).toBe(0)
 
 			await runVoteIntegrity(db.env)
 
 			expect(await unsettled()).toEqual([])
-			const row = await db.pool.query("SELECT confidence FROM lyrics WHERE id = $1", [lyric])
+			const row = await db.pool.query("SELECT confidence FROM lyrics WHERE id = $1", [stuck])
 			expect(row.rows[0].confidence).toBe("low")
-			expect(await reachedMedium(other, lyric)).toBe(0)
+			expect(await reachedMedium(other, stuck)).toBe(0)
 		})
 
 		it("regression: revokes confidence xp a recalc earned from a banned vote while the ban ran", async () => {

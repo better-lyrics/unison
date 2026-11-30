@@ -15,27 +15,32 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 	let count = 0
 	const lyricsIds = new Set<number>()
 	const { banChunkSize } = config.moderation
-	for (let start = 0; start < keyIds.length; start += banChunkSize) {
-		const chunk = await banChunk(env, keyIds.slice(start, start + banChunkSize), banned)
-		count += chunk.users.length
-		for (const user of chunk.users) await invalidateCacheForAccount(env, user.key_id)
-		for (const id of chunk.lyricsIds) lyricsIds.add(id)
+	try {
+		for (let start = 0; start < keyIds.length; start += banChunkSize) {
+			const chunk = await banChunk(env, keyIds.slice(start, start + banChunkSize), banned)
+			count += chunk.users.length
+			for (const user of chunk.users) await invalidateCacheForAccount(env, user.key_id)
+			for (const id of chunk.lyricsIds) lyricsIds.add(id)
+		}
+	} finally {
+		if (count > 0) {
+			await settleBans(
+				env,
+				[...lyricsIds].sort((a, b) => a - b)
+			)
+			await evictFeedCaches(env)
+			await invalidateCuratorLeaderboardCache(env)
+		}
 	}
-	if (count === 0) return 0
-
-	await settleBans(
-		env,
-		[...lyricsIds].sort((a, b) => a - b)
-	)
-	await evictFeedCaches(env)
-	await invalidateCuratorLeaderboardCache(env)
 	return count
 }
 
 function banChunk(env: Env, keyIds: string[], banned: boolean) {
 	return env.DB.transaction(async (tx) => {
 		const found = await tx
-			.prepare("SELECT id, key_id FROM users WHERE key_id = ANY(?::text[]) ORDER BY id FOR UPDATE")
+			.prepare(
+				"SELECT id, key_id FROM users WHERE key_id = ANY(?::text[]) ORDER BY id FOR NO KEY UPDATE"
+			)
 			.bind(keyIds)
 			.all<{ id: number; key_id: string }>()
 		const users = found.results

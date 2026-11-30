@@ -18,7 +18,7 @@ export async function recordBanSettlements(tx: D1Compat, userIds: number[]): Pro
 				WHERE deleted_at IS NULL
 					AND id IN (SELECT lyrics_id FROM votes WHERE user_id = ANY(?::int[]))
 				ORDER BY id
-				FOR UPDATE
+				FOR NO KEY UPDATE
 			),
 			bumped AS (
 				UPDATE lyrics l SET score_gen = l.score_gen + 1
