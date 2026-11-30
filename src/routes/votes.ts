@@ -92,9 +92,10 @@ export const voteRoutes = (env: Env) =>
 
 				const result = await castVote(env, id, userId, parsed.vote)
 
+				const held = result.countsAt === null ? {} : { counted: false, countsAt: result.countsAt }
 				return status(result.success ? 200 : 409, {
 					success: result.success,
-					data: { message: result.message },
+					data: { message: result.message, ...held },
 				})
 			},
 			{ params: t.Object({ id: t.String() }) }

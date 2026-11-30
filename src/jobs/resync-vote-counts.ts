@@ -1,4 +1,5 @@
-import { COUNTED_VOTE_PREDICATE } from "@/db/predicates"
+import { config } from "@/config"
+import { COUNTED_VOTE_PREDICATE, NOW_EPOCH } from "@/db/predicates"
 import { Logger } from "@/infra/logger"
 import { recalculateScore } from "@/jobs/score-updater"
 import type { Env } from "@/types"
@@ -18,10 +19,13 @@ export async function resyncVoteCounts(
 		`SELECT id FROM lyrics
 		 WHERE deleted_at IS NULL
 		   ${scoped ? "AND id IN (SELECT lyrics_id FROM votes WHERE user_id = ? AND vote = -1)" : ""}
-		   AND (upvotes <> ${counted(1)} OR downvotes <> ${counted(-1)})
+		   AND (
+			id IN (SELECT lyrics_id FROM votes WHERE counts_at > ${NOW_EPOCH} - ? AND counts_at <= ${NOW_EPOCH})
+			OR upvotes <> ${counted(1)} OR downvotes <> ${counted(-1)}
+		   )
 		 ORDER BY id`
 	)
-		.bind(...(scoped ? [scope.downvotedBy] : []))
+		.bind(...(scoped ? [scope.downvotedBy] : []), config.voteBudget.maturedLookbackSec)
 		.all<{ id: number }>()
 
 	let repaired = 0

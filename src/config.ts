@@ -239,6 +239,13 @@ export const config = {
 		maxRefreshPasses: 10,
 	},
 
+	voteBudget: {
+		down: 5,
+		freshUp: 5,
+		windowSec: 24 * 3600,
+		maturedLookbackSec: 12 * 3600,
+	},
+
 	recalc: {
 		maxPasses: 50,
 		voteWaitMs: 1500,
@@ -350,6 +357,8 @@ export const config = {
 			minVotesForConfidence: { targetFraction: 0.25, floor: 2, ceil: 10 },
 			autoHideMinVotes: { targetFraction: 0.15, floor: 2, ceil: 10 },
 			reportsThreshold: { targetFraction: 0.15, floor: 2, ceil: 10 },
+			voteBudgetDown: { targetFraction: 0.005, floor: 3, ceil: 10 },
+			voteBudgetFreshUp: { targetFraction: 0.01, floor: 3, ceil: 10 },
 		},
 	},
 

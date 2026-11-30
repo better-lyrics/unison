@@ -120,6 +120,8 @@ Every concept has one owner. Some of them, so you know the pattern:
 - Voter standing and the early-vote rule: `src/db/standing.ts`. Hides, reputation, consensus XP,
   report qualification and the primary slot all read it.
 - Ban settlements: `src/db/ban-settlements.ts`, settled by `settleBans` in `src/jobs/score-updater.ts`.
+- Vote budgets: `src/db/vote-budget.ts` holds votes over a key's daily budget (`votes.counts_at`,
+  `vote_budget_ledger`); `resyncVoteCounts` recalculates lyrics once their held votes count.
 - Badges: `src/db/badges/`. Committee seals: `src/db/committee.ts`, `src/db/boost.ts`,
   `src/routes/marks.ts`.
 - Lyric content and revisions: `src/db/lyric-revisions.ts`, `src/services/lyric-revisions.ts`.

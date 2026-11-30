@@ -122,6 +122,14 @@ afterEach(() => {
 	vi.clearAllMocks()
 })
 
+const VOTER = {
+	now: 1_800_000_000,
+	created_at: 1_700_000_000,
+	exempt: false,
+	spent: false,
+	spent_counts_at: null,
+}
+
 // -- Tests -----------------------------------------------------------------
 
 describe("castVote", () => {
@@ -131,6 +139,7 @@ describe("castVote", () => {
 			{ submitter_id: 99, video_id: "vidABC" }, // SELECT submitter_id, video_id
 			null, // SELECT existing vote (none)
 			{ written: 1 },
+			VOTER,
 			{ gen: "1" },
 			[{ video_id: "vidABC" }], // invalidateCacheForLyric fan-out
 		])
@@ -148,6 +157,8 @@ describe("castVote", () => {
 			{ submitter_id: 99, video_id: "vidXYZ" }, // SELECT lyrics row
 			{ vote: 1 }, // SELECT existing vote (was upvote)
 			{ written: 1 },
+			VOTER,
+			null, // downvote budget slot (none used)
 			{ gen: "1" },
 			[{ video_id: "vidXYZ" }], // invalidateCacheForLyric fan-out
 		])
@@ -180,6 +191,7 @@ describe("castVote", () => {
 			{ submitter_id: 99, video_id: "vid" },
 			null,
 			{ written: 1 },
+			VOTER,
 			{ gen: "1" },
 			[{ video_id: "vid" }], // invalidateCacheForLyric fan-out
 		])
@@ -301,7 +313,11 @@ describe("castVote on deleted lyrics", () => {
 
 		const result = await castVote(env, 1, 42, 1)
 
-		expect(result).toEqual({ success: false, message: "Lyrics no longer available" })
+		expect(result).toEqual({
+			success: false,
+			message: "Lyrics no longer available",
+			countsAt: null,
+		})
 		const updates = db.calls.filter((c) => c.sql.includes("UPDATE lyrics"))
 		expect(updates).toHaveLength(0)
 	})

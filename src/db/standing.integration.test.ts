@@ -206,7 +206,13 @@ describeIntegration("standing (integration)", () => {
 				(SELECT COUNT(*)::int FROM report_cases WHERE lyrics_id = ANY($2::int[]) AND source = 'votes' AND status = 'open') AS cases`,
 			[keys, targets, config.reputation.default]
 		)
-		expect(rows[0]).toEqual({ standing: 0, raised: 0, xp: 0, hidden: 0, cases: targets.length })
+		expect(rows[0]).toEqual({
+			standing: 0,
+			raised: 0,
+			xp: 0,
+			hidden: 0,
+			cases: Math.min(targets.length, config.voteBudget.down),
+		})
 	}, 60_000)
 
 	it("judges agreement by the lyric's current verdict, so a ban restores what a downvote burst took", async () => {

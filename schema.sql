@@ -843,6 +843,19 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS standing_at INTEGER;
 
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_up INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_down INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE votes ADD COLUMN IF NOT EXISTS counts_at INTEGER;
+CREATE INDEX IF NOT EXISTS idx_votes_counts_at ON votes(counts_at) WHERE counts_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS vote_budget_ledger (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    lyrics_id INTEGER NOT NULL REFERENCES lyrics(id) ON DELETE CASCADE,
+    direction SMALLINT NOT NULL CHECK (direction IN (-1, 1)),
+    first_at INTEGER NOT NULL,
+    counts_at INTEGER,
+    PRIMARY KEY (user_id, lyrics_id, direction)
+);
+CREATE INDEX IF NOT EXISTS idx_vote_budget_ledger_window ON vote_budget_ledger(user_id, direction, first_at);
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS council_hidden_at INTEGER;
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS vote_unhidden_at INTEGER;
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS vote_last_hidden_since INTEGER;

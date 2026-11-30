@@ -47,6 +47,20 @@ async function reportsHistogram(env: Env): Promise<Histogram> {
 	return toHistogram(row)
 }
 
+async function voterHistogram(env: Env, where: string, groupBy: string): Promise<Histogram> {
+	const row = await env.DB.prepare(`
+		SELECT COUNT(*) AS total,
+			${atLeastSelect("c")}
+		FROM (
+			SELECT COUNT(DISTINCT v.lyrics_id) AS c FROM votes v
+			JOIN users u ON u.id = v.user_id
+			WHERE v.is_self_vote = 0 AND ${COUNTED_VOTER_PREDICATE} AND ${where}
+			GROUP BY ${groupBy}
+		) g
+	`).first<HistRow>()
+	return toHistogram(row)
+}
+
 interface Audited {
 	name: string
 	current: number
@@ -80,6 +94,29 @@ function registry(): Audited[] {
 			current: config.moderation.reportsThreshold,
 			target: t.reportsThreshold,
 			histogram: reportsHistogram,
+		},
+		// Distinct lyrics a voter downvoted per day, and upvoted in a key's first day.
+		{
+			name: "voteBudgetDown",
+			current: config.voteBudget.down,
+			target: t.voteBudgetDown,
+			histogram: (env) =>
+				voterHistogram(
+					env,
+					"v.vote = -1",
+					`v.user_id, v.first_cast_at / ${config.voteBudget.windowSec}`
+				),
+		},
+		{
+			name: "voteBudgetFreshUp",
+			current: config.voteBudget.freshUp,
+			target: t.voteBudgetFreshUp,
+			histogram: (env) =>
+				voterHistogram(
+					env,
+					`v.vote = 1 AND v.first_cast_at < u.created_at + ${config.voteBudget.windowSec}`,
+					"v.user_id"
+				),
 		},
 	]
 }

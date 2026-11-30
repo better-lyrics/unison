@@ -1,0 +1,165 @@
+import { config } from "@/config"
+import { castVote, removeVote } from "@/db/votes"
+import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
+import {
+	type IntegrationDb,
+	describeIntegration,
+	openIntegrationDb,
+	seedCouncilMember,
+	seedUser,
+	wipeRevisionData,
+} from "@/test/integration-harness"
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
+
+const DAY = 86400
+const AGED = 1_700_000_000
+
+describeIntegration("vote budgets (integration)", () => {
+	let db: IntegrationDb
+	let seq = 0
+	let submitter: number
+
+	const now = () => Math.floor(Date.now() / 1000)
+
+	async function lyric(): Promise<number> {
+		const { rows } = await db.pool.query<{ id: number }>(
+			`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format,
+				sync_type, submitter_id)
+			 VALUES ($1, $2, 'Artist', 180, $2, 'artist', 'gz', 'lrc', 'linesync', $3)
+			 RETURNING id`,
+			[`BUDG${String(++seq).padStart(7, "0")}`, `song ${seq}`, submitter]
+		)
+		return rows[0].id
+	}
+
+	const lyrics = (n: number) => Promise.all(Array.from({ length: n }, () => lyric()))
+
+	async function agedUser(): Promise<number> {
+		const id = await seedUser(db, `budget-${++seq}`)
+		await db.pool.query("UPDATE users SET created_at = $1 WHERE id = $2", [AGED, id])
+		return id
+	}
+
+	const countsAt = async (lyricsId: number, userId: number): Promise<number | null> =>
+		(
+			await db.pool.query<{ counts_at: number | null }>(
+				"SELECT counts_at FROM votes WHERE lyrics_id = $1 AND user_id = $2",
+				[lyricsId, userId]
+			)
+		).rows[0].counts_at
+
+	const counts = async (lyricsId: number) =>
+		(
+			await db.pool.query<{ upvotes: number; downvotes: number; standing_down: number }>(
+				"SELECT upvotes, downvotes, standing_down FROM lyrics WHERE id = $1",
+				[lyricsId]
+			)
+		).rows[0]
+
+	async function mature(lyricsId: number, userId: number) {
+		await db.pool.query("UPDATE votes SET counts_at = $1 WHERE lyrics_id = $2 AND user_id = $3", [
+			now() - 60,
+			lyricsId,
+			userId,
+		])
+	}
+
+	beforeAll(async () => {
+		db = await openIntegrationDb()
+	})
+
+	afterAll(async () => {
+		await wipeRevisionData(db)
+		await db.pool.end()
+	})
+
+	beforeEach(async () => {
+		await wipeRevisionData(db)
+		submitter = await agedUser()
+	})
+
+	it("holds a fresh key's upvotes past the budget until a day after the key was made, then counts them", async () => {
+		const voter = await seedUser(db, `fresh-${++seq}`)
+		const created = (
+			await db.pool.query<{ created_at: number }>("SELECT created_at FROM users WHERE id = $1", [
+				voter,
+			])
+		).rows[0].created_at
+		const targets = await lyrics(config.voteBudget.freshUp + 1)
+		const results = []
+		for (const id of targets) results.push(await castVote(db.env, id, voter, 1))
+
+		const held = targets[targets.length - 1]
+		expect(results.slice(0, -1).every((r) => r.countsAt === null)).toBe(true)
+		expect(results[results.length - 1]).toMatchObject({ success: true, countsAt: created + DAY })
+		expect(await countsAt(held, voter)).toBe(created + DAY)
+		expect((await counts(held)).upvotes).toBe(0)
+		expect((await counts(targets[0])).upvotes).toBe(1)
+
+		await mature(held, voter)
+		await resyncVoteCounts(db.env)
+		expect((await counts(held)).upvotes).toBe(1)
+	})
+
+	it("holds downvotes past the rolling budget at any key age, and a held standing downvote counts nowhere until it matures", async () => {
+		const voter = await agedUser()
+		await db.pool.query("UPDATE users SET standing_at = $1 WHERE id = $2", [AGED, voter])
+		const targets = await lyrics(config.voteBudget.down + 1)
+		for (const id of targets) await castVote(db.env, id, voter, -1)
+
+		const first = (
+			await db.pool.query<{ first_at: number }>(
+				"SELECT MIN(first_at) AS first_at FROM vote_budget_ledger WHERE user_id = $1",
+				[voter]
+			)
+		).rows[0].first_at
+		const held = targets[targets.length - 1]
+		expect(await countsAt(targets[0], voter)).toBeNull()
+		expect(await countsAt(held, voter)).toBe(first + DAY)
+		expect(await counts(held)).toMatchObject({ downvotes: 0, standing_down: 0 })
+
+		await mature(held, voter)
+		await resyncVoteCounts(db.env)
+		expect(await counts(held)).toMatchObject({ downvotes: 1, standing_down: 1 })
+	})
+
+	it("removing or flipping votes does not give the budget back", async () => {
+		const voter = await agedUser()
+		const spent = await lyrics(config.voteBudget.down)
+		for (const id of spent) await castVote(db.env, id, voter, -1)
+		for (const id of spent.slice(0, 2)) await removeVote(db.env, id, voter)
+		for (const id of spent.slice(2, 4)) await castVote(db.env, id, voter, 1)
+
+		const next = await lyric()
+		const result = await castVote(db.env, next, voter, -1)
+		expect(result.countsAt).not.toBeNull()
+		expect(await countsAt(next, voter)).not.toBeNull()
+
+		const again = await castVote(db.env, spent[0], voter, -1)
+		expect(again.countsAt).toBeNull()
+	})
+
+	it("council members are exempt", async () => {
+		const member = await seedCouncilMember(db, `council-${++seq}`)
+		const targets = await lyrics(Math.max(config.voteBudget.down, config.voteBudget.freshUp) + 2)
+		for (const id of targets) await castVote(db.env, id, member, -1)
+		const rows = await db.pool.query(
+			"SELECT 1 FROM votes WHERE user_id = $1 AND counts_at IS NOT NULL",
+			[member]
+		)
+		expect(rows.rowCount).toBe(0)
+	})
+
+	it("concurrent votes from one key never count more than the budget", async () => {
+		const voter = await agedUser()
+		const targets = await lyrics(config.voteBudget.down * 3)
+		await Promise.all(targets.map((id) => castVote(db.env, id, voter, -1)))
+		const { rows } = await db.pool.query<{ now: number; held: number }>(
+			`SELECT COUNT(*) FILTER (WHERE counts_at IS NULL)::int AS now,
+				COUNT(*) FILTER (WHERE counts_at IS NOT NULL)::int AS held
+			 FROM votes WHERE user_id = $1`,
+			[voter]
+		)
+		expect(rows[0]).toEqual({ now: config.voteBudget.down, held: config.voteBudget.down * 2 })
+	})
+})

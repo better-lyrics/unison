@@ -225,9 +225,41 @@ describe("POST /lyrics/:id/vote bearer path", () => {
 		expect(res.status).toBe(200)
 		const json = (await res.json()) as { success: boolean; data: { message: string } }
 		expect(json.success).toBe(true)
-		expect(json.data.message).toBe("Vote recorded")
+		expect(json.data).toEqual({ message: "Vote recorded" })
 		const insert = db.calls.find((c) => /INSERT INTO votes/.test(c.sql))
 		expect(insert?.params[1]).toBe(userId)
+	})
+
+	it("reports a held vote with counted false and when it counts", async () => {
+		const keyId = "b".repeat(64)
+		const cache = makeMockCache()
+		seedSession(cache, "tok", keyId)
+		const now = 1_800_000_000
+		const createdAt = now - 3600
+		const db = makeMockDB([
+			{ id: 42, key_id: keyId },
+			LYRICS_ROW,
+			{ submitter_id: 99, video_id: "vid7", deleted_at: null },
+			null,
+			{ written: 1 },
+			null, // voter lock
+			{ now, created_at: createdAt, exempt: false, spent: false, spent_counts_at: null },
+			{ n: config.voteBudget.freshUp },
+		])
+		const app = voteRoutes(makeEnv(db, cache))
+
+		const res = await app.handle(
+			new Request("http://localhost/lyrics/7/vote", {
+				method: "POST",
+				headers: { authorization: "Bearer tok", "content-type": "application/json" },
+				body: JSON.stringify({ vote: 1 }),
+			})
+		)
+		expect(res.status).toBe(200)
+		expect(await res.json()).toEqual({
+			success: true,
+			data: { message: "Vote recorded", counted: false, countsAt: createdAt + 86400 },
+		})
 	})
 
 	it("falls through to the signed path and returns 400 INVALID_SIGNED_BODY when no auth is provided", async () => {
