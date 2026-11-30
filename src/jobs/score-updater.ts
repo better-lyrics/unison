@@ -40,8 +40,6 @@ export const SCORE_LOCK_NAMESPACE = 5301
 const MAX_RECALC_PASSES = 50
 
 interface RecalcPass {
-	videoId: string
-	submitterId: number | null
 	update: LyricsScoreUpdate
 	gen: string
 }
@@ -49,9 +47,9 @@ interface RecalcPass {
 export async function recalculateScore(
 	env: Env,
 	lyricsId: number,
-	opts: { waitForLock?: boolean; marked?: boolean } = {}
+	opts: { waitForLock?: boolean; marked?: string } = {}
 ): Promise<void> {
-	if (!opts.marked) {
+	if (opts.marked === undefined) {
 		const marked = await env.DB.prepare(
 			"UPDATE lyrics SET score_gen = score_gen + 1 WHERE id = ? AND deleted_at IS NULL RETURNING id"
 		)
@@ -65,6 +63,9 @@ export async function recalculateScore(
 		const result = await env.DB.transaction((tx) =>
 			recalcPass({ ...env, DB: tx }, lyricsId, opts.waitForLock === true)
 		)
+		if (result === "locked" && pass === 0 && opts.marked !== undefined) {
+			await waitForScoreGen(env, lyricsId, opts.marked)
+		}
 		if (result === "locked" || result === null) break
 		last = result
 		const stale = await env.DB.prepare(
@@ -78,12 +79,20 @@ export async function recalculateScore(
 
 	await invalidateCacheForLyric(env, lyricsId)
 
-	if (typeof last.submitterId === "number") {
-		await awardConfidenceXp(env, last.submitterId, lyricsId, last.update.confidence)
-		await awardFirstForSongXp(env, last.submitterId, lyricsId, last.videoId, last.update.confidence)
-	}
-
 	log.debug("recalculated score", { lyricsId, effective_score: last.update.effective_score })
+}
+
+async function waitForScoreGen(env: Env, lyricsId: number, gen: string): Promise<void> {
+	const deadline = Date.now() + config.recalc.voteWaitMs
+	while (Date.now() < deadline) {
+		await new Promise((resolve) => setTimeout(resolve, config.recalc.votePollMs))
+		const row = await env.DB.prepare(
+			"SELECT score_done_gen >= ?::bigint AS done FROM lyrics WHERE id = ?"
+		)
+			.bind(gen, lyricsId)
+			.first<{ done: boolean }>()
+		if (!row || row.done) return
+	}
 }
 
 async function recalcPass(
@@ -145,8 +154,12 @@ async function recalcPass(
 		)
 		.run()
 	await syncVoteHiddenSince(env, lyricsId)
+	if (typeof row.submitter_id === "number") {
+		await awardConfidenceXp(env, row.submitter_id, lyricsId, update.confidence)
+		await awardFirstForSongXp(env, row.submitter_id, lyricsId, row.video_id, update.confidence)
+	}
 
-	return { videoId: row.video_id, submitterId: row.submitter_id, update, gen: row.gen }
+	return { update, gen: row.gen }
 }
 
 export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<void> {

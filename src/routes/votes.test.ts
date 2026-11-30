@@ -208,7 +208,7 @@ describe("POST /lyrics/:id/vote bearer path", () => {
 			LYRICS_ROW,
 			{ submitter_id: 99, video_id: "vid7", deleted_at: null },
 			null,
-			null,
+			{ written: 1 },
 			null,
 		])
 		const env = makeEnv(db, cache)
@@ -450,7 +450,7 @@ describe("signed-envelope path regression", () => {
 			LYRICS_ROW,
 			{ submitter_id: 99, video_id: "vid7", deleted_at: null },
 			null,
-			null,
+			{ written: 1 },
 			null,
 		])
 		const env = makeEnv(db, makeMockCache())
@@ -712,7 +712,7 @@ describe("vote rate limiting", () => {
 			LYRICS_ROW,
 			{ submitter_id: 99, video_id: "vid7", deleted_at: null },
 			null,
-			null,
+			{ written: 1 },
 			null,
 		])
 		const app = voteRoutes(makeEnv(db, cache))

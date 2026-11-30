@@ -656,6 +656,49 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			})
 		})
 
+		it("regression: a vote returns only once the counts include it, even when it loses the lock", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidReadAfter")
+			const voters = await Promise.all(Array.from({ length: 8 }, () => insertUser()))
+			const returned: number[] = []
+			const seen: { returnedBefore: number; upvotes: number }[] = []
+
+			await Promise.all(
+				voters.map(async (voter) => {
+					await castVote(env, lyricId, voter, 1)
+					returned.push(voter)
+					const returnedBefore = returned.length
+					seen.push({ returnedBefore, upvotes: (await countsOf(lyricId)).upvotes })
+				})
+			)
+
+			for (const read of seen) expect(read.upvotes).toBeGreaterThanOrEqual(read.returnedBefore)
+		})
+
+		it("regression: a double click records one vote and answers like a repeat vote", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidDoubleTap")
+			const voter = await insertUser()
+			const firstClick = await pool.connect()
+			let secondClick: Promise<{ success: boolean; message: string }>
+			try {
+				await firstClick.query("BEGIN")
+				await firstClick.query(
+					"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES ($1, $2, 1, 0)",
+					[lyricId, voter]
+				)
+				secondClick = castVote(env, lyricId, voter, 1)
+				await new Promise((r) => setTimeout(r, 200))
+				await firstClick.query("COMMIT")
+			} finally {
+				firstClick.release()
+			}
+
+			expect(await secondClick).toEqual({ success: false, message: "Already voted" })
+			const rows = await pool.query("SELECT vote FROM votes WHERE lyrics_id = $1", [lyricId])
+			expect(rows.rows).toEqual([{ vote: 1 }])
+		})
+
 		const isStale = async (lyricsId: number): Promise<boolean> =>
 			(
 				await one<{ stale: boolean }>(
