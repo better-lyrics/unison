@@ -188,6 +188,21 @@ const app = new Elysia({ adapter: node() })
 	)
 	.use(
 		cron({
+			name: "matured-votes",
+			pattern: "20 * * * *",
+			timezone: "UTC",
+			async run() {
+				try {
+					const { repaired } = await resyncVoteCounts(env, { maturedOnly: true })
+					if (repaired > 0) cronLog.info("matured votes counted", { repaired })
+				} catch (err) {
+					cronLog.error("matured votes failed", { error: (err as Error).message })
+				}
+			},
+		})
+	)
+	.use(
+		cron({
 			name: "vote-budget-prune",
 			pattern: "50 3 * * *",
 			timezone: "UTC",

@@ -12,7 +12,7 @@ const counted = (vote: 1 | -1) =>
 
 export async function resyncVoteCounts(
 	env: Env,
-	scope: { downvotedBy?: number } = {}
+	scope: { downvotedBy?: number; maturedOnly?: boolean } = {}
 ): Promise<{ repaired: number }> {
 	const scoped = scope.downvotedBy !== undefined
 	const drifted = await env.DB.prepare(
@@ -21,7 +21,7 @@ export async function resyncVoteCounts(
 		   ${scoped ? "AND id IN (SELECT lyrics_id FROM votes WHERE user_id = ? AND vote = -1)" : ""}
 		   AND (
 			id IN (SELECT lyrics_id FROM votes WHERE counts_at > ${NOW_EPOCH} - ? AND counts_at <= ${NOW_EPOCH})
-			OR upvotes <> ${counted(1)} OR downvotes <> ${counted(-1)}
+			${scope.maturedOnly ? "" : `OR upvotes <> ${counted(1)} OR downvotes <> ${counted(-1)}`}
 		   )
 		 ORDER BY id`
 	)

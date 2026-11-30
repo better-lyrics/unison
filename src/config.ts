@@ -243,7 +243,7 @@ export const config = {
 		down: 5,
 		freshKeyHoldSec: 24 * 3600,
 		windowSec: 24 * 3600,
-		maturedLookbackSec: 12 * 3600,
+		maturedLookbackSec: 2 * 3600,
 	},
 
 	recalc: {
