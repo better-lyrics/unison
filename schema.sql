@@ -739,6 +739,17 @@ CREATE TABLE IF NOT EXISTS report_case_votes (
 
 -- ---- vote integrity ----
 
+CREATE TABLE IF NOT EXISTS ban_settlements (
+    lyrics_id INTEGER PRIMARY KEY REFERENCES lyrics(id) ON DELETE CASCADE,
+    confidence_before TEXT NOT NULL CHECK (confidence_before IN ('low', 'medium', 'high')),
+    created_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
+    xp_event_floor INTEGER NOT NULL DEFAULT 0,
+    settled_at INTEGER,
+    revision INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_ban_settlements_unsettled
+    ON ban_settlements(lyrics_id) WHERE settled_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS vote_strikes (
     id SERIAL PRIMARY KEY,
     submitter_id INTEGER NOT NULL REFERENCES users(id),
