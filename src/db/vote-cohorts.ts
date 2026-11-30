@@ -9,6 +9,7 @@ export interface CohortMember {
 	direction: CohortDirection
 	keyCreatedAt: number
 	exempt: boolean
+	inCluster: boolean
 	votes: number
 	directionVotes: number
 	medianGapSec: number | null
@@ -74,16 +75,24 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			HAVING COUNT(DISTINCT kt.user_id) >= ?::int
 				AND (kt.gkey LIKE 'c%' OR COUNT(DISTINCT g.sid) >= 2)
 		),
-		clustered AS (
-			SELECT gkey, vote FROM (
-				SELECT kt.gkey, kt.vote, COUNT(*) OVER (
+		cluster_scan AS (
+			SELECT kt.gkey, kt.vote, kt.user_id, kt.target_votes, kt.key_created,
+				COUNT(*) OVER (
 					PARTITION BY kt.gkey, kt.vote ORDER BY kt.key_created
 					RANGE BETWEEN CURRENT ROW AND ?::int FOLLOWING
-				) AS together
-				FROM key_targets kt JOIN cohorts c ON c.gkey = kt.gkey AND c.vote = kt.vote
-			) w
-			GROUP BY gkey, vote
-			HAVING MAX(together) >= ?::int
+				) AS window_keys
+			FROM key_targets kt JOIN cohorts c ON c.gkey = kt.gkey AND c.vote = kt.vote
+		),
+		cluster_keys AS (
+			SELECT gkey, vote, user_id, target_votes,
+				MAX(window_keys) OVER (
+					PARTITION BY gkey, vote ORDER BY key_created
+					RANGE BETWEEN ?::int PRECEDING AND CURRENT ROW
+				) >= ?::int AS in_cluster
+			FROM cluster_scan
+		),
+		clustered AS (
+			SELECT gkey, vote FROM cluster_keys GROUP BY gkey, vote HAVING bool_or(in_cluster)
 		),
 		target_curator AS (
 			SELECT DISTINCT ON (g.gkey, g.vote) g.gkey, g.vote, g.sid
@@ -93,11 +102,11 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			ORDER BY g.gkey, g.vote, COUNT(*) DESC, g.sid
 		),
 		members AS (
-			SELECT DISTINCT ON (kt.user_id, kt.vote) kt.user_id, kt.vote, tc.sid
-			FROM key_targets kt
-			JOIN clustered c ON c.gkey = kt.gkey AND c.vote = kt.vote
-			JOIN target_curator tc ON tc.gkey = kt.gkey AND tc.vote = kt.vote
-			ORDER BY kt.user_id, kt.vote, kt.target_votes DESC, kt.gkey
+			SELECT DISTINCT ON (ck.user_id, ck.vote) ck.user_id, ck.vote, ck.in_cluster, tc.sid
+			FROM cluster_keys ck
+			JOIN clustered c ON c.gkey = ck.gkey AND c.vote = ck.vote
+			JOIN target_curator tc ON tc.gkey = ck.gkey AND tc.vote = ck.vote
+			ORDER BY ck.user_id, ck.vote, ck.in_cluster DESC, ck.target_votes DESC, ck.gkey
 		),
 		member_votes AS (
 			SELECT raw.* FROM raw WHERE user_id IN (SELECT user_id FROM members)
@@ -118,7 +127,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			FROM member_votes GROUP BY user_id
 		)
 		SELECT m.user_id, m.vote, u.key_id, u.created_at, ${exemptFromAutoAction("u")} AS exempt,
-			t.votes, t.up, t.last_vote, p.median_gap, m.sid
+			m.in_cluster, t.votes, t.up, t.last_vote, p.median_gap, m.sid
 		FROM members m
 		JOIN users u ON u.id = m.user_id
 		JOIN tallies t ON t.user_id = m.user_id
@@ -139,6 +148,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			minTargetVotes,
 			minKeys,
 			creationClusterSec,
+			creationClusterSec,
 			minKeys
 		)
 		.all<{
@@ -147,6 +157,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			key_id: string
 			created_at: number
 			exempt: boolean
+			in_cluster: boolean
 			votes: number | string
 			up: number | string
 			last_vote: number
@@ -162,6 +173,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			direction: r.vote === 1 ? "up" : "down",
 			keyCreatedAt: r.created_at,
 			exempt: r.exempt,
+			inCluster: r.in_cluster,
 			votes,
 			directionVotes: r.vote === 1 ? up : votes - up,
 			medianGapSec: r.median_gap === null ? null : Number(r.median_gap),

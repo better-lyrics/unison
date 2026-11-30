@@ -273,7 +273,7 @@ export const config = {
 			minTargetVotes: 10,
 			minDirectionShare: 0.8,
 			creationClusterSec: 3600,
-			machineGapSec: 27,
+			machineGapSec: 60,
 			freshKeySec: 86400,
 			freshSubmitterSec: 7 * 86400,
 			submitterWindowSec: 7200,

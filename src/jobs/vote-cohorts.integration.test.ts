@@ -7,6 +7,7 @@ import {
 	banHeldVoters,
 	runCliquePass,
 	runCohortDetector,
+	runVoteIntegrity,
 	undoVoteStrike,
 } from "@/jobs/vote-integrity"
 import {
@@ -380,30 +381,32 @@ describeIntegration("vote cohort detector", () => {
 	})
 
 	describe("upvote cohorts", () => {
-		it("discounts a human-paced ring through a strike on the submitter it lifted", async () => {
-			const { curator, lyrics } = await curatorWith(10, NOW - 30 * DAY)
-			const ring = await burst(lyrics, {
-				keys: 12,
-				dir: 1,
-				perKey: 10,
-				gapSec: 4 * MINUTE,
-				start: NOW - 50 * MINUTE,
-			})
+		it("regression: release-day fans voting through an album at listening pace get at most a hold", async () => {
+			for (const dir of [1, -1] as const) {
+				await db.pool.query("DELETE FROM council_events")
+				await wipeRevisionData(db)
+				const { lyrics } = await curatorWith(12, NOW - 30 * DAY)
+				const fans: number[] = []
+				for (let k = 0; k < 12; k++) {
+					const fan = await seedKey(NOW - 58 * MINUTE + k * 4 * MINUTE)
+					const tracks = 10 + (k % 3)
+					for (let i = 0; i < tracks; i++) {
+						await vote(fan, lyrics[i], dir, NOW - 55 * MINUTE + k * 30 + i * (180 + (i % 2) * 60))
+					}
+					fans.push(fan)
+				}
 
-			await detect()
+				const titles = await ntfyTitles(() => detect())
 
-			const [strike] = await strikes()
-			expect(strike).toMatchObject({ kind: "cohort", submitter_id: curator, repeat: false })
-			expect(strike.evidence[0]).toMatchObject({ action: "discount", direction: "up" })
-			const state = await userState(ring)
-			expect(state.every((u) => !u.banned && u.discounted && u.vote_strike_id === strike.id)).toBe(
-				true
-			)
+				expect((await strikes()).every((s) => s.evidence[0].action === "hold")).toBe(true)
+				expect((await userState(fans)).some((u) => u.banned || u.discounted)).toBe(false)
+				expect(titles.filter((t) => t.includes("cohort"))).toEqual([])
+			}
 		})
 
-		it("regression: the next run does not discount a ring the council undid", async () => {
+		it("regression: the next run does not reopen a held ring the council dismissed", async () => {
 			const { lyrics } = await curatorWith(10, NOW - 30 * DAY)
-			const ring = await burst(lyrics, {
+			await burst(lyrics, {
 				keys: 12,
 				dir: 1,
 				perKey: 10,
@@ -412,33 +415,61 @@ describeIntegration("vote cohort detector", () => {
 			})
 			await detect()
 			const [strike] = await strikes()
+			expect(strike.evidence[0].action).toBe("hold")
 			await undoVoteStrike(db.env, strike.id, await seedCouncilMember(db, `undo-up-${process.pid}`))
 
 			const rerun = await detect(NOW + 5 * MINUTE)
 
 			expect(rerun.actions).toEqual([])
 			expect(await strikes()).toHaveLength(1)
-			expect((await userState(ring)).some((u) => u.discounted)).toBe(false)
 		})
 
-		it("regression: a discount never merges into a ban cohort on the same curator", async () => {
-			const { curator, lyrics } = await curatorWith(12, NOW - 30 * DAY)
-			await burst(lyrics, { keys: 10, dir: 1, perKey: 12, gapSec: 5, start: NOW - 50 * MINUTE })
+		it("acts only on keys created inside the cluster and holds the rest", async () => {
+			const { lyrics } = await curatorWith(12, NOW - 30 * DAY)
+			const cluster = await burst(lyrics, {
+				keys: 10,
+				dir: 1,
+				perKey: 12,
+				gapSec: 5,
+				start: NOW - 40 * MINUTE,
+			})
+			const stragglers: number[] = []
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(NOW - 4 * HOUR + k)
+				for (let i = 0; i < 12; i++)
+					await vote(key, lyrics[i], 1, NOW - 30 * MINUTE + k * 3 + i * 5)
+				stragglers.push(key)
+			}
+
 			await detect()
+
+			expect((await userState(cluster)).every((u) => u.banned)).toBe(true)
+			expect((await userState(stragglers)).some((u) => u.banned || u.discounted)).toBe(false)
+			const [strike] = await strikes()
+			expect(await holds(strike.id)).toEqual(stragglers)
+		})
+
+		it("regression: the six-hourly ring check does not discount a cohort the council undid", async () => {
+			const { lyrics } = await curatorWith(10, NOW - 2 * DAY)
 			const ring = await burst(lyrics, {
 				keys: 12,
 				dir: 1,
 				perKey: 10,
-				gapSec: 3 * MINUTE,
-				start: NOW - 35 * MINUTE,
+				gapSec: 5,
+				start: NOW - 30 * MINUTE,
 			})
+			await detect()
+			const [strike] = await strikes()
+			await undoVoteStrike(
+				db.env,
+				strike.id,
+				await seedCouncilMember(db, `undo-ring-${process.pid}`)
+			)
 
-			await detect(NOW + 5 * MINUTE)
+			await runVoteIntegrity(db.env, NOW + 5 * MINUTE)
 
-			const all = await strikes()
-			expect(all.map((s) => s.evidence[0].action)).toEqual(["ban", "discount"])
-			expect(all.every((s) => s.submitter_id === curator)).toBe(true)
-			expect((await userState(ring)).every((u) => u.vote_strike_id === all[1].id)).toBe(true)
+			expect(await strikes()).toHaveLength(1)
+			expect((await userState(ring)).some((u) => u.banned || u.discounted)).toBe(false)
 		})
 
 		it("bans a machine-paced ring", async () => {
@@ -696,6 +727,28 @@ describeIntegration("vote cohort detector", () => {
 			)
 			expect(await undoVoteStrike(db.env, strike.id, admin)).toBe("undone")
 			expect((await userState(farm)).some((u) => u.banned)).toBe(false)
+		})
+
+		it("regression: banning held keys again never re-bans a key an admin unbanned", async () => {
+			const targets = (await curatorWith(6)).lyrics
+			const farm: number[] = []
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(NOW - 300 * DAY)
+				for (const [i, id] of targets.entries()) await vote(key, id, -1, NOW - 15 * DAY + i * DAY)
+				farm.push(key)
+			}
+			await runCliquePass(db.env, NOW, LIVE)
+			const [strike] = await strikes()
+			const admin = await seedCouncilMember(db, `reban-${process.pid}`)
+			await banHeldVoters(db.env, strike.id, admin)
+			const { rows } = await db.pool.query<{ key_id: string }>(
+				"SELECT key_id FROM users WHERE id = $1",
+				[farm[0]]
+			)
+			await setBannedMany(db.env, [rows[0].key_id], false)
+
+			expect(await banHeldVoters(db.env, strike.id, admin)).toBe("nothing_held")
+			expect((await userState([farm[0]]))[0].banned).toBe(false)
 		})
 
 		it("regression: banning held keys of a case undone in between bans nobody", async () => {

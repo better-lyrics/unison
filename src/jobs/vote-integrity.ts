@@ -15,7 +15,6 @@ import {
 	freshKeyVotes,
 } from "@/db/vote-cohorts"
 import {
-	type SuspectKey,
 	type UndoStrikeResult,
 	type UnsettledStrike,
 	findRivalVoters,
@@ -276,14 +275,10 @@ async function detectCohorts(env: Env, now: number, dryRun: boolean): Promise<Co
 	for (const group of planCohorts(members)) {
 		try {
 			actions.push(
-				...(dryRun ? await previewCohort(env, group, now) : await actOnCohort(env, group, now))
+				dryRun ? await previewCohort(env, group, now) : await actOnCohort(env, group, now)
 			)
 		} catch (err) {
-			log.error("cohort action failed", {
-				direction: group.direction,
-				kind: group.kind,
-				error: String(err),
-			})
+			log.error("cohort action failed", { direction: group.direction, error: String(err) })
 		}
 	}
 	const acted = actions.filter((a) => a.action !== "hold")
@@ -362,12 +357,9 @@ export async function readVolumeAlert(
 
 interface CohortPlan {
 	direction: CohortDirection
-	kind: "ban" | "discount"
 	acted: CohortMember[]
 	held: CohortMember[]
 }
-
-const ACTION_RANK: Record<CohortAction, number> = { ban: 2, discount: 1, hold: 0 }
 
 function planCohorts(members: CohortMember[]): CohortPlan[] {
 	const chosen = new Map<number, { member: CohortMember; action: CohortAction }>()
@@ -376,24 +368,29 @@ function planCohorts(members: CohortMember[]): CohortPlan[] {
 		const current = chosen.get(member.userId)
 		const better =
 			!current ||
-			ACTION_RANK[action] > ACTION_RANK[current.action] ||
+			(action === "ban" && current.action === "hold") ||
 			(action === current.action && member.direction === "down")
 		if (better) chosen.set(member.userId, { member, action })
 	}
 	const plans: CohortPlan[] = (["down", "up"] as const).map((direction) => ({
 		direction,
-		kind: "ban",
 		acted: [],
 		held: [],
 	}))
-	const discount: CohortPlan = { direction: "up", kind: "discount", acted: [], held: [] }
 	for (const { member, action } of chosen.values()) {
 		const plan = plans.find((p) => p.direction === member.direction) as CohortPlan
 		if (action === "ban") plan.acted.push(member)
-		else if (action === "discount") discount.acted.push(member)
 		else plan.held.push(member)
 	}
-	return [...plans, discount].filter((p) => p.acted.length + p.held.length > 0)
+	return plans.filter((p) => p.acted.length + p.held.length > 0)
+}
+
+function cohortTarget(plan: CohortPlan): number {
+	const tally = new Map<number, number>()
+	for (const m of plan.acted.length > 0 ? plan.acted : plan.held) {
+		tally.set(m.topSubmitterId, (tally.get(m.topSubmitterId) ?? 0) + 1)
+	}
+	return [...tally].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0]
 }
 
 async function evidenceFor(
@@ -432,14 +429,12 @@ async function evidenceFor(
 	}
 }
 
-async function actOnCohort(env: Env, plan: CohortPlan, now: number): Promise<CohortRunAction[]> {
-	if (plan.kind === "discount") return discountCohort(env, plan, now)
+async function actOnCohort(env: Env, plan: CohortPlan, now: number): Promise<CohortRunAction> {
 	const action: CohortAction = plan.acted.length > 0 ? "ban" : "hold"
 	const evidence = await evidenceFor(env, plan, action, now)
 	const strikeId = await recordCohortStrike(env, {
 		kind: "cohort",
-		submitterId:
-			evidence.curators[0]?.userId ?? plan.acted[0]?.topSubmitterId ?? plan.held[0].topSubmitterId,
+		submitterId: cohortTarget(plan),
 		keyCount: plan.acted.length,
 		voteCount: plan.acted.reduce((sum, m) => sum + m.directionVotes, 0),
 		heldIds: plan.held.map((m) => m.userId),
@@ -455,67 +450,27 @@ async function actOnCohort(env: Env, plan: CohortPlan, now: number): Promise<Coh
 			{ cohortId: strikeId }
 		)
 	}
-	return [
-		{
-			strikeId,
-			action,
-			direction: plan.direction,
-			keys: plan.acted.length,
-			held: plan.held.length,
-			note: cohortNote(evidence),
-		},
-	]
+	return runAction(strikeId, plan, action, evidence)
 }
 
-async function previewCohort(env: Env, plan: CohortPlan, now: number): Promise<CohortRunAction[]> {
-	const action: CohortAction =
-		plan.kind === "discount" ? "discount" : plan.acted.length > 0 ? "ban" : "hold"
-	const evidence = await evidenceFor(env, plan, action, now)
-	return [
-		{
-			strikeId: 0,
-			action,
-			direction: plan.direction,
-			keys: plan.acted.length,
-			held: plan.held.length,
-			note: cohortNote(evidence),
-		},
-	]
+async function previewCohort(env: Env, plan: CohortPlan, now: number): Promise<CohortRunAction> {
+	const action: CohortAction = plan.acted.length > 0 ? "ban" : "hold"
+	return runAction(0, plan, action, await evidenceFor(env, plan, action, now))
 }
 
-async function discountCohort(env: Env, plan: CohortPlan, now: number): Promise<CohortRunAction[]> {
-	const bySubmitter = new Map<number, CohortMember[]>()
-	for (const member of plan.acted) {
-		const group = bySubmitter.get(member.topSubmitterId) ?? []
-		group.push(member)
-		bySubmitter.set(member.topSubmitterId, group)
-	}
-	const evidence = new Map<number, CohortEvidence>()
-	for (const [submitterId, group] of bySubmitter) {
-		evidence.set(
-			submitterId,
-			await evidenceFor(env, { direction: "up", acted: group, held: [] }, "discount", now)
-		)
-	}
-	const suspects: SuspectKey[] = plan.acted.map((m) => ({
-		userId: m.userId,
-		submitterId: m.topSubmitterId,
-		votes: m.directionVotes,
-		ring: false,
-		serial: false,
-		cohort: true,
-		lastVoteAt: m.lastVoteAt,
-	}))
-	const recorded = await recordStrikes(env, suspects, now, evidence)
-	return recorded.map((strike) => ({
-		strikeId: strike.strikeId,
-		action: "discount" as const,
-		direction: "up" as const,
-		keys: strike.keyIds.length,
-		held: 0,
-		note: cohortNote(evidence.get(strike.submitterId) as CohortEvidence),
-	}))
-}
+const runAction = (
+	strikeId: number,
+	plan: CohortPlan,
+	action: CohortAction,
+	evidence: CohortEvidence
+): CohortRunAction => ({
+	strikeId,
+	action,
+	direction: plan.direction,
+	keys: plan.acted.length,
+	held: plan.held.length,
+	note: cohortNote(evidence),
+})
 
 export async function runCliquePass(
 	env: Env,

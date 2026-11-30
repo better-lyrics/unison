@@ -116,8 +116,9 @@ describe("canUndo on a vote strike", () => {
     }
   })
 
-  it("offers the held-key ban only on an open clique case, to admins", () => {
+  it("offers the held-key ban only on an open clique or cohort case, to admins", () => {
     expect(canBanHeld(strike({ kind: "vote_clique" }), true)).toBe(true)
+    expect(canBanHeld(strike({ kind: "vote_cohort" }), true)).toBe(true)
     expect(canBanHeld(strike({ kind: "vote_clique" }), false)).toBe(false)
     expect(canBanHeld(strike({ kind: "vote_clique", undone: true }), true)).toBe(false)
     expect(canBanHeld(strike(), true)).toBe(false)

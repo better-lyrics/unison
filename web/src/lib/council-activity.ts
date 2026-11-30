@@ -41,7 +41,8 @@ const STRIKE_KINDS: CouncilEventKind[] = ["vote_strike", "vote_cohort", "vote_cl
 export const isStrikeEvent = (event: CouncilEvent): boolean => STRIKE_KINDS.includes(event.kind)
 
 export function canBanHeld(event: CouncilEvent, isAdmin: boolean): boolean {
-  return isAdmin && event.kind === "vote_clique" && !event.undone && event.active && event.refId !== null
+  const caseKind = event.kind === "vote_clique" || event.kind === "vote_cohort"
+  return isAdmin && caseKind && !event.undone && event.active && event.refId !== null
 }
 
 const DAY_MS = 86_400_000

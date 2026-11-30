@@ -1,18 +1,16 @@
 import { config } from "@/config"
 
 export type CohortDirection = "up" | "down"
-export type CohortAction = "ban" | "discount" | "hold"
+export type CohortAction = "ban" | "hold"
 
 export function cohortAction(key: {
-	direction: CohortDirection
 	exempt: boolean
+	inCluster: boolean
 	medianGapSec: number | null
 }): CohortAction {
-	if (key.exempt) return "hold"
-	if (key.direction === "down") return "ban"
 	const machinePace =
 		key.medianGapSec !== null && key.medianGapSec < config.voteIntegrity.cohort.machineGapSec
-	return machinePace ? "ban" : "discount"
+	return !key.exempt && key.inCluster && machinePace ? "ban" : "hold"
 }
 
 export function median(values: number[]): number | null {
@@ -72,11 +70,13 @@ export function cohortNote(e: CohortEvidence): string {
 		lines.push("The council decides what happens to them.")
 		return lines.join(" ")
 	}
-	const acted = { ban: "Banned", discount: "Discounted", hold: "Held" }[e.action]
+	const acted = { ban: "Banned", hold: "Held" }[e.action]
 	if (e.keyCount > 0) {
 		lines.push(`${acted} ${count(e.keyCount, "key")} that ${verb} ${reach} within an hour.`)
 	} else {
-		lines.push(`${count(e.heldCount, "key")} with standing ${verb} ${reach} within an hour.`)
+		lines.push(
+			`${count(e.heldCount, "key")} ${verb} ${reach} within an hour. The council decides what to do.`
+		)
 	}
 	if (e.keyCreatedFrom !== null && e.keyCreatedTo !== null) {
 		lines.push(`The keys were created within ${span(e.keyCreatedTo - e.keyCreatedFrom)}.`)
@@ -91,7 +91,7 @@ export function cohortNote(e: CohortEvidence): string {
 		)
 	}
 	if (e.keyCount > 0 && e.heldCount > 0) {
-		lines.push(`${count(e.heldCount, "key")} with standing were left for the council.`)
+		lines.push(`${count(e.heldCount, "key")} more were left for the council.`)
 	}
 	return lines.join(" ")
 }
