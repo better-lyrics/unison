@@ -1,7 +1,10 @@
 import { config } from "@/config"
 import { CONSENSUS_LYRICS_CTE } from "@/db/predicates"
 import { earlyVotesSql } from "@/db/standing"
+import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
+
+const log = new Logger("db")
 
 export interface ContributionEvent {
 	userId: number
@@ -74,6 +77,26 @@ export async function revokeConfidenceXp(
 		.bind(submitterId, lyricsIds)
 		.first<{ xp: number }>()
 	return row?.xp ?? 0
+}
+
+export async function revokeConfidenceXpForLyrics(
+	env: Env,
+	lyrics: { lyricsId: number; submitterId: number | null }[]
+): Promise<number> {
+	const bySubmitter = new Map<number, number[]>()
+	for (const { lyricsId, submitterId } of lyrics) {
+		if (submitterId === null) continue
+		bySubmitter.set(submitterId, [...(bySubmitter.get(submitterId) ?? []), lyricsId])
+	}
+	let xp = 0
+	for (const [submitterId, ids] of bySubmitter) {
+		try {
+			xp += await revokeConfidenceXp(env, submitterId, ids)
+		} catch (err) {
+			log.error("confidence xp revoke failed", { submitterId, error: String(err) })
+		}
+	}
+	return xp
 }
 
 export async function awardRequestFilledXp(
