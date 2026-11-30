@@ -10,6 +10,28 @@
     ]
   },
   {
+    "name": "AMuseic",
+    "description": "A native Apple Music desktop client built with Rust and Qt 6",
+    "url": "https://github.com/ibratabian17/amuseic",
+    "icon": "/showcase/amuseic-8382d27f.png",
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ]
+  },
+  {
+    "name": "ArchiveTune",
+    "description": "The Cutest Music Player With Support Local File and Youtube Music for Android!",
+    "url": "https://archivetune.miuka.moe",
+    "icon": "/showcase/archivetune-85228666.png",
+    "platforms": [
+      "Android",
+      "Android Auto",
+      "Android TV"
+    ]
+  },
+  {
     "name": "Better Lyrics",
     "description": "Synced lyrics for YouTube Music in your browser. Unison was built for it.",
     "url": "https://betterlyrics.org",
@@ -31,6 +53,16 @@
       "Android",
       "Android TV",
       "Android Auto"
+    ]
+  },
+  {
+    "name": "KasetPlus",
+    "description": "A native macOS YouTube Music client built with Swift and SwiftUI",
+    "url": "https://github.com/popcornfuzzy/KasetPlus",
+    "icon": "/showcase/kasetplus-da530385.png",
+    "iconFillsTile": true,
+    "platforms": [
+      "macOS"
     ]
   },
   {
@@ -57,6 +89,19 @@
       "macOS",
       "Windows",
       "Linux"
+    ]
+  },
+  {
+    "name": "Vey",
+    "description": "a cross-platform music player",
+    "url": "https://github.com/superstilist/Vey",
+    "icon": "/showcase/vey-1e87f308.png",
+    "iconFillsTile": true,
+    "platforms": [
+      "Windows",
+      "linux",
+      "andoind",
+      "macos"
     ]
   },
   {
