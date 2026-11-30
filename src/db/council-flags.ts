@@ -1,11 +1,27 @@
 import { config } from "@/config"
 import { type CouncilPerson, loadPersonDecor, toCouncilPerson } from "@/db/council-person"
-import { type FlagReason, type OpenFlag, listOpenFlags, listRecentFlags } from "@/db/flags"
+import {
+	type FlagReason,
+	type OpenFlag,
+	type VoteCaseVotes,
+	listOpenFlags,
+	listRecentFlags,
+} from "@/db/flags"
+import type { CaseStatus } from "@/db/report-cases"
 import { resolvePeople } from "@/db/users"
 import type { Env } from "@/types"
 
+interface CouncilVoteCaseVotes extends Omit<VoteCaseVotes, "downvoters"> {
+	downvoters: {
+		voter: CouncilPerson | null
+		keyAgeDays: number
+		standing: boolean
+		votedAt: number
+	}[]
+}
+
 export interface CouncilFlagItem
-	extends Omit<OpenFlag, "submitterId" | "reports" | "removerIds" | "keeperIds"> {
+	extends Omit<OpenFlag, "submitterId" | "reports" | "removerIds" | "keeperIds" | "votes"> {
 	submitter: CouncilPerson | null
 	reports: {
 		id: number
@@ -16,6 +32,7 @@ export interface CouncilFlagItem
 	}[]
 	removers: CouncilPerson[]
 	keepers: CouncilPerson[]
+	votes?: CouncilVoteCaseVotes
 }
 
 export async function listCouncilFlags(
@@ -30,6 +47,7 @@ export async function listCouncilFlags(
 				...f.reports.map((r) => r.reporterId),
 				...f.removerIds,
 				...f.keeperIds,
+				...(f.votes?.downvoters.map((d) => d.voterId) ?? []),
 			])
 		),
 	])
@@ -38,8 +56,19 @@ export async function listCouncilFlags(
 		const found = id === null ? undefined : people.get(id)
 		return found ? toCouncilPerson(found, decor) : null
 	}
-	const items = flags.map(({ submitterId, reports, removerIds, keeperIds, ...flag }) => ({
+	const items = flags.map(({ submitterId, reports, removerIds, keeperIds, votes, ...flag }) => ({
 		...flag,
+		...(votes
+			? {
+					votes: {
+						...votes,
+						downvoters: votes.downvoters.map(({ voterId, ...downvoter }) => ({
+							...downvoter,
+							voter: person(voterId),
+						})),
+					},
+				}
+			: {}),
 		submitter: person(submitterId),
 		reports: reports.map(({ reporterId, ...report }) => ({
 			...report,
@@ -59,7 +88,7 @@ interface BotFlagCase {
 	artist: string
 	submitterName: string | null
 	openedAt: number
-	status: "open" | "removed" | "kept"
+	status: CaseStatus
 	decidedAt: number | null
 	reports: { reason: FlagReason; details: string | null; createdAt: number }[]
 	removals: number

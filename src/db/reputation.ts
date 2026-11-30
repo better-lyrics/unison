@@ -1,25 +1,27 @@
 import { config } from "@/config"
-import { CONSENSUS_LYRICS_CTE, COUNTED_VOTE_PREDICATE } from "@/db/predicates"
+import { HIDE_PENALTY_PREDICATE } from "@/db/predicates"
+import { confirmedEarlyVotesSql } from "@/db/standing"
 import type { Env } from "@/types"
 
 export async function updateReputations(env: Env, userIds?: number[]): Promise<void> {
 	if (userIds?.length === 0) return
 	const scoped = (column: string) => (userIds ? `AND ${column} = ANY(?::int[])` : "")
 	const scope = userIds ? [userIds] : []
+	const lyricScope = userIds
+		? "v.lyrics_id IN (SELECT lyrics_id FROM votes WHERE user_id = ANY(?::int[]))"
+		: undefined
 	// Deleted lyrics stay in: reputation is historical voting signal.
-	await env.DB.prepare(`${CONSENSUS_LYRICS_CTE},
-		consensus AS (
-			SELECT v.user_id,
-				SUM(CASE WHEN v.vote = cl.consensus THEN 1 ELSE -1 END) AS net
-			FROM votes v
-			JOIN consensus_lyrics cl ON v.lyrics_id = cl.id
-			JOIN users u ON u.id = v.user_id
-			WHERE v.is_self_vote = 0 AND ${COUNTED_VOTE_PREDICATE} ${scoped("v.user_id")}
-			GROUP BY v.user_id
+	await env.DB.prepare(`WITH consensus AS (
+			SELECT e.user_id,
+				SUM(CASE WHEN e.vote = e.verdict THEN 1 ELSE -1 END) AS net
+			FROM (${confirmedEarlyVotesSql({ lyricScope })}) e
+			WHERE TRUE ${scoped("e.user_id")}
+			GROUP BY e.user_id
 		),
 		penalties AS (
 			SELECT submitter_id AS user_id, COUNT(*) AS n FROM lyrics
-			WHERE reputation_penalized AND submitter_id IS NOT NULL ${scoped("submitter_id")}
+			WHERE submitter_id IS NOT NULL ${scoped("submitter_id")}
+				AND (reputation_penalized OR ${HIDE_PENALTY_PREDICATE})
 			GROUP BY submitter_id
 		),
 		strikes AS (
@@ -45,7 +47,7 @@ export async function updateReputations(env: Env, userIds?: number[]): Promise<v
 		WHERE users.id = d.id AND users.reputation IS DISTINCT FROM d.reputation
 	`)
 		.bind(
-			config.reputation.minVotesForConfidence,
+			...scope,
 			...scope,
 			...scope,
 			...scope,

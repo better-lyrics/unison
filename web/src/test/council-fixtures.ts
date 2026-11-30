@@ -123,6 +123,7 @@ export function metadataItem(overrides: Partial<MetadataItem> = {}): MetadataIte
 export function flagItem(overrides: Partial<CouncilFlag> = {}): CouncilFlag {
   return {
     id: 8001,
+    source: "reports",
     lyricsId: 722,
     videoId: "SMQpJ9x7zEk",
     song: "Story of a Warrior",

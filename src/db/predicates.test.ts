@@ -58,7 +58,7 @@ describe("servable synced variant predicate", () => {
 	it("only counts servable synced variants", () => {
 		expect(served).toContain("l.sync_type IN ('linesync', 'richsync')")
 		expect(served).toContain("l.deleted_at IS NULL")
-		expect(served).toContain("l.effective_score")
+		expect(served).toContain("l.vote_hidden_since")
 	})
 
 	it("combines the two positive branches with OR for EXISTS callers", () => {

@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { setBanned } from "@/db/bans"
 import { getCouncilOverview, getCouncilRoster } from "@/db/council-stats"
 import { getMySubmissions } from "@/db/feed"
 import { castFlagVote, listOpenFlags, listRecentFlags, openCaseIfQualified } from "@/db/flags"
@@ -46,15 +47,14 @@ describeIntegration("council flags (integration)", () => {
 
 	const reporter = async (
 		n: number,
-		opts: { reputation?: number; votes?: number; banned?: boolean; discounted?: boolean } = {}
+		opts: { standing?: boolean; banned?: boolean; discounted?: boolean } = {}
 	): Promise<number> => {
 		const id = await seedUser(db, kid(n))
 		await db.pool.query(
-			"UPDATE users SET reputation = $2, vote_count = $3, banned_at = $4, votes_discounted_at = $5 WHERE id = $1",
+			"UPDATE users SET standing_at = $2, banned_at = $3, votes_discounted_at = $4 WHERE id = $1",
 			[
 				id,
-				opts.reputation ?? 1.0,
-				opts.votes ?? 5,
+				opts.standing === false ? null : 1700000000,
 				opts.banned ? 1700000000 : null,
 				opts.discounted ? 1700000000 : null,
 			]
@@ -126,16 +126,34 @@ describeIntegration("council flags (integration)", () => {
 				expect(await cases()).toEqual([])
 			})
 
-			it("does not count a reporter below the reputation floor", async () => {
+			it("does not count a reporter without standing", async () => {
 				await reportBy(10, 2)
-				await report(await reporter(20, { reputation: 0.99 }))
+				await report(await reporter(20, { standing: false }))
 				expect(await cases()).toEqual([])
 			})
 
-			it("does not count a reporter below the vote floor", async () => {
+			it("does not count a reporter's reports beyond the daily budget", async () => {
+				const busy = await reporter(20)
+				const others = []
+				for (let i = 0; i < config.moderation.reportHide.perDay; i++) {
+					const other = await seedLyric(db, submitter, {
+						lyrics: LRC,
+						format: "lrc",
+						videoId: `BUDGET${String(i).padStart(5, "0")}`,
+					})
+					others.push(other)
+					await report(busy, "spam", other)
+				}
 				await reportBy(10, 2)
-				await report(await reporter(20, { votes: 4 }))
+				await report(busy)
 				expect(await cases()).toEqual([])
+
+				await db.pool.query(
+					"UPDATE reports SET created_at = created_at - 90000 WHERE user_id = $1 AND lyrics_id = ANY($2::int[])",
+					[busy, others]
+				)
+				await report(await reporter(30))
+				expect(await cases()).toHaveLength(1)
 			})
 
 			it("does not count a banned reporter", async () => {
@@ -181,10 +199,22 @@ describeIntegration("council flags (integration)", () => {
 		})
 
 		describe("regressions", () => {
+			it("regression: three default-reputation keys with a few votes cannot hide a lyric by reporting it", async () => {
+				for (let i = 0; i < 3; i++) {
+					const key = await reporter(10 + i, { standing: false })
+					await db.pool.query("UPDATE users SET reputation = 1.0, vote_count = 5 WHERE id = $1", [
+						key,
+					])
+					await report(key)
+				}
+				expect(await cases()).toEqual([])
+				expect((await findByVideoId(db.env, VIDEO))?.id).toBe(lyricsId)
+			})
+
 			it("regression: lyric with 7 mixed reports of which 4 qualify opens a case", async () => {
 				await report(await reporter(10), "bad_sync")
 				await report(await reporter(11), "other")
-				await report(await reporter(12, { votes: 0 }), "spam")
+				await report(await reporter(12, { standing: false }), "spam")
 				await report(await reporter(13), "wrong_song")
 				await report(await reporter(14), "bad_sync")
 				await report(await reporter(15), "spam")
@@ -333,7 +363,7 @@ describeIntegration("council flags (integration)", () => {
 
 	const voteHide = async (target: number) => {
 		await db.pool.query(
-			"UPDATE lyrics SET vote_count = 3, downvotes = 3, effective_score = -1 WHERE id = $1",
+			"UPDATE lyrics SET vote_count = 3, downvotes = 3, effective_score = -1, vote_hidden_since = 1700000000 WHERE id = $1",
 			[target]
 		)
 	}
@@ -405,6 +435,57 @@ describeIntegration("council flags (integration)", () => {
 				const variants = await findVariantsByVideoId(db.env, VIDEO, 10)
 				expect(variants.map((v) => v.id)).toEqual([lyricsId])
 			})
+		})
+	})
+
+	describe("banning a reporter", () => {
+		it("lapses an open case that no longer has enough qualifying reports and serves the lyric again", async () => {
+			const reporters = [await reporter(10), await reporter(11), await reporter(12)]
+			for (const r of reporters) await report(r)
+			expect(await findByVideoId(db.env, VIDEO)).toBeNull()
+
+			await setBanned(db.env, kid(10), true)
+
+			expect((await cases()).map((c) => c.status)).toEqual(["lapsed"])
+			expect((await findByVideoId(db.env, VIDEO))?.id).toBe(lyricsId)
+		})
+
+		it("keeps a case open while enough qualifying reports remain", async () => {
+			for (let i = 0; i < 4; i++) await report(await reporter(10 + i))
+
+			await setBanned(db.env, kid(10), true)
+
+			expect((await cases()).map((c) => c.status)).toEqual(["open"])
+		})
+
+		it("a lapsed case does not discard the reports for the next case", async () => {
+			for (let i = 0; i < 3; i++) await report(await reporter(10 + i))
+			await setBanned(db.env, kid(10), true)
+
+			await report(await reporter(20))
+
+			expect((await cases()).map((c) => c.status)).toEqual(["lapsed", "open"])
+		})
+
+		it("the score job lapses a case whose reporters lost standing and serves the lyric again", async () => {
+			for (let i = 0; i < 3; i++) await report(await reporter(10 + i))
+			expect(await findByVideoId(db.env, VIDEO)).toBeNull()
+
+			await updateScores(db.env)
+
+			expect((await cases()).map((c) => c.status)).toEqual(["lapsed"])
+			expect((await findByVideoId(db.env, VIDEO))?.id).toBe(lyricsId)
+		})
+
+		it("unbanning the reporter reopens a case that qualifies again and hides the lyric", async () => {
+			for (let i = 0; i < 3; i++) await report(await reporter(10 + i))
+			await setBanned(db.env, kid(10), true)
+			expect((await findByVideoId(db.env, VIDEO))?.id).toBe(lyricsId)
+
+			await setBanned(db.env, kid(10), false)
+
+			expect((await cases()).map((c) => c.status)).toEqual(["lapsed", "open"])
+			expect(await findByVideoId(db.env, VIDEO)).toBeNull()
 		})
 	})
 
@@ -694,7 +775,7 @@ describeIntegration("council flags (integration)", () => {
 		describe("listing", () => {
 			it("lists open cases with qualifying reports and votes", async () => {
 				await report(await reporter(10), "spam")
-				await report(await reporter(11, { votes: 0 }), "spam")
+				await report(await reporter(11, { standing: false }), "spam")
 				await report(await reporter(12), "bad_sync")
 				const third = await reporter(13)
 				await submitReport(db.env, lyricsId, third, { reason: "offensive", details: "slur" })
@@ -706,6 +787,7 @@ describeIntegration("council flags (integration)", () => {
 				expect(flags).toEqual([
 					{
 						id,
+						source: "reports",
 						lyricsId,
 						videoId: VIDEO,
 						song: "Amazing Grace",

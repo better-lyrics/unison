@@ -249,7 +249,7 @@ describeIntegration("account migration (integration)", () => {
 			const a = await insertLyric(other.id, "vidRepA")
 			const b = await insertLyric(other.id, "vidRepB")
 			await pool.query(
-				"UPDATE lyrics SET effective_score = 0.9, vote_count = 3 WHERE id IN ($1, $2)",
+				"UPDATE lyrics SET effective_score = 0.9, vote_count = 3, committee_approved_at = 1 WHERE id IN ($1, $2)",
 				[a, b]
 			)
 			await pool.query(
@@ -1545,7 +1545,7 @@ describeIntegration("account migration (integration)", () => {
 				const ownedByNew = await insertLyric(newId, "vidSelfVote")
 				const elsewhere = await insertLyric(other, "vidElsewhere")
 				await pool.query(
-					"UPDATE lyrics SET effective_score = 0.9, vote_count = 3 WHERE id IN ($1, $2)",
+					"UPDATE lyrics SET effective_score = 0.9, vote_count = 3, committee_approved_at = 1 WHERE id IN ($1, $2)",
 					[ownedByNew, elsewhere]
 				)
 				await pool.query(

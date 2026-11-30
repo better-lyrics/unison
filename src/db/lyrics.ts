@@ -15,7 +15,7 @@ import {
 	fuzzyMatch,
 	videoServesExpr,
 } from "@/db/predicates"
-import { closeOpenCaseForLyric, lockLyricCases } from "@/db/report-cases"
+import { closeOpenCasesForDeletedLyric, lockLyricCases } from "@/db/report-cases"
 import { updateReputations } from "@/db/reputation"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import { Logger } from "@/infra/logger"
@@ -534,8 +534,12 @@ async function cacheResult(env: Env, result: LyricsRow, videoId: string): Promis
 }
 
 export async function invalidateCache(env: Env, videoId: string): Promise<void> {
-	await env.CACHE.delete(`v:${videoId}`)
-	notifyLyricsInvalidated(env, [videoId])
+	await invalidateCacheForVideos(env, [videoId])
+}
+
+export async function invalidateCacheForVideos(env: Env, videoIds: string[]): Promise<void> {
+	await Promise.all(videoIds.map((videoId) => env.CACHE.delete(`v:${videoId}`)))
+	notifyLyricsInvalidated(env, videoIds)
 }
 
 export async function invalidateCacheForLyric(env: Env, lyricsId: number): Promise<void> {
@@ -546,8 +550,7 @@ export async function invalidateCacheForLyric(env: Env, lyricsId: number): Promi
 	)
 		.bind(lyricsId, lyricsId)
 		.all<{ video_id: string }>()
-	await Promise.all(rows.results.map((r) => env.CACHE.delete(`v:${r.video_id}`)))
-	notifyLyricsInvalidated(
+	await invalidateCacheForVideos(
 		env,
 		rows.results.map((r) => r.video_id)
 	)
@@ -568,8 +571,7 @@ export async function invalidateCacheForSubmitter(env: Env, keyId: string): Prom
 	)
 		.bind(keyId, keyId)
 		.all<{ video_id: string }>()
-	await Promise.all(rows.results.map((r) => env.CACHE.delete(`v:${r.video_id}`)))
-	notifyLyricsInvalidated(
+	await invalidateCacheForVideos(
 		env,
 		rows.results.map((r) => r.video_id)
 	)
@@ -585,8 +587,7 @@ export async function invalidateCacheForEditor(env: Env, keyId: string): Promise
 	)
 		.bind(keyId, keyId)
 		.all<{ video_id: string }>()
-	await Promise.all(rows.results.map((r) => env.CACHE.delete(`v:${r.video_id}`)))
-	notifyLyricsInvalidated(
+	await invalidateCacheForVideos(
 		env,
 		rows.results.map((r) => r.video_id)
 	)
@@ -611,11 +612,12 @@ export async function softDeleteLyrics(
 	lyricsId: number,
 	actingUserId: number,
 	role: "submitter" | "admin" | "system",
-	reason: string | null = null
+	reason: string | null = null,
+	opts: { deferReputation?: boolean } = {}
 ): Promise<SoftDeleteResult> {
 	const row = await env.DB.prepare(
 		`SELECT id, video_id, submitter_id, deleted_at,
-			vote_count, effective_score, reputation_penalized
+			vote_count, effective_score, reputation_penalized, vote_hidden_since, council_hidden_at
 		FROM lyrics WHERE id = ?`
 	)
 		.bind(lyricsId)
@@ -627,6 +629,8 @@ export async function softDeleteLyrics(
 			vote_count: number
 			effective_score: number
 			reputation_penalized: boolean
+			vote_hidden_since: number | null
+			council_hidden_at: number | null
 		}>()
 
 	if (!row) return { deleted: false, reason: "not_found" }
@@ -635,13 +639,18 @@ export async function softDeleteLyrics(
 		return { deleted: false, reason: "forbidden" }
 	}
 
-	await env.DB.transaction(async (tx) => {
+	const penalised = await env.DB.transaction(async (tx) => {
+		let penalisedNow = false
 		await lockLyricCases(tx, lyricsId)
-		const flagged = await closeOpenCaseForLyric(tx, lyricsId)
+		const flagged = (await closeOpenCasesForDeletedLyric(tx, lyricsId)).includes("reports")
 		const shouldPenalise =
 			!row.reputation_penalized &&
 			(role === "admin" ||
-				(role === "submitter" && (flagged || (row.vote_count >= 2 && row.effective_score < 0))))
+				(role === "submitter" &&
+					(flagged ||
+						row.vote_hidden_since != null ||
+						row.council_hidden_at != null ||
+						(row.vote_count >= 2 && row.effective_score < 0))))
 
 		if (shouldPenalise && row.submitter_id) {
 			const flipped = await tx
@@ -655,7 +664,7 @@ export async function softDeleteLyrics(
 
 			if (flipped) {
 				await awardPenaltyXp({ ...env, DB: tx }, row.submitter_id, lyricsId)
-				await updateReputations({ ...env, DB: tx }, [row.submitter_id])
+				penalisedNow = true
 			}
 		}
 
@@ -670,8 +679,14 @@ export async function softDeleteLyrics(
 			)
 			.bind(actingUserId, role, reason, lyricsId)
 			.run()
+		return penalisedNow
 	})
 
+	if (penalised && !opts.deferReputation) {
+		await updateReputations(env, [row.submitter_id]).catch((err) =>
+			log.error("reputation refresh after delete failed", { lyricsId, error: String(err) })
+		)
+	}
 	await invalidateCacheAfterDelete(env, lyricsId)
 	log.info("lyrics deleted", { lyricsId, role, actingUserId, videoId: row.video_id })
 

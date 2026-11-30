@@ -720,12 +720,15 @@ END $$;
 CREATE TABLE IF NOT EXISTS report_cases (
     id SERIAL PRIMARY KEY,
     lyrics_id INTEGER NOT NULL REFERENCES lyrics(id) ON DELETE CASCADE,
-    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'removed', 'kept')),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'removed', 'kept', 'lapsed')),
     opened_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
     decided_at INTEGER
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_report_cases_one_open
-    ON report_cases(lyrics_id) WHERE status = 'open';
+ALTER TABLE report_cases ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'reports'
+    CHECK (source IN ('reports', 'votes'));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_report_cases_one_open_source
+    ON report_cases(lyrics_id, source) WHERE status = 'open';
+DROP INDEX IF EXISTS idx_report_cases_one_open;
 CREATE INDEX IF NOT EXISTS idx_report_cases_kept
     ON report_cases(lyrics_id, decided_at DESC) WHERE status = 'kept';
 
@@ -810,6 +813,90 @@ BEGIN
         ALTER TABLE council_events DROP CONSTRAINT IF EXISTS council_events_source_check;
         ALTER TABLE council_events ADD CONSTRAINT council_events_source_check
             CHECK (source IN ('web', 'discord', 'admin', 'system'));
+    END IF;
+END $$;
+
+-- ---- standing ----
+
+-- Keeps existing hides when this deploys before the previous boot sync ever ran.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'standing_at'
+    ) THEN
+        UPDATE lyrics SET vote_hidden_since = EXTRACT(EPOCH FROM NOW())::INTEGER
+        WHERE deleted_at IS NULL AND vote_hidden_since IS NULL AND (
+            (vote_count >= 3 AND downvotes >= 0.8 * vote_count AND effective_score < -0.5)
+            OR (vote_count >= 2 AND downvotes = vote_count
+                AND EXTRACT(EPOCH FROM NOW())::INTEGER - created_at >= 259200)
+        );
+    END IF;
+END $$;
+
+ALTER TABLE votes ADD COLUMN IF NOT EXISTS first_cast_at INTEGER;
+ALTER TABLE votes ALTER COLUMN first_cast_at SET DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER);
+UPDATE votes SET first_cast_at = created_at WHERE first_cast_at IS NULL;
+ALTER TABLE votes ALTER COLUMN first_cast_at SET NOT NULL;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS standing_at INTEGER;
+
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_up INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_down INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS council_hidden_at INTEGER;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS vote_unhidden_at INTEGER;
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS vote_last_hidden_since INTEGER;
+
+CREATE TABLE IF NOT EXISTS boot_tasks (
+    name TEXT PRIMARY KEY,
+    done_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER)
+);
+
+-- On a live lyric the flag only ever meant a vote hide, which the derived term now charges from 24h.
+UPDATE lyrics SET reputation_penalized = FALSE,
+    vote_hidden_since = CASE WHEN vote_hidden_since IS NOT NULL
+        THEN LEAST(vote_hidden_since, EXTRACT(EPOCH FROM NOW())::INTEGER - 86400) END
+WHERE deleted_at IS NULL AND reputation_penalized;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'report_cases_status_check'
+            AND pg_get_constraintdef(oid) LIKE '%lapsed%'
+    ) THEN
+        ALTER TABLE report_cases DROP CONSTRAINT IF EXISTS report_cases_status_check;
+        ALTER TABLE report_cases ADD CONSTRAINT report_cases_status_check
+            CHECK (status IN ('open', 'removed', 'kept', 'lapsed'));
+    END IF;
+END $$;
+
+-- ---- vote cases ----
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'report_cases_status_check'
+            AND pg_get_constraintdef(oid) LIKE '%hidden%'
+    ) THEN
+        ALTER TABLE report_cases DROP CONSTRAINT IF EXISTS report_cases_status_check;
+        ALTER TABLE report_cases ADD CONSTRAINT report_cases_status_check
+            CHECK (status IN ('open', 'removed', 'kept', 'lapsed', 'hidden'));
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'council_events_kind_check'
+            AND pg_get_constraintdef(oid) LIKE '%vote_case_hide%'
+    ) THEN
+        ALTER TABLE council_events DROP CONSTRAINT IF EXISTS council_events_kind_check;
+        ALTER TABLE council_events ADD CONSTRAINT council_events_kind_check CHECK (kind IN (
+            'seal', 'unseal', 'reject', 'unreject', 'edit_approve', 'edit_reject',
+            'bookmark', 'release', 'member_add', 'member_remove',
+            'applicant_approve', 'applicant_reject',
+            'metadata_propose', 'metadata_approve', 'metadata_reject',
+            'flag_remove', 'flag_keep', 'vote_strike', 'vote_strike_undo',
+            'vote_case_hide', 'vote_case_keep'));
     END IF;
 END $$;
 

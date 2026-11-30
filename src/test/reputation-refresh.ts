@@ -4,7 +4,7 @@ export const isReputationRefresh = (sql: string): boolean =>
 	sql.includes("UPDATE users SET reputation = d.reputation") && sql.includes("= ANY(?::int[])")
 
 export const refreshParams = (userIds: number[]): unknown[] => [
-	config.reputation.minVotesForConfidence,
+	userIds,
 	userIds,
 	userIds,
 	userIds,

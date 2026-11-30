@@ -54,15 +54,13 @@ afterEach(() => {
 	process.env.NTFY_TOPIC_URL = ""
 })
 
-// Five populations in registry order: confidence, proven, autoHideMinVotes,
-// autoHideDecisive, reports. Confidence has a drifting shape
+// Three populations in registry order: confidence, autoHideMinVotes, reports.
+// Confidence has a drifting shape
 // (current 3 -> recommended 4); the rest are empty (no drift).
 // cov@3 = 240/600 = 0.40 > target 0.25, and 0.40 - 0.25 = 0.15 > 0.10 tolerance.
 function scriptDriftingConfidenceOnly(): unknown[] {
 	return [
 		histRow(600, { 2: 300, 3: 240, 4: 120, 5: 90, 6: 70, 7: 55, 8: 44, 9: 35, 10: 28 }),
-		histRow(0, {}),
-		histRow(0, {}),
 		histRow(0, {}),
 		histRow(0, {}),
 	]
@@ -78,7 +76,7 @@ describe("auditThresholds", () => {
 
 		const result = await auditThresholds(env)
 
-		expect(result.checked).toBe(5)
+		expect(result.checked).toBe(3)
 		expect(result.drifted).toContain("minVotesForConfidence")
 		expect(result.notified).toBe(true)
 		expect(fetchSpy).toHaveBeenCalledTimes(1)
@@ -100,10 +98,7 @@ describe("auditThresholds", () => {
 	})
 
 	it("reports no drift when every population is empty", async () => {
-		const env = makeEnv(
-			[histRow(0, {}), histRow(0, {}), histRow(0, {}), histRow(0, {}), histRow(0, {})],
-			new Map()
-		)
+		const env = makeEnv([histRow(0, {}), histRow(0, {}), histRow(0, {})], new Map())
 		const result = await auditThresholds(env)
 		expect(result.drifted).toEqual([])
 		expect(result.notified).toBe(false)
@@ -111,17 +106,9 @@ describe("auditThresholds", () => {
 
 	it("mirrors the live moderation filters in its population queries", async () => {
 		const sqls: string[] = []
-		const env = makeEnv(
-			[histRow(0, {}), histRow(0, {}), histRow(0, {}), histRow(0, {}), histRow(0, {})],
-			new Map(),
-			sqls
-		)
+		const env = makeEnv([histRow(0, {}), histRow(0, {}), histRow(0, {})], new Map(), sqls)
 
 		await auditThresholds(env)
-
-		const decisive = sqls.find((s) => s.includes("downvotes = vote_count"))
-		expect(decisive).toBeDefined()
-		expect(decisive).toContain(String(config.moderation.autoHide.decisiveMinAgeDays * 86400))
 
 		const ratio = sqls.find((s) => s.includes("downvotes >="))
 		expect(ratio).toBeDefined()

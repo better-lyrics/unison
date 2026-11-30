@@ -42,19 +42,20 @@ export const RANKING_EXPR_VARIANT = buildRankingExpr("l.", true)
 
 const { autoHide } = config.moderation
 
-const buildVoteHidePredicate = (prefix: string) => `(
-	(
-		${prefix}vote_count >= ${autoHide.minVotes}
-		AND ${prefix}downvotes >= ${autoHide.downvoteRatio} * ${prefix}vote_count
-		AND ${prefix}effective_score < ${autoHide.maxEffectiveScore}
-	)
-	OR
-	(
-		${prefix}vote_count >= ${autoHide.decisiveMinVotes}
-		AND ${prefix}downvotes = ${prefix}vote_count
-		AND EXTRACT(EPOCH FROM NOW())::INTEGER - ${prefix}created_at >= ${autoHide.decisiveMinAgeDays * 86400}
-	)
+// Entering a hide also needs standing downvoters, which syncVoteHiddenSince checks.
+export const VOTE_HIDE_COUNT_RULE = `(
+	vote_count >= ${autoHide.minVotes}
+	AND downvotes >= ${autoHide.downvoteRatio} * vote_count
+	AND effective_score < ${autoHide.maxEffectiveScore}
 )`
+
+const buildVoteHidePredicate = (prefix: string) =>
+	`(${prefix}vote_hidden_since IS NOT NULL OR ${prefix}council_hidden_at IS NOT NULL)`
+
+export const HIDE_PENALTY_PREDICATE = `(deleted_at IS NULL AND (
+	COALESCE(vote_hidden_since <= ${NOW_EPOCH} - ${autoHide.penaltyAfterSec}, FALSE)
+	OR council_hidden_at IS NOT NULL
+))`
 
 // Uncorrelated IN so Postgres hashes the banned set once per query; COALESCE keeps a NULL user visible.
 export const bannedUserPredicate = (userIdColumn: string) =>
@@ -102,6 +103,13 @@ export const RIVAL_DOWNVOTE_EXPR = `(v.vote = -1 AND EXISTS (
 
 export const COUNTED_VOTE_PREDICATE = `(${COUNTED_VOTER_PREDICATE} AND NOT ${RIVAL_DOWNVOTE_EXPR})`
 
+export const VOTE_HIDE_KEEP_RULE = `COALESCE((
+	SELECT COUNT(*) >= 2 AND COUNT(*) FILTER (WHERE v.vote = -1) >= ${autoHide.downvoteRatio} * COUNT(*)
+	FROM votes v
+	JOIN users u ON u.id = v.user_id
+	WHERE v.lyrics_id = lyrics.id AND v.is_self_vote = 0 AND ${COUNTED_VOTE_PREDICATE}
+), FALSE)`
+
 const { loyalMinVotes, devotedShare } = config.voteIntegrity
 const loyalVoterExpr = `(
 	SELECT COUNT(*) FILTER (WHERE ol.submitter_id = l.submitter_id) >= ${loyalMinVotes}
@@ -122,7 +130,7 @@ export const BANNED_SUBMITTER_PREDICATE = buildBannedSubmitterPredicate("")
 export const BANNED_SUBMITTER_PREDICATE_JOINED = buildBannedSubmitterPredicate("l.")
 
 const buildReportHidePredicate = (prefix: string) =>
-	`${prefix}id IN (SELECT lyrics_id FROM report_cases WHERE status = 'open')`
+	`${prefix}id IN (SELECT lyrics_id FROM report_cases WHERE status = 'open' AND source = 'reports')`
 
 export const REPORT_HIDE_PREDICATE = buildReportHidePredicate("")
 
@@ -193,19 +201,10 @@ export const noServableSyncedVariantServes = (videoIdExpr: string) =>
 
 const { primarySlot } = config.ranking
 
-const provenExpr = (repExpr: string, prefix: string) => `(
-	COALESCE(${repExpr}, 0) > ${primarySlot.repFloor}
-	OR (
-		${prefix}vote_count >= ${primarySlot.minVotes}
-		AND ${prefix}effective_score > 0
-	)
-	OR ${prefix}committee_approved_at IS NOT NULL
+export const PROVEN_EXPR_JOINED = `(
+	(l.standing_up >= ${primarySlot.minStandingUpvotes} AND l.effective_score > 0)
+	OR l.committee_approved_at IS NOT NULL
 )`
 
-export const PROVEN_EXPR_JOINED = provenExpr("u.reputation", "l.")
-
-export const CONSENSUS_LYRICS_CTE = `WITH consensus_lyrics AS (
-	SELECT id, CASE WHEN effective_score > 0 THEN 1 ELSE -1 END AS consensus
-	FROM lyrics
-	WHERE ABS(effective_score) > 0.5 AND vote_count >= ?
-)`
+export const inConsensus = (prefix = "") =>
+	`(ABS(${prefix}effective_score) > 0.5 AND ${prefix}vote_count >= ${config.reputation.minVotesForConfidence})`

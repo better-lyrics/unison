@@ -124,8 +124,27 @@ export interface FlagReport {
   createdAt: number
 }
 
+export type FlagSource = "reports" | "votes"
+
+export interface VoteCaseDownvoter {
+  voter: CouncilPerson | null
+  keyAgeDays: number
+  standing: boolean
+  votedAt: number
+}
+
+export interface VoteCaseVotes {
+  up: number
+  down: number
+  standingUp: number
+  standingDown: number
+  effectiveScore: number
+  downvoters: VoteCaseDownvoter[]
+}
+
 export interface CouncilFlag {
   id: number
+  source: FlagSource
   lyricsId: number
   videoId: string
   song: string
@@ -136,6 +155,7 @@ export interface CouncilFlag {
   removers: CouncilPerson[]
   keepers: CouncilPerson[]
   conflict: "submitter" | "reporter" | null
+  votes?: VoteCaseVotes
   bookmark: null
 }
 
@@ -145,7 +165,7 @@ export interface FlagsPayload {
 }
 
 export interface FlagVoteResult {
-  status: "open" | "removed" | "kept"
+  status: "open" | "removed" | "kept" | "hidden"
   removals: number
   keeps: number
   needed: number
@@ -174,6 +194,8 @@ export type CouncilEventKind =
   | "metadata_reject"
   | "flag_remove"
   | "flag_keep"
+  | "vote_case_hide"
+  | "vote_case_keep"
   | "vote_strike"
   | "vote_strike_undo"
 

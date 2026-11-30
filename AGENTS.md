@@ -117,6 +117,8 @@ Every concept has one owner. Some of them, so you know the pattern:
 - Reputation: `updateReputations` in `src/db/reputation.ts` is its only writer. XP: the
   `contribution_events` ledger in `src/db/contribution-events.ts`. Tiers and levels:
   `src/utils/tiers.ts`, `src/utils/xp.ts`. Clients read these fields and never recompute them.
+- Voter standing and the early-vote rule: `src/db/standing.ts`. Hides, reputation, consensus XP,
+  report qualification and the primary slot all read it.
 - Ban settlements: `src/db/ban-settlements.ts`, settled by `settleBans` in `src/jobs/score-updater.ts`.
 - Badges: `src/db/badges/`. Committee seals: `src/db/committee.ts`, `src/db/boost.ts`,
   `src/routes/marks.ts`.

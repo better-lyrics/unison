@@ -44,7 +44,7 @@ const DECIDED = `e.kind = ANY(?) AND NOT (${UNDONE_EXPR})`
 const WAIT_SECONDS = `e.created_at - CASE
 	WHEN e.kind IN ('edit_approve', 'edit_reject') THEN (SELECT r.created_at FROM lyric_revisions r WHERE r.id = e.ref_id)
 	WHEN e.kind IN ('metadata_approve', 'metadata_reject') THEN (SELECT p.created_at FROM metadata_proposals p WHERE p.id = e.ref_id)
-	WHEN e.kind IN ('flag_remove', 'flag_keep') THEN (SELECT c.opened_at FROM report_cases c WHERE c.id = e.ref_id)
+	WHEN e.kind IN ('flag_remove', 'flag_keep', 'vote_case_hide', 'vote_case_keep') THEN (SELECT c.opened_at FROM report_cases c WHERE c.id = e.ref_id)
 	ELSE (SELECT l.created_at FROM lyrics l WHERE l.id = e.lyrics_id)
 END`
 

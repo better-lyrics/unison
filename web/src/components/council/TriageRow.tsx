@@ -199,12 +199,21 @@ export function flagRowParts(item: CouncilFlag, needed: number, now: number) {
     sub: [item.artist, item.submitter?.displayName].filter(Boolean).join(" · "),
     meta: (
       <>
-        <span className={tagClass}>
-          {reportGroups(item.reports)
-            .map((group) => group.label)
-            .join(", ")}
-        </span>
-        <span>{plural(item.reports.length, "report", "reports")}</span>
+        {item.votes ? (
+          <>
+            <span className={tagClass}>Downvotes</span>
+            <span>{plural(item.votes.down, "downvote", "downvotes")}</span>
+          </>
+        ) : (
+          <>
+            <span className={tagClass}>
+              {reportGroups(item.reports)
+                .map((group) => group.label)
+                .join(", ")}
+            </span>
+            <span>{plural(item.reports.length, "report", "reports")}</span>
+          </>
+        )}
         <Sep />
         <span>{formatElapsed(now - item.openedAt)}</span>
       </>
@@ -225,7 +234,9 @@ export function editRowParts(edit: EditItem, heldByOther: boolean, now: number) 
       <>
         <span className={cn(tagClass, sentenceCaseTagClass, "shrink-0")}>Rev {edit.revNo}</span>
         {edit.suggestion ? (
-          <span className={cn(tagClass, sentenceCaseTagClass, "shrink-0 bg-council-edit/14 text-council-edit-ink")}>Suggestion</span>
+          <span className={cn(tagClass, sentenceCaseTagClass, "shrink-0 bg-council-edit/14 text-council-edit-ink")}>
+            Suggestion
+          </span>
         ) : null}
         <span className="truncate">{reasonLabel(edit.pendingReason, edit.ownerless)}</span>
         <Sep />

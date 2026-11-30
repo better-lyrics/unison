@@ -1,6 +1,7 @@
 import { config } from "@/config"
 import { recordBanSettlements } from "@/db/ban-settlements"
 import { evictFeedCaches } from "@/db/feed"
+import { lapseUnqualifiedCases, reopenCasesReportedBy } from "@/db/flags"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
@@ -17,12 +18,14 @@ export async function setBanned(env: Env, keyId: string, banned: boolean): Promi
 
 export async function setBannedMany(env: Env, keyIds: string[], banned: boolean): Promise<number> {
 	let count = 0
+	const userIds: number[] = []
 	const lyricsIds = new Set<number>()
 	const { banChunkSize } = config.moderation
 	try {
 		for (let start = 0; start < keyIds.length; start += banChunkSize) {
 			const chunk = await banChunk(env, keyIds.slice(start, start + banChunkSize), banned)
 			count += chunk.users.length
+			userIds.push(...chunk.users.map((u) => u.id))
 			for (const user of chunk.users) await invalidateCacheForAccount(env, user.key_id)
 			const inFlight = await recordBanSettlements(
 				env.DB,
@@ -32,11 +35,13 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 			for (const id of [...chunk.lyricsIds, ...inFlight]) lyricsIds.add(id)
 		}
 	} finally {
-		if (count > 0)
+		if (count > 0) {
+			await recheckReportCases(env, userIds, banned)
 			await finishBan(
 				env,
 				[...lyricsIds].sort((a, b) => a - b)
 			)
+		}
 	}
 	return count
 }
@@ -74,6 +79,15 @@ function banChunk(env: Env, keyIds: string[], banned: boolean) {
 		if (banned) for (const user of users) await withdrawPendingSuggestionsBy(tx, user.id)
 		return { users, lyricsIds }
 	})
+}
+
+async function recheckReportCases(env: Env, userIds: number[], banned: boolean): Promise<void> {
+	try {
+		if (banned) await lapseUnqualifiedCases(env)
+		else await reopenCasesReportedBy(env, userIds)
+	} catch (err) {
+		log.error("ban report case recheck failed", { error: String(err) })
+	}
 }
 
 export async function isBanned(db: D1Compat, userId: number): Promise<boolean> {

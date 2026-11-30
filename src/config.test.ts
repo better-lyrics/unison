@@ -9,11 +9,6 @@ describe("config additions for abuse mitigation", () => {
 	it("exposes reputation.voteWeightFloor", () => {
 		expect(config.reputation.voteWeightFloor).toBe(0.5)
 	})
-
-	it("exposes ranking.primarySlot floor and minVotes", () => {
-		expect(config.ranking.primarySlot.repFloor).toBe(1.0)
-		expect(config.ranking.primarySlot.minVotes).toBe(3)
-	})
 })
 
 describe("config.thresholdAudit", () => {
@@ -26,9 +21,7 @@ describe("config.thresholdAudit", () => {
 	it("defines target/floor/ceil for every audited threshold", () => {
 		const t = config.thresholdAudit.targets
 		expect(t.minVotesForConfidence).toEqual({ targetFraction: 0.25, floor: 2, ceil: 10 })
-		expect(t.primarySlotMinVotes).toEqual({ targetFraction: 0.2, floor: 2, ceil: 10 })
 		expect(t.autoHideMinVotes).toEqual({ targetFraction: 0.15, floor: 2, ceil: 10 })
-		expect(t.autoHideDecisiveMinVotes).toEqual({ targetFraction: 0.5, floor: 2, ceil: 10 })
 		expect(t.reportsThreshold).toEqual({ targetFraction: 0.15, floor: 2, ceil: 10 })
 	})
 })

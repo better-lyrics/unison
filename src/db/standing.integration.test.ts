@@ -1,0 +1,388 @@
+import { config } from "@/config"
+import { setBannedMany } from "@/db/bans"
+import { refreshStanding } from "@/db/standing"
+import { castVote } from "@/db/votes"
+import { prepareStanding, recalculateScore, updateScores } from "@/jobs/score-updater"
+import {
+	type IntegrationDb,
+	describeIntegration,
+	openIntegrationDb,
+	seedCouncilMember,
+	seedUser,
+	wipeRevisionData,
+} from "@/test/integration-harness"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+
+const T0 = 1_790_000_000
+
+describeIntegration("standing (integration)", () => {
+	let db: IntegrationDb
+	let seq = 0
+
+	const user = (): Promise<number> => seedUser(db, `standing-${++seq}`)
+
+	async function lyric(submitterId: number): Promise<number> {
+		const { rows } = await db.pool.query<{ id: number }>(
+			`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format,
+				sync_type, submitter_id)
+			 VALUES ($1, 'Song', 'Artist', 180, 'song', 'artist', 'gz', 'lrc', 'linesync', $2)
+			 RETURNING id`,
+			[`STAND${String(++seq).padStart(6, "0")}`, submitterId]
+		)
+		return rows[0].id
+	}
+
+	const vote = (lyricsId: number, userId: number, value: 1 | -1, at: number) =>
+		db.pool.query(
+			"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at) VALUES ($1, $2, $3, 0, $4, $4)",
+			[lyricsId, userId, value, at]
+		)
+
+	async function confirm(lyricsId: number, value: 1 | -1) {
+		await vote(lyricsId, await seedCouncilMember(db, `council-${++seq}`), value, T0 + 5000)
+		await recalculateScore(db.env, lyricsId)
+	}
+
+	async function consensusOn(
+		lyricsId: number,
+		voters: number[],
+		value: 1 | -1,
+		from = T0,
+		confirmed = true
+	) {
+		for (const [i, voter] of voters.entries()) await vote(lyricsId, voter, value, from + i)
+		await recalculateScore(db.env, lyricsId)
+		if (confirmed) await confirm(lyricsId, value)
+	}
+
+	const hasStanding = async (userId: number): Promise<boolean> =>
+		(await db.pool.query("SELECT standing_at FROM users WHERE id = $1", [userId])).rows[0]
+			.standing_at !== null
+
+	beforeAll(async () => {
+		db = await openIntegrationDb()
+	})
+
+	afterAll(async () => {
+		await wipeRevisionData(db)
+		await db.pool.end()
+	})
+
+	beforeEach(async () => {
+		await wipeRevisionData(db)
+	})
+
+	it("an early voter who agreed across two submitters gains standing, a bandwagon voter does not", async () => {
+		const early = await user()
+		const bandwagon = await user()
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			const crowd = []
+			for (let i = 0; i < config.standing.earlyVoters - 1; i++) crowd.push(await user())
+			await consensusOn(target, [early, ...crowd], 1)
+			await vote(target, bandwagon, 1, T0 + 1000)
+			await recalculateScore(db.env, target)
+		}
+
+		const { flipped } = await refreshStanding(db.env)
+
+		expect(flipped).toContain(early)
+		expect(await hasStanding(early)).toBe(true)
+		expect(await hasStanding(bandwagon)).toBe(false)
+	})
+
+	it("counts a vote cast after consensus as early while it is among the first earlyVoters", async () => {
+		const late = await user()
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [await user(), await user(), await user()], 1)
+			await vote(target, late, 1, T0 + 1000)
+			await recalculateScore(db.env, target)
+		}
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(late)).toBe(true)
+	})
+
+	it("earns nothing by agreeing early with a verdict no standing voter confirmed", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(
+				await lyric(await user()),
+				[voter, await user(), await user()],
+				1,
+				T0,
+				false
+			)
+		}
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
+	it("gains standing once a standing voter later confirms the verdicts it agreed with early", async () => {
+		const voter = await user()
+		const targets = []
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [voter, await user(), await user()], 1, T0, false)
+			targets.push(target)
+		}
+		await refreshStanding(db.env)
+		expect(await hasStanding(voter)).toBe(false)
+
+		for (const target of targets) await confirm(target, 1)
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(true)
+	})
+
+	it("treats a sealed lyric as a confirmed positive verdict", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await vote(target, voter, 1, T0)
+			await db.pool.query("UPDATE lyrics SET committee_approved_at = $2 WHERE id = $1", [
+				target,
+				T0 + 10,
+			])
+		}
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(true)
+	})
+
+	it("grows standing outward from the council in one refresh", async () => {
+		const first = await user()
+		const second = await user()
+		const firstRound = []
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [first, await user(), await user()], 1)
+			firstRound.push(target)
+		}
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [second, await user(), await user()], 1, T0, false)
+			await vote(target, first, 1, T0 + 6000)
+			await recalculateScore(db.env, target)
+		}
+
+		const { passes } = await refreshStanding(db.env)
+
+		expect(await hasStanding(first)).toBe(true)
+		expect(await hasStanding(second)).toBe(true)
+		expect(passes).toBeGreaterThanOrEqual(3)
+	})
+
+	it("regression: fresh keys that create a downvote consensus on low-vote curators earn nothing and hide nothing", async () => {
+		const curators = [await user(), await user()]
+		const targets: number[] = []
+		for (const curator of curators) {
+			for (let i = 0; i < 3; i++) {
+				const target = await lyric(curator)
+				await vote(target, await user(), 1, T0 - 100)
+				await recalculateScore(db.env, target)
+				targets.push(target)
+			}
+		}
+		const keys: number[] = []
+		for (let k = 0; k < 8; k++) keys.push(await user())
+		for (const key of keys) for (const target of targets) await castVote(db.env, target, key, -1)
+
+		await updateScores(db.env)
+		for (const target of targets) await recalculateScore(db.env, target)
+		await updateScores(db.env)
+
+		const { rows } = await db.pool.query(
+			`SELECT
+				(SELECT COUNT(*)::int FROM users WHERE id = ANY($1::int[]) AND standing_at IS NOT NULL) AS standing,
+				(SELECT COUNT(*)::int FROM users WHERE id = ANY($1::int[]) AND reputation > $3) AS raised,
+				(SELECT COUNT(*)::int FROM contribution_events WHERE user_id = ANY($1::int[]) AND kind = 'consensus-vote') AS xp,
+				(SELECT COUNT(*)::int FROM lyrics WHERE id = ANY($2::int[]) AND vote_hidden_since IS NOT NULL) AS hidden,
+				(SELECT COUNT(*)::int FROM report_cases WHERE lyrics_id = ANY($2::int[]) AND source = 'votes' AND status = 'open') AS cases`,
+			[keys, targets, config.reputation.default]
+		)
+		expect(rows[0]).toEqual({ standing: 0, raised: 0, xp: 0, hidden: 0, cases: targets.length })
+	}, 60_000)
+
+	it("judges agreement by the lyric's current verdict, so a ban restores what a downvote burst took", async () => {
+		const honest = await user()
+		const targets = []
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [honest, await user(), await user()], 1)
+			targets.push(target)
+		}
+		await refreshStanding(db.env)
+		expect(await hasStanding(honest)).toBe(true)
+
+		const burst: string[] = []
+		for (let k = 0; k < 20; k++) {
+			const key = `burst-${++seq}`
+			const id = await seedUser(db, key)
+			burst.push(key)
+			for (const target of targets) await vote(target, id, -1, T0 + 9000 + k)
+		}
+		for (const target of targets) await recalculateScore(db.env, target)
+		await refreshStanding(db.env)
+		expect(await hasStanding(honest)).toBe(false)
+
+		await setBannedMany(db.env, burst, true)
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(honest)).toBe(true)
+	})
+
+	it("regression: a standing vote cast before a downvote burst does not confirm the burst", async () => {
+		const member = await seedCouncilMember(db, `council-${++seq}`)
+		const keys = [await user(), await user(), await user()]
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await vote(target, member, -1, T0)
+			for (const [i, key] of keys.entries()) await vote(target, key, -1, T0 + 100 + i)
+			await recalculateScore(db.env, target)
+		}
+
+		await refreshStanding(db.env)
+
+		for (const key of keys) expect(await hasStanding(key)).toBe(false)
+	})
+
+	it("needs the agreeing early votes to span two submitters", async () => {
+		const submitter = await user()
+		const voter = await user()
+		for (let i = 0; i < 3; i++) {
+			await consensusOn(await lyric(submitter), [voter, await user(), await user()], 1)
+		}
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
+	it("disagreeing early votes cancel agreeing ones", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(await lyric(await user()), [voter, await user(), await user()], 1)
+		}
+		const against = await lyric(await user())
+		await vote(against, voter, 1, T0 - 10)
+		await consensusOn(against, [await user(), await user(), await user(), await user()], -1)
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
+	it("only the first earlyVoters counted votes are early", async () => {
+		const late = await user()
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			const firstFive = []
+			for (let i = 0; i < config.standing.earlyVoters; i++) firstFive.push(await user())
+			for (const [i, voter] of firstFive.entries()) await vote(target, voter, 1, T0 + i)
+			await vote(target, late, 1, T0 + 50)
+			await recalculateScore(db.env, target)
+		}
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(late)).toBe(false)
+	})
+
+	it("banned and discounted voters never have standing, council members always do", async () => {
+		const banned = await user()
+		const discounted = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(await lyric(await user()), [banned, discounted, await user()], 1)
+		}
+		await refreshStanding(db.env)
+		expect(await hasStanding(banned)).toBe(true)
+
+		await db.pool.query("UPDATE users SET banned_at = 1 WHERE id = $1", [banned])
+		await db.pool.query("UPDATE users SET votes_discounted_at = 1 WHERE id = $1", [discounted])
+		const member = await user()
+		await db.pool.query("INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')", [
+			member,
+		])
+
+		const { flipped } = await refreshStanding(db.env)
+
+		expect(await hasStanding(banned)).toBe(false)
+		expect(await hasStanding(discounted)).toBe(false)
+		expect(await hasStanding(member)).toBe(true)
+		expect(flipped.sort()).toEqual([banned, discounted, member].sort())
+	})
+
+	it("marks every live lyric a flipped user voted on for a recalc in the same write", async () => {
+		const voter = await user()
+		const targets = []
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await consensusOn(target, [voter, await user(), await user()], 1)
+			targets.push(target)
+		}
+
+		await refreshStanding(db.env)
+
+		const { rows } = await db.pool.query(
+			"SELECT COUNT(*)::int AS n FROM lyrics WHERE id = ANY($1::int[]) AND score_gen <> score_done_gen",
+			[targets]
+		)
+		expect(rows[0].n).toBe(targets.length)
+	})
+
+	it("prepareStanding leaves every flipped lyric recalculated and reputations refreshed", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(await lyric(await user()), [voter, await user(), await user()], 1)
+		}
+
+		await prepareStanding(db.env)
+
+		const dirty = await db.pool.query(
+			"SELECT COUNT(*)::int AS n FROM lyrics WHERE score_gen <> score_done_gen AND deleted_at IS NULL"
+		)
+		expect(dirty.rows[0].n).toBe(0)
+		const rep = await db.pool.query("SELECT reputation FROM users WHERE id = $1", [voter])
+		expect(Number(rep.rows[0].reputation)).toBeGreaterThan(config.reputation.default)
+	})
+
+	it("leaves an unchanged standing alone and reports no flip", async () => {
+		const member = await user()
+		await db.pool.query("INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')", [
+			member,
+		])
+		await refreshStanding(db.env)
+		const before = (await db.pool.query("SELECT standing_at FROM users WHERE id = $1", [member]))
+			.rows[0].standing_at
+
+		expect((await refreshStanding(db.env)).flipped).toEqual([])
+		const after = (await db.pool.query("SELECT standing_at FROM users WHERE id = $1", [member]))
+			.rows[0].standing_at
+		expect(after).toBe(before)
+	})
+
+	it("a flipped vote keeps the time it was first cast", async () => {
+		const target = await lyric(await user())
+		const voter = await user()
+		await castVote(db.env, target, voter, 1)
+		await db.pool.query(
+			"UPDATE votes SET first_cast_at = $3, created_at = $3 WHERE lyrics_id = $1 AND user_id = $2",
+			[target, voter, T0]
+		)
+
+		await castVote(db.env, target, voter, -1)
+
+		const { rows } = await db.pool.query(
+			"SELECT first_cast_at, created_at FROM votes WHERE lyrics_id = $1 AND user_id = $2",
+			[target, voter]
+		)
+		expect(rows[0].first_cast_at).toBe(T0)
+		expect(rows[0].created_at).toBeGreaterThan(T0)
+	})
+})

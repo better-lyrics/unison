@@ -9,14 +9,19 @@ import {
 	revokeConfidenceXp,
 	revokePenaltyXp,
 } from "@/db/contribution-events"
+import { lapseUnqualifiedCases } from "@/db/flags"
 import { invalidateCacheForLyric } from "@/db/lyrics"
 import {
 	COUNTED_VOTE_PREDICATE,
+	HIDE_PENALTY_PREDICATE,
 	LOYAL_ONLY_EXPR_JOINED,
 	NOW_EPOCH,
-	VOTE_HIDE_PREDICATE,
+	VOTE_HIDE_COUNT_RULE,
+	VOTE_HIDE_KEEP_RULE,
 } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
+import { refreshStanding } from "@/db/standing"
+import { syncVoteCase, syncVoteCases } from "@/db/vote-cases"
 import { advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
@@ -28,6 +33,7 @@ interface VoteWithUser {
 	reputation: number
 	avg_vote: number
 	is_self_vote: number
+	standing?: boolean
 }
 
 interface LyricsScoreUpdate {
@@ -79,6 +85,8 @@ export async function recalculateScore(
 	}
 	if (!last) return
 
+	// Outside the pass: the case lock is taken before the lyric row everywhere else.
+	await syncVoteCase(env, lyricsId)
 	await invalidateCacheForLyric(env, lyricsId)
 
 	log.debug("recalculated score", { lyricsId, effective_score: last.update.effective_score })
@@ -114,7 +122,7 @@ async function recalcPass(
 	if (!row) return null
 
 	const votes = await env.DB.prepare(`
-		SELECT v.vote, u.reputation, u.avg_vote, v.is_self_vote
+		SELECT v.vote, u.reputation, u.avg_vote, v.is_self_vote, u.standing_at IS NOT NULL AS standing
 		FROM votes v
 		JOIN users u ON v.user_id = u.id
 		WHERE v.lyrics_id = ? AND ${COUNTED_VOTE_PREDICATE}
@@ -127,6 +135,9 @@ async function recalcPass(
 	const update = calculateScore(lyricsId, voteRows, loyalOnly)
 	const upvotes = voteRows.filter((v) => v.vote === 1).length
 	const downvotes = voteRows.filter((v) => v.vote === -1).length
+	const standing = voteRows.filter((v) => v.standing && !v.is_self_vote)
+	const standingUp = standing.filter((v) => v.vote === 1).length
+	const standingDown = standing.length - standingUp
 
 	await env.DB.prepare(`
 		UPDATE lyrics SET
@@ -138,6 +149,8 @@ async function recalcPass(
 			diversity_bonus = ?,
 			confidence = ?,
 			loyal_only = ?,
+			standing_up = ?,
+			standing_down = ?,
 			score_done_gen = ?::bigint,
 			score_updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER
 		WHERE id = ?
@@ -151,6 +164,8 @@ async function recalcPass(
 			update.diversity_bonus,
 			update.confidence,
 			loyalOnly,
+			standingUp,
+			standingDown,
 			row.gen,
 			update.id
 		)
@@ -165,10 +180,19 @@ async function recalcPass(
 }
 
 export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<void> {
-	const hidden = `COALESCE(${VOTE_HIDE_PREDICATE}, FALSE)`
+	const hidden = `COALESCE(CASE WHEN vote_hidden_since IS NULL
+		THEN ${VOTE_HIDE_COUNT_RULE} AND standing_down >= ${config.moderation.autoHide.minStandingDownvotes}
+		ELSE ${VOTE_HIDE_KEEP_RULE} END, FALSE)`
 	const changed = `deleted_at IS NULL AND (vote_hidden_since IS NULL) = ${hidden}`
 	await env.DB.prepare(
-		`UPDATE lyrics SET vote_hidden_since = CASE WHEN ${hidden} THEN ${NOW_EPOCH} END
+		`UPDATE lyrics SET
+			vote_hidden_since = CASE WHEN ${hidden} THEN CASE
+				WHEN vote_unhidden_at >= ${NOW_EPOCH} - ${config.moderation.autoHide.rehideGraceSec}
+				THEN COALESCE(vote_last_hidden_since, ${NOW_EPOCH})
+				ELSE ${NOW_EPOCH}
+			END END,
+			vote_unhidden_at = CASE WHEN ${hidden} THEN vote_unhidden_at ELSE ${NOW_EPOCH} END,
+			vote_last_hidden_since = CASE WHEN ${hidden} THEN vote_last_hidden_since ELSE vote_hidden_since END
 		FROM (
 			SELECT id FROM lyrics
 			WHERE ${changed} ${lyricsId === undefined ? "" : "AND id = ?"}
@@ -215,6 +239,8 @@ export async function updateScores(
 ): Promise<{ updated: number; awarded: UserBadgeAward[] }> {
 	await syncUserVoteStats(env)
 
+	await applyStanding(env)
+
 	await updateReputations(env)
 
 	await awardConsensusVotes(env).catch((err) =>
@@ -234,7 +260,7 @@ export async function updateScores(
 		WHERE v.created_at > (EXTRACT(EPOCH FROM NOW())::INTEGER - 21600)
 			AND l.deleted_at IS NULL
 		UNION
-		SELECT id FROM lyrics WHERE score_gen <> score_done_gen AND deleted_at IS NULL
+		${DIRTY_LYRICS}
 	`).all<{ lyrics_id: number }>()
 
 	const staleIds = (staleLyrics.results || []).map((r) => r.lyrics_id)
@@ -248,6 +274,9 @@ export async function updateScores(
 	log.debug("safety-net recalculated stale scores", { count: updated })
 
 	await syncVoteHiddenSince(env)
+
+	const voteCases = await syncVoteCases(env)
+	if (voteCases.opened + voteCases.lapsed > 0) log.info("synced vote cases", voteCases)
 
 	await applyAutoHidePenalty(env)
 
@@ -313,65 +342,62 @@ export async function recomputeAllScores(env: Env): Promise<{ updated: number }>
 	return { updated }
 }
 
-async function applyAutoHidePenalty(env: Env): Promise<void> {
-	const penalized = new Set<number>()
-	const flippedIds: number[] = []
+const DIRTY_LYRICS =
+	"SELECT id FROM lyrics WHERE score_gen <> score_done_gen AND deleted_at IS NULL"
 
-	await env.DB.transaction(async (tx) => {
-		const flipped = await tx
-			.prepare(
-				`UPDATE lyrics SET reputation_penalized = TRUE
-				WHERE ${VOTE_HIDE_PREDICATE}
-					AND deleted_at IS NULL
-					AND reputation_penalized = FALSE
-					AND submitter_id IS NOT NULL
-				RETURNING id, submitter_id`
-			)
-			.all<{ id: number; submitter_id: number }>()
-
-		const rows = flipped.results || []
-		if (rows.length === 0) return
-
-		for (const r of rows) {
-			penalized.add(r.submitter_id)
-			flippedIds.push(r.id)
-			await awardPenaltyXp({ ...env, DB: tx }, r.submitter_id, r.id)
-		}
-
-		await updateReputations({ ...env, DB: tx }, [...penalized])
-	})
-
-	if (flippedIds.length === 0) return
-
-	log.info("applied auto-hide reputation penalty", {
-		affected_submitters: penalized.size,
-		affected_rows: flippedIds.length,
-		lyrics_ids: flippedIds.slice(0, 10),
-	})
+async function applyStanding(env: Env): Promise<void> {
+	const { flipped, passes } = await refreshStanding(env)
+	if (flipped.length > 0) log.info("standing changed", { users: flipped.length, passes })
+	await lapseUnqualifiedCases(env).catch((err) =>
+		log.error("report case lapse failed", { error: String(err) })
+	)
 }
 
-export async function liftAutoHidePenalty(env: Env, lyricsIds: number[]): Promise<number[]> {
-	if (lyricsIds.length === 0) return []
-	return env.DB.transaction(async (tx) => {
+export async function prepareStanding(env: Env): Promise<void> {
+	await applyStanding(env)
+	const dirty = await env.DB.prepare(`${DIRTY_LYRICS} ORDER BY id`).all<{ id: number }>()
+	for (const { id } of dirty.results) await recalculateScore(env, Number(id))
+	await syncVoteHiddenSince(env)
+	await updateReputations(env)
+}
+
+async function applyAutoHidePenalty(env: Env): Promise<void> {
+	const changed = await env.DB.transaction(async (tx) => {
+		const due = await tx
+			.prepare(
+				`SELECT l.id, l.submitter_id FROM lyrics l
+				WHERE l.submitter_id IS NOT NULL AND ${HIDE_PENALTY_PREDICATE}
+					AND NOT EXISTS (SELECT 1 FROM contribution_events ce
+						WHERE ce.kind = 'penalized' AND ce.ref_type = 'lyric' AND ce.ref_id = l.id)`
+			)
+			.all<{ id: number; submitter_id: number }>()
+		for (const r of due.results) await awardPenaltyXp({ ...env, DB: tx }, r.submitter_id, r.id)
+
 		const lifted = await tx
 			.prepare(
-				`UPDATE lyrics SET reputation_penalized = FALSE
-				WHERE id = ANY(?::int[]) AND reputation_penalized
-				RETURNING id, submitter_id`
+				`SELECT l.id, l.submitter_id FROM contribution_events ce
+				JOIN lyrics l ON l.id = ce.ref_id
+				WHERE ce.kind = 'penalized' AND ce.ref_type = 'lyric'
+					AND NOT l.reputation_penalized AND NOT ${HIDE_PENALTY_PREDICATE}`
 			)
-			.bind(lyricsIds)
 			.all<{ id: number; submitter_id: number | null }>()
-		const rows = lifted.results || []
 		await revokePenaltyXp(
 			{ ...env, DB: tx },
-			rows.map((r) => r.id)
+			lifted.results.map((r) => r.id)
 		)
+
 		const submitters = [
-			...new Set(rows.flatMap((r) => (r.submitter_id === null ? [] : [r.submitter_id]))),
+			...new Set(
+				[...due.results, ...lifted.results].flatMap((r) =>
+					r.submitter_id === null ? [] : [r.submitter_id]
+				)
+			),
 		]
 		await updateReputations({ ...env, DB: tx }, submitters)
-		return submitters
+		return { due: due.results.length, lifted: lifted.results.length, submitters: submitters.length }
 	})
+
+	if (changed.due + changed.lifted > 0) log.info("synced vote-hide penalties", changed)
 }
 
 export function calculateScore(

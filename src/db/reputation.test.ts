@@ -1,6 +1,11 @@
 import { config } from "@/config"
-import { COUNTED_VOTER_PREDICATE, RIVAL_DOWNVOTE_EXPR } from "@/db/predicates"
+import {
+	COUNTED_VOTER_PREDICATE,
+	HIDE_PENALTY_PREDICATE,
+	RIVAL_DOWNVOTE_EXPR,
+} from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
+import { confirmedEarlyVotesSql } from "@/db/standing"
 import { isReputationRefresh, refreshParams } from "@/test/reputation-refresh"
 import type { Env } from "@/types"
 import { describe, expect, it } from "vitest"
@@ -35,8 +40,7 @@ describe("updateReputations", () => {
 		const { env, calls } = createMockEnv()
 		await updateReputations(env)
 		const sql = calls[0].sql
-		expect(sql).toMatch(/WITH\s+consensus_lyrics\s+AS/i)
-		expect(sql).toMatch(/JOIN\s+consensus_lyrics/i)
+		expect(sql).toContain(confirmedEarlyVotesSql())
 		expect(sql).toMatch(/UPDATE\s+users/i)
 		expect(sql).toMatch(/GREATEST\(.+LEAST\(/i)
 	})
@@ -45,7 +49,6 @@ describe("updateReputations", () => {
 		const { env, calls } = createMockEnv()
 		await updateReputations(env)
 		expect(calls[0].params).toEqual([
-			config.reputation.minVotesForConfidence,
 			config.reputation.min,
 			config.reputation.max,
 			config.reputation.default,
@@ -58,7 +61,7 @@ describe("updateReputations", () => {
 	it("counts penalised lyrics, live repeat strikes and only counted voters", async () => {
 		const { env, calls } = createMockEnv()
 		await updateReputations(env)
-		expect(calls[0].sql).toMatch(/WHERE reputation_penalized AND submitter_id IS NOT NULL/)
+		expect(calls[0].sql).toContain(`(reputation_penalized OR ${HIDE_PENALTY_PREDICATE})`)
 		expect(calls[0].sql).toMatch(/WHERE repeat AND undone_at IS NULL/)
 		expect(calls[0].sql).toContain(COUNTED_VOTER_PREDICATE)
 	})
@@ -74,7 +77,7 @@ describe("updateReputations", () => {
 			const { env, calls } = createMockEnv()
 			await updateReputations(env, [7, 9])
 			expect(isReputationRefresh(calls[0].sql)).toBe(true)
-			expect(calls[0].sql.match(/= ANY\(\?::int\[\]\)/g)).toHaveLength(4)
+			expect(calls[0].sql.match(/= ANY\(\?::int\[\]\)/g)).toHaveLength(5)
 			expect(calls[0].params).toEqual(refreshParams([7, 9]))
 		})
 	})
@@ -95,7 +98,9 @@ describe("updateReputations", () => {
 		it("regression: does not filter deleted lyrics", async () => {
 			const { env, calls } = createMockEnv()
 			await updateReputations(env)
-			expect(calls[0].sql.replace(RIVAL_DOWNVOTE_EXPR, "")).not.toMatch(/deleted_at/i)
+			expect(
+				calls[0].sql.replaceAll(RIVAL_DOWNVOTE_EXPR, "").replace(HIDE_PENALTY_PREDICATE, "")
+			).not.toMatch(/deleted_at/i)
 		})
 	})
 

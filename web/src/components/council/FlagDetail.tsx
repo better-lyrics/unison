@@ -103,7 +103,7 @@ function ReportEntry({ report, now }: { report: FlagReport; now: number }) {
   return <PersonCard person={report.reporter} sub={sub} />
 }
 
-function Voters({ title, people, meKeyId }: { title: string; people: CouncilPerson[]; meKeyId: string }) {
+export function Voters({ title, people, meKeyId }: { title: string; people: CouncilPerson[]; meKeyId: string }) {
   if (people.length === 0) return null
   return (
     <div>

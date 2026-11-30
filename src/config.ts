@@ -163,15 +163,15 @@ export const config = {
 			minVotes: 3,
 			downvoteRatio: 0.8,
 			maxEffectiveScore: -0.5,
-			decisiveMinVotes: 2,
-			decisiveMinAgeDays: 3,
+			minStandingDownvotes: 2,
+			penaltyAfterSec: 24 * 3600,
+			rehideGraceSec: 24 * 3600,
 			reputationPenalty: 0.2,
 		},
 		reportHide: {
 			threshold: 3,
 			reasons: ["spam", "wrong_song", "offensive"] as const,
-			minReporterReputation: 1.0,
-			minReporterVotes: 5,
+			perDay: 5,
 		},
 	},
 
@@ -232,6 +232,13 @@ export const config = {
 		voteWeightFloor: 0.5,
 	},
 
+	standing: {
+		earlyVoters: 5,
+		minNet: 2,
+		minConfirmers: 1,
+		maxRefreshPasses: 10,
+	},
+
 	recalc: {
 		maxPasses: 50,
 		voteWaitMs: 1500,
@@ -262,8 +269,7 @@ export const config = {
 			plain: 0.7,
 		},
 		primarySlot: {
-			repFloor: 1.0,
-			minVotes: 3,
+			minStandingUpvotes: 1,
 		},
 	},
 
@@ -342,9 +348,7 @@ export const config = {
 		driftTolerance: 0.1,
 		targets: {
 			minVotesForConfidence: { targetFraction: 0.25, floor: 2, ceil: 10 },
-			primarySlotMinVotes: { targetFraction: 0.2, floor: 2, ceil: 10 },
 			autoHideMinVotes: { targetFraction: 0.15, floor: 2, ceil: 10 },
-			autoHideDecisiveMinVotes: { targetFraction: 0.5, floor: 2, ceil: 10 },
 			reportsThreshold: { targetFraction: 0.15, floor: 2, ceil: 10 },
 		},
 	},
@@ -366,6 +370,7 @@ export const config = {
 
 	cache: {
 		ttlSeconds: 604800, // 1 week
+		bulkEvict: { batch: 50, gapMs: 100 },
 	},
 
 	http: {
@@ -504,6 +509,7 @@ export const config = {
 		flagsCacheTtlSec: 7 * 24 * 60 * 60,
 		metadataApprovals: 3,
 		reportFlags: { removals: 3, historySec: 24 * 60 * 60 },
+		voteCases: { downvoterLimit: 50 },
 	},
 
 	exam: {

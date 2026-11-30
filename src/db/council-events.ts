@@ -23,6 +23,8 @@ export type CouncilEventKind =
 	| "flag_keep"
 	| "vote_strike"
 	| "vote_strike_undo"
+	| "vote_case_hide"
+	| "vote_case_keep"
 
 export type CouncilSource = "web" | "discord" | "admin" | "system"
 
@@ -35,6 +37,8 @@ export const DECISION_KINDS: CouncilEventKind[] = [
 	"metadata_reject",
 	"flag_remove",
 	"flag_keep",
+	"vote_case_hide",
+	"vote_case_keep",
 ]
 
 export const EDIT_DECISION_KINDS: CouncilEventKind[] = [
@@ -44,7 +48,12 @@ export const EDIT_DECISION_KINDS: CouncilEventKind[] = [
 	"metadata_reject",
 ]
 
-export const FLAG_DECISION_KINDS: CouncilEventKind[] = ["flag_remove", "flag_keep"]
+export const FLAG_DECISION_KINDS: CouncilEventKind[] = [
+	"flag_remove",
+	"flag_keep",
+	"vote_case_hide",
+	"vote_case_keep",
+]
 
 const REJECTION_UNDONE = "r.revoked_at IS NOT NULL AND r.revoke_reason IS DISTINCT FROM 'edited'"
 
