@@ -1,3 +1,4 @@
+import { revokeConfidenceXp } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
@@ -34,17 +35,34 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 	})
 	if (users.length === 0) return 0
 
+	const userIds = users.map((u) => u.id)
 	const voted = await env.DB.prepare(
-		"SELECT DISTINCT lyrics_id FROM votes WHERE user_id = ANY(?::int[]) ORDER BY lyrics_id"
+		`SELECT DISTINCT v.lyrics_id, l.submitter_id FROM votes v
+		JOIN lyrics l ON l.id = v.lyrics_id
+		WHERE v.user_id = ANY(?::int[]) AND l.deleted_at IS NULL ORDER BY v.lyrics_id`
 	)
-		.bind(users.map((u) => u.id))
-		.all<{ lyrics_id: number }>()
+		.bind(userIds)
+		.all<{ lyrics_id: number; submitter_id: number | null }>()
 	for (const { lyrics_id } of voted.results) await recalculateScore(env, lyrics_id)
+	if (banned) await revokeDroppedConfidenceXp(env, voted.results, new Set(userIds))
 
 	for (const user of users) await invalidateCacheForAccount(env, user.key_id)
 	await evictFeedCaches(env)
 	await invalidateCuratorLeaderboardCache(env)
 	return users.length
+}
+
+async function revokeDroppedConfidenceXp(
+	env: Env,
+	lyrics: { lyrics_id: number; submitter_id: number | null }[],
+	bannedIds: Set<number>
+): Promise<void> {
+	const bySubmitter = new Map<number, number[]>()
+	for (const { lyrics_id, submitter_id } of lyrics) {
+		if (submitter_id === null || bannedIds.has(submitter_id)) continue
+		bySubmitter.set(submitter_id, [...(bySubmitter.get(submitter_id) ?? []), lyrics_id])
+	}
+	for (const [submitterId, ids] of bySubmitter) await revokeConfidenceXp(env, submitterId, ids)
 }
 
 export async function isBanned(db: D1Compat, userId: number): Promise<boolean> {

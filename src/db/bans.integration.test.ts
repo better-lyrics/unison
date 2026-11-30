@@ -208,6 +208,30 @@ describeIntegration("shadowban (integration)", () => {
 			expect(row.rows[0].vote_count).toBe(1)
 		})
 
+		it("revokes confidence xp a third party earned through the banned votes, and unban restores it", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const lyric = await submit(other)
+			await castVote(db.env, lyric, banned, 1)
+			await castVote(db.env, lyric, await seedUser("voter-a"), 1)
+			await castVote(db.env, lyric, await seedUser("voter-b"), 1)
+			await recalculateScore(db.env, lyric)
+			const confidenceXp = async () =>
+				(
+					await db.pool.query(
+						"SELECT kind FROM contribution_events WHERE user_id = $1 AND kind = 'reached-medium'",
+						[other]
+					)
+				).rowCount
+			expect(await confidenceXp()).toBe(1)
+
+			await setBanned(db.env, BANNED_KEY, true)
+			expect(await confidenceXp()).toBe(0)
+
+			await setBanned(db.env, BANNED_KEY, false)
+			expect(await confidenceXp()).toBe(1)
+		})
+
 		it("accepts a banned user's vote without recording it", async () => {
 			const banned = await seedUser(BANNED_KEY)
 			const other = await seedUser(OTHER_KEY)
