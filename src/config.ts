@@ -250,7 +250,7 @@ export const config = {
 			plain: 0.7,
 		},
 		primarySlot: {
-			minStandingUpvotes: 2,
+			minStandingUpvotes: 1,
 		},
 	},
 
