@@ -232,6 +232,33 @@ describeIntegration("shadowban (integration)", () => {
 			expect(await confidenceXp()).toBe(1)
 		})
 
+		it("regression: keeps confidence xp on a lyric that was already low before the ban", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const lyric = await submit(other)
+			for (const key of ["voter-a", "voter-b", "voter-c"]) {
+				await castVote(db.env, lyric, await seedUser(key), 1)
+			}
+			for (const key of ["voter-d", "voter-e", "voter-f"]) {
+				await castVote(db.env, lyric, await seedUser(key), -1)
+			}
+			await castVote(db.env, lyric, banned, -1)
+			const confidence = await db.pool.query("SELECT confidence FROM lyrics WHERE id = $1", [lyric])
+			expect(confidence.rows[0].confidence).toBe("low")
+			const confidenceXp = async () =>
+				(
+					await db.pool.query(
+						"SELECT 1 FROM contribution_events WHERE user_id = $1 AND kind = 'reached-medium'",
+						[other]
+					)
+				).rowCount
+			expect(await confidenceXp()).toBe(1)
+
+			await setBanned(db.env, BANNED_KEY, true)
+
+			expect(await confidenceXp()).toBe(1)
+		})
+
 		it("accepts a banned user's vote without recording it", async () => {
 			const banned = await seedUser(BANNED_KEY)
 			const other = await seedUser(OTHER_KEY)

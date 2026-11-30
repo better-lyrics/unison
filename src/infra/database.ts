@@ -135,6 +135,14 @@ export async function advisoryXactLock(tx: D1Compat, key: string): Promise<void>
 	await tx.prepare("SELECT pg_advisory_xact_lock(hashtext(?))").bind(key).run()
 }
 
+export async function advisoryXactLockIds(
+	tx: D1Compat,
+	namespace: number,
+	id: number
+): Promise<void> {
+	await tx.prepare("SELECT pg_advisory_xact_lock(?::int, ?::int)").bind(namespace, id).run()
+}
+
 export async function tryAdvisoryXactLock(
 	tx: D1Compat,
 	namespace: number,

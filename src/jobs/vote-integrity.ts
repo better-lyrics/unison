@@ -1,4 +1,4 @@
-import { revokeConfidenceXp } from "@/db/contribution-events"
+import { revokeConfidenceXpForLyrics } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForSubmitter } from "@/db/lyrics"
@@ -92,26 +92,19 @@ export async function backfillRivalStrikes(
 }
 
 async function sweepLoyalLyrics(env: Env): Promise<number> {
-	const bySubmitter = new Map<number, number[]>()
-	let swept = 0
+	const recalculated: { lyricsId: number; submitterId: number | null }[] = []
 	for (const lyric of await staleLoyalLyrics(env)) {
 		try {
 			await recalculateScore(env, lyric.id)
-			swept++
-			if (lyric.submitterId === null) continue
-			bySubmitter.set(lyric.submitterId, [...(bySubmitter.get(lyric.submitterId) ?? []), lyric.id])
+			recalculated.push({ lyricsId: lyric.id, submitterId: lyric.submitterId })
 		} catch (err) {
 			log.error("loyal sweep recalculation failed", { lyricsId: lyric.id, error: String(err) })
 		}
 	}
-	for (const [submitterId, ids] of bySubmitter) {
-		try {
-			await revokeConfidenceXp(env, submitterId, ids)
-		} catch (err) {
-			log.error("loyal sweep xp revoke failed", { submitterId, error: String(err) })
-		}
-	}
-	return swept
+	await revokeConfidenceXpForLyrics(env, recalculated).catch((err) =>
+		log.error("loyal sweep xp revoke failed", { error: String(err) })
+	)
+	return recalculated.length
 }
 
 async function settleStrike(env: Env, strike: UnsettledStrike, now: number): Promise<void> {

@@ -15,7 +15,7 @@ import {
 	VOTE_HIDE_PREDICATE,
 } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
-import { tryAdvisoryXactLock } from "@/infra/database"
+import { advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
 
@@ -45,7 +45,11 @@ interface RecalcPass {
 	update: LyricsScoreUpdate
 }
 
-export async function recalculateScore(env: Env, lyricsId: number): Promise<void> {
+export async function recalculateScore(
+	env: Env,
+	lyricsId: number,
+	opts: { waitForLock?: boolean } = {}
+): Promise<void> {
 	const marked = await env.DB.prepare(
 		"UPDATE lyrics SET score_dirty = TRUE WHERE id = ? AND deleted_at IS NULL RETURNING id"
 	)
@@ -55,7 +59,9 @@ export async function recalculateScore(env: Env, lyricsId: number): Promise<void
 
 	let last: RecalcPass | null = null
 	for (let pass = 0; pass < MAX_RECALC_PASSES; pass++) {
-		const result = await env.DB.transaction((tx) => recalcPass({ ...env, DB: tx }, lyricsId))
+		const result = await env.DB.transaction((tx) =>
+			recalcPass({ ...env, DB: tx }, lyricsId, opts.waitForLock === true)
+		)
 		if (result === "locked" || result === null) break
 		last = result
 		const dirty = await env.DB.prepare("SELECT score_dirty FROM lyrics WHERE id = ?")
@@ -75,8 +81,13 @@ export async function recalculateScore(env: Env, lyricsId: number): Promise<void
 	log.debug("recalculated score", { lyricsId, effective_score: last.update.effective_score })
 }
 
-async function recalcPass(env: Env, lyricsId: number): Promise<RecalcPass | "locked" | null> {
-	if (!(await tryAdvisoryXactLock(env.DB, SCORE_LOCK_NAMESPACE, lyricsId))) return "locked"
+async function recalcPass(
+	env: Env,
+	lyricsId: number,
+	waitForLock: boolean
+): Promise<RecalcPass | "locked" | null> {
+	if (waitForLock) await advisoryXactLockIds(env.DB, SCORE_LOCK_NAMESPACE, lyricsId)
+	else if (!(await tryAdvisoryXactLock(env.DB, SCORE_LOCK_NAMESPACE, lyricsId))) return "locked"
 
 	const row = await env.DB.prepare(
 		`UPDATE lyrics l SET score_dirty = FALSE WHERE l.id = ? AND l.deleted_at IS NULL

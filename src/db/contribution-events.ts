@@ -75,6 +75,21 @@ export async function revokeConfidenceXp(
 	return row?.xp ?? 0
 }
 
+export async function revokeConfidenceXpForLyrics(
+	env: Env,
+	lyrics: { lyricsId: number; submitterId: number | null }[]
+): Promise<number> {
+	const bySubmitter = new Map<number, number[]>()
+	for (const { lyricsId, submitterId } of lyrics) {
+		if (submitterId === null) continue
+		bySubmitter.set(submitterId, [...(bySubmitter.get(submitterId) ?? []), lyricsId])
+	}
+	let xp = 0
+	for (const [submitterId, ids] of bySubmitter)
+		xp += await revokeConfidenceXp(env, submitterId, ids)
+	return xp
+}
+
 export async function awardRequestFilledXp(
 	env: Env,
 	fillerId: number,

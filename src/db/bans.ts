@@ -1,11 +1,11 @@
-import { revokeConfidenceXp } from "@/db/contribution-events"
+import { revokeConfidenceXpForLyrics } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
 import type { D1Compat } from "@/infra/database"
 import { recalculateScore } from "@/jobs/score-updater"
-import type { Env } from "@/types"
+import type { Confidence, Env } from "@/types"
 
 export async function setBanned(env: Env, keyId: string, banned: boolean): Promise<boolean> {
 	return (await setBannedMany(env, [keyId], banned)) > 0
@@ -37,13 +37,15 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 
 	const userIds = users.map((u) => u.id)
 	const voted = await env.DB.prepare(
-		`SELECT DISTINCT v.lyrics_id, l.submitter_id FROM votes v
+		`SELECT DISTINCT v.lyrics_id, l.submitter_id, l.confidence FROM votes v
 		JOIN lyrics l ON l.id = v.lyrics_id
 		WHERE v.user_id = ANY(?::int[]) AND l.deleted_at IS NULL ORDER BY v.lyrics_id`
 	)
 		.bind(userIds)
-		.all<{ lyrics_id: number; submitter_id: number | null }>()
-	for (const { lyrics_id } of voted.results) await recalculateScore(env, lyrics_id)
+		.all<{ lyrics_id: number; submitter_id: number | null; confidence: Confidence }>()
+	for (const { lyrics_id } of voted.results) {
+		await recalculateScore(env, lyrics_id, { waitForLock: true })
+	}
 	if (banned) await revokeDroppedConfidenceXp(env, voted.results, new Set(userIds))
 
 	for (const user of users) await invalidateCacheForAccount(env, user.key_id)
@@ -52,17 +54,27 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 	return users.length
 }
 
+const CONFIDENCE_RANK: Record<Confidence, number> = { low: 0, medium: 1, high: 2 }
+
 async function revokeDroppedConfidenceXp(
 	env: Env,
-	lyrics: { lyrics_id: number; submitter_id: number | null }[],
+	before: { lyrics_id: number; submitter_id: number | null; confidence: Confidence }[],
 	bannedIds: Set<number>
 ): Promise<void> {
-	const bySubmitter = new Map<number, number[]>()
-	for (const { lyrics_id, submitter_id } of lyrics) {
-		if (submitter_id === null || bannedIds.has(submitter_id)) continue
-		bySubmitter.set(submitter_id, [...(bySubmitter.get(submitter_id) ?? []), lyrics_id])
-	}
-	for (const [submitterId, ids] of bySubmitter) await revokeConfidenceXp(env, submitterId, ids)
+	const thirdParty = before.filter((l) => l.submitter_id !== null && !bannedIds.has(l.submitter_id))
+	if (thirdParty.length === 0) return
+	const after = await env.DB.prepare("SELECT id, confidence FROM lyrics WHERE id = ANY(?::int[])")
+		.bind(thirdParty.map((l) => l.lyrics_id))
+		.all<{ id: number; confidence: Confidence }>()
+	const now = new Map(after.results.map((r) => [r.id, r.confidence]))
+	const dropped = thirdParty.filter((l) => {
+		const current = now.get(l.lyrics_id)
+		return current !== undefined && CONFIDENCE_RANK[current] < CONFIDENCE_RANK[l.confidence]
+	})
+	await revokeConfidenceXpForLyrics(
+		env,
+		dropped.map((l) => ({ lyricsId: l.lyrics_id, submitterId: l.submitter_id }))
+	)
 }
 
 export async function isBanned(db: D1Compat, userId: number): Promise<boolean> {
