@@ -346,6 +346,31 @@ describeIntegration("standing (integration)", () => {
 		expect(flipped.sort()).toEqual([banned, discounted, member].sort())
 	})
 
+	it("a key in an open clique case has no standing until the case is undone", async () => {
+		const farmed = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(await lyric(await user()), [farmed, await user(), await user()], 1)
+		}
+		await refreshStanding(db.env)
+		expect(await hasStanding(farmed)).toBe(true)
+		const { rows } = await db.pool.query<{ id: number }>(
+			`INSERT INTO vote_strikes (submitter_id, kind, key_count, vote_count, repeat, backfill)
+			VALUES ($1, 'clique', 0, 0, FALSE, FALSE) RETURNING id`,
+			[farmed]
+		)
+		await db.pool.query("INSERT INTO vote_strike_holds (strike_id, user_id) VALUES ($1, $2)", [
+			rows[0].id,
+			farmed,
+		])
+
+		await refreshStanding(db.env)
+		expect(await hasStanding(farmed)).toBe(false)
+
+		await db.pool.query("UPDATE vote_strikes SET undone_at = 1 WHERE id = $1", [rows[0].id])
+		await refreshStanding(db.env)
+		expect(await hasStanding(farmed)).toBe(true)
+	})
+
 	it("marks every live lyric a flipped user voted on for a recalc in the same write", async () => {
 		const voter = await user()
 		const targets = []

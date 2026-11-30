@@ -2,8 +2,10 @@ import { eventSubject } from "@/components/council/EventSentence"
 import { fetchUserByHandle, isNotFound } from "@/lib/api"
 import { clearStoredSession } from "@/lib/auth"
 import { AUTHED_FETCH_ERRORS, AuthedFetchError } from "@/lib/authedFetch"
+import { isStrikeEvent } from "@/lib/council-activity"
 import {
   addCouncilMember,
+  banHeldVoters,
   createBookmark,
   decideApplicant,
   decideEdit,
@@ -153,7 +155,7 @@ export function useUndoDecision() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (event: CouncilEvent) => {
-      if (event.kind === "vote_strike") {
+      if (isStrikeEvent(event)) {
         if (event.refId === null) throw new Error(AUTHED_FETCH_ERRORS.REQUEST_FAILED)
         return undoVoteStrike(event.refId)
       }
@@ -163,7 +165,7 @@ export function useUndoDecision() {
       return undoRejectLyric(event.lyric.id, event.refId)
     },
     onSuccess: (_, event) => {
-      if (event.kind === "vote_strike") {
+      if (isStrikeEvent(event)) {
         pushToast({ kind: "info", group: DECISION_TOAST, message: `Restored the votes for ${eventSubject(event)}` })
         return
       }
@@ -173,6 +175,21 @@ export function useUndoDecision() {
     onError: (error) => councilErrorToast(error, "undo the decision"),
     onSettled: (_, __, event) =>
       refreshCouncil(client, event.lyric ? { lyricsId: event.lyric.id, videoId: event.lyric.videoId } : undefined),
+  })
+}
+
+export function useBanHeldVoters() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (event: CouncilEvent) => {
+      if (event.refId === null) throw new Error(AUTHED_FETCH_ERRORS.REQUEST_FAILED)
+      return banHeldVoters(event.refId)
+    },
+    onSuccess: (_, event) => {
+      pushToast({ kind: "info", group: DECISION_TOAST, message: `Banned the held keys around ${eventSubject(event)}` })
+    },
+    onError: (error) => councilErrorToast(error, "ban the held keys"),
+    onSettled: () => refreshCouncil(client),
   })
 }
 

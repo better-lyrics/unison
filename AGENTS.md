@@ -124,6 +124,9 @@ Every concept has one owner. Some of them, so you know the pattern:
   `voteBudget.freshKeyHoldSec` until that age, and spreads downvotes so no 24h counts more than
   `voteBudget.down` (`votes.counts_at`, `vote_budget_ledger`); council members are exempt.
   `resyncVoteCounts` recalculates lyrics once their held votes count.
+- Vote cohorts and cliques: `runCohortDetector` and `runCliquePass` in `src/jobs/vote-integrity.ts`
+  (reads in `src/db/vote-cohorts.ts`, rules in `src/utils/vote-cohort.ts`, strikes and holds written
+  only by `src/db/vote-strikes.ts`).
 - Badges: `src/db/badges/`. Committee seals: `src/db/committee.ts`, `src/db/boost.ts`,
   `src/routes/marks.ts`.
 - Lyric content and revisions: `src/db/lyric-revisions.ts`, `src/services/lyric-revisions.ts`.

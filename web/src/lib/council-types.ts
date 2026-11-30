@@ -198,6 +198,9 @@ export type CouncilEventKind =
   | "vote_case_keep"
   | "vote_strike"
   | "vote_strike_undo"
+  | "vote_cohort"
+  | "vote_clique"
+  | "vote_held_ban"
 
 export type CouncilSource = "web" | "discord" | "admin" | "system"
 
