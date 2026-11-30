@@ -592,6 +592,15 @@ export async function runMigration(
 					.run()
 			}
 
+			await tx
+				.prepare(
+					`INSERT INTO vote_strike_holds (strike_id, user_id)
+					SELECT strike_id, ? FROM vote_strike_holds WHERE user_id = ?
+					ON CONFLICT DO NOTHING`
+				)
+				.bind(oldId, newId)
+				.run()
+			await tx.prepare("DELETE FROM vote_strike_holds WHERE user_id = ?").bind(newId).run()
 			await tx.prepare("DELETE FROM users WHERE id = ?").bind(newId).run()
 		}
 		await tx.prepare("UPDATE users SET key_id = ? WHERE id = ?").bind(newKey, oldId).run()

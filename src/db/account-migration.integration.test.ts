@@ -61,7 +61,10 @@ describeIntegration("account migration (integration)", () => {
 		await pool.query("DELETE FROM discord_links")
 		await wipeCouncilTables(pool)
 		await pool.query("DELETE FROM exam_session WHERE key_id = $1", ["c".repeat(64)])
-		await pool.query("UPDATE users SET vote_strike_id = NULL WHERE vote_strike_id IS NOT NULL")
+		await pool.query(
+			"UPDATE users SET vote_strike_id = NULL, ban_cohort_id = NULL WHERE vote_strike_id IS NOT NULL OR ban_cohort_id IS NOT NULL"
+		)
+		await pool.query("DELETE FROM vote_strike_holds")
 		await pool.query("DELETE FROM vote_strikes")
 		await pool.query("DELETE FROM users")
 		await pool.query("DELETE FROM public_keys")
