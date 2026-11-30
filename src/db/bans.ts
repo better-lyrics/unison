@@ -1,10 +1,11 @@
 import { config } from "@/config"
-import { recordBanSettlements, settleBans } from "@/db/ban-settlements"
+import { recordBanSettlements } from "@/db/ban-settlements"
 import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
 import type { D1Compat } from "@/infra/database"
+import { settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 
 export async function setBanned(env: Env, keyId: string, banned: boolean): Promise<boolean> {
@@ -20,7 +21,12 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 			const chunk = await banChunk(env, keyIds.slice(start, start + banChunkSize), banned)
 			count += chunk.users.length
 			for (const user of chunk.users) await invalidateCacheForAccount(env, user.key_id)
-			for (const id of chunk.lyricsIds) lyricsIds.add(id)
+			const inFlight = await recordBanSettlements(
+				env.DB,
+				chunk.users.map((u) => u.id),
+				{ uncoveredOnly: true }
+			)
+			for (const id of [...chunk.lyricsIds, ...inFlight]) lyricsIds.add(id)
 		}
 	} finally {
 		if (count > 0) {

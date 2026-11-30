@@ -25,7 +25,7 @@ import { backfillXp } from "@/jobs/backfill-xp"
 import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
 import { runDumpJob } from "@/jobs/dump"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
-import { syncVoteHiddenSince, updateScores } from "@/jobs/score-updater"
+import { settleBans, syncVoteHiddenSince, updateScores } from "@/jobs/score-updater"
 import { auditThresholds } from "@/jobs/threshold-audit"
 import {
 	backfillRivalStrikes,
@@ -297,6 +297,12 @@ backfillArtworkFallbacks(env)
 syncVoteHiddenSince(env).catch((err) =>
 	log.error("vote hidden backfill failed", { error: (err as Error).message })
 )
+
+settleBans(env)
+	.then((settled) => {
+		if (settled > 0) log.info("ban settlement backfill complete", { settled })
+	})
+	.catch((err) => log.error("ban settlement backfill failed", { error: (err as Error).message }))
 
 backfillVoteIntegrity(env)
 	.then((result) => {

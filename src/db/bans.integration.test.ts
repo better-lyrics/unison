@@ -5,6 +5,7 @@ import {
 	findVariantsByVideoId,
 	getLyricsById,
 	searchByQuery,
+	softDeleteLyrics,
 	submitLyrics,
 } from "@/db/lyrics"
 import { castVote } from "@/db/votes"
@@ -67,6 +68,7 @@ describeIntegration("shadowban (integration)", () => {
 		await db.pool.query("DELETE FROM reports")
 		await db.pool.query("DELETE FROM lyrics_video_ids")
 		await db.pool.query("DELETE FROM contribution_events")
+		await db.pool.query("DELETE FROM badge_awards")
 		await db.pool.query("DELETE FROM lyrics")
 		await wipeCouncilTables(db.pool)
 		await db.pool.query("DELETE FROM users")
@@ -277,6 +279,68 @@ describeIntegration("shadowban (integration)", () => {
 			).rowCount
 		const unsettled = async () =>
 			(await db.pool.query("SELECT lyrics_id FROM ban_settlements WHERE settled_at IS NULL")).rows
+
+		it("regression: banning a submitter while their lyric is deleted does not deadlock", async () => {
+			const submitter = await seedUser(BANNED_KEY)
+			const admin = await seedUser("admin-key")
+			const lyric = await submit(submitter)
+			await castVote(db.env, lyric, submitter, 1)
+			const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+			const outcome = <T>(p: Promise<T>) =>
+				p.then(
+					() => "ok",
+					(err) => String(err)
+				)
+			const gate = await db.pool.connect()
+			let ban: Promise<string>
+			let removal: Promise<string>
+			try {
+				await gate.query("BEGIN")
+				await gate.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+					`lyric-revisions:author:${submitter}`,
+				])
+				ban = outcome(setBannedMany(db.env, [BANNED_KEY], true))
+				await pause(300)
+				removal = outcome(softDeleteLyrics(db.env, lyric, admin, "admin", "duplicate upload"))
+				await pause(300)
+				await gate.query("COMMIT")
+			} finally {
+				gate.release()
+			}
+
+			expect({ ban: await ban, removal: await removal }).toEqual({ ban: "ok", removal: "ok" })
+		})
+
+		it("a settlement that fails during the ban is finished by the next score job", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const lyric = await submit(other)
+			await castVote(db.env, lyric, banned, 1)
+			await castVote(db.env, lyric, await seedUser("voter-a"), 1)
+			await castVote(db.env, lyric, await seedUser("voter-b"), 1)
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION ban_recalc_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ${lyric} AND NEW.score_done_gen <> OLD.score_done_gen THEN RAISE EXCEPTION 'blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER ban_recalc_fail BEFORE UPDATE ON lyrics FOR EACH ROW EXECUTE FUNCTION ban_recalc_fail()"
+			)
+			try {
+				expect(await setBanned(db.env, BANNED_KEY, true)).toBe(true)
+			} finally {
+				await db.pool.query("DROP TRIGGER IF EXISTS ban_recalc_fail ON lyrics")
+				await db.pool.query("DROP FUNCTION IF EXISTS ban_recalc_fail()")
+			}
+			expect(await unsettled()).toEqual([{ lyrics_id: lyric }])
+
+			await updateScores(db.env)
+
+			expect(await unsettled()).toEqual([])
+			expect(await reachedMedium(other, lyric)).toBe(0)
+		})
 
 		it("regression: banning keys that are still voting does not deadlock", async () => {
 			const x = await seedUser(BANNED_KEY)

@@ -422,7 +422,7 @@ describe("soft-delete handling", () => {
 
 describe("auto-hide reputation penalty", () => {
 	it("applies penalty to submitters of newly auto-hidden rows", async () => {
-		const { db, calls } = createMockDB([[], [{ id: 10, submitter_id: 42 }]])
+		const { db, calls } = createMockDB([[], [], [{ id: 10, submitter_id: 42 }]])
 		const env = { DB: db } as unknown as Env
 
 		await updateScores(env)
@@ -457,6 +457,7 @@ describe("auto-hide reputation penalty", () => {
 	it("sums penalty when a submitter has multiple newly-hidden rows", async () => {
 		const { db, calls } = createMockDB([
 			[],
+			[],
 			[
 				{ id: 10, submitter_id: 42 },
 				{ id: 11, submitter_id: 42 },
@@ -472,7 +473,7 @@ describe("auto-hide reputation penalty", () => {
 	})
 
 	it("wraps the mark UPDATE and user-penalty updates in a single transaction", async () => {
-		const result = createMockDB([[], [{ id: 10, submitter_id: 42 }]])
+		const result = createMockDB([[], [], [{ id: 10, submitter_id: 42 }]])
 		const env = { DB: result.db } as unknown as Env
 
 		await updateScores(env)
@@ -493,7 +494,7 @@ describe("auto-hide reputation penalty", () => {
 	it("rolls back the mark UPDATE when the user-penalty update throws", async () => {
 		const calls: { sql: string; params: unknown[] }[] = []
 		const state = { transactionCount: 0, committed: true }
-		const queue: unknown[] = [[], [{ id: 10, submitter_id: 42 }]]
+		const queue: unknown[] = [[], [], [{ id: 10, submitter_id: 42 }]]
 		const db = {
 			prepare(sql: string) {
 				let params: unknown[] = []
