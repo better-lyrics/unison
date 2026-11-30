@@ -8,12 +8,13 @@ const level = (confidence: string) =>
 export async function recordBanSettlements(
 	db: D1Compat,
 	userIds: number[],
-	opts: { uncoveredOnly?: boolean } = {}
+	opts: { banned: boolean; uncoveredOnly?: boolean }
 ): Promise<number[]> {
 	const res = await db
 		.prepare(
 			`INSERT INTO ban_settlements AS s (lyrics_id, confidence_before, banned_vote_since)
-			SELECT l.id, COALESCE(l.confidence, 'low'), MIN(v.created_at)
+			SELECT l.id, COALESCE(l.confidence, 'low'),
+				CASE WHEN ?::boolean THEN MIN(v.created_at) FILTER (WHERE v.vote = 1) END
 			FROM lyrics l
 			JOIN votes v ON v.lyrics_id = l.id AND v.user_id = ANY(?::int[])
 			WHERE l.deleted_at IS NULL
@@ -39,7 +40,7 @@ export async function recordBanSettlements(
 			${opts.uncoveredOnly ? "WHERE s.settled_at IS NOT NULL" : ""}
 			RETURNING lyrics_id`
 		)
-		.bind(userIds)
+		.bind(opts.banned, userIds)
 		.all<{ lyrics_id: number }>()
 	return res.results.map((r) => r.lyrics_id).sort((a, b) => a - b)
 }
@@ -47,7 +48,7 @@ export async function recordBanSettlements(
 export interface PendingSettlement {
 	lyrics_id: number
 	confidence_before: Confidence
-	banned_vote_since: number
+	banned_vote_since: number | null
 	revision: number
 	submitter_id: number | null
 	submitter_banned: boolean

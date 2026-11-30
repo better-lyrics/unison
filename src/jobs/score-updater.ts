@@ -199,7 +199,7 @@ async function settleBan(env: Env, settlement: PendingSettlement): Promise<void>
 	if (settlement.submitter_id !== null && !settlement.submitter_banned) {
 		await revokeConfidenceXp(env, settlement.submitter_id, [settlement.lyrics_id], {
 			from: settlement.confidence_before,
-			since: settlement.banned_vote_since,
+			since: settlement.banned_vote_since ?? undefined,
 		})
 	}
 	await markSettled(env.DB, settlement)

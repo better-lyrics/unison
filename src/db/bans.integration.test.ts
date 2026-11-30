@@ -620,6 +620,45 @@ describeIntegration("shadowban (integration)", () => {
 			expect(await reachedMedium(other, lyric)).toBe(0)
 		})
 
+		it("regression: a banned downvote cast before the xp does not cost the submitter that xp", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const lyric = await submit(other)
+			await castVote(db.env, lyric, banned, -1)
+			for (const key of ["voter-a", "voter-b", "voter-c"]) {
+				await castVote(db.env, lyric, await seedUser(key), 1)
+			}
+			expect(await reachedMedium(other, lyric)).toBe(1)
+			for (const key of ["voter-d", "voter-e", "voter-f"]) {
+				await castVote(db.env, lyric, await seedUser(key), -1)
+			}
+
+			await setBanned(db.env, BANNED_KEY, true)
+
+			const row = await db.pool.query("SELECT confidence FROM lyrics WHERE id = $1", [lyric])
+			expect(row.rows[0].confidence).toBe("low")
+			expect(await reachedMedium(other, lyric)).toBe(1)
+		})
+
+		it("regression: unbanning a key whose vote predates the xp keeps the xp", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const lyric = await submit(other)
+			await castVote(db.env, lyric, banned, 1)
+			await setBanned(db.env, BANNED_KEY, true)
+			for (const key of ["voter-a", "voter-b", "voter-c"]) {
+				await castVote(db.env, lyric, await seedUser(key), 1)
+			}
+			expect(await reachedMedium(other, lyric)).toBe(1)
+			for (const key of ["voter-d", "voter-e", "voter-f"]) {
+				await castVote(db.env, lyric, await seedUser(key), -1)
+			}
+
+			await setBanned(db.env, BANNED_KEY, false)
+
+			expect(await reachedMedium(other, lyric)).toBe(1)
+		})
+
 		it("regression: keeps confidence xp on a lyric that was already low before the ban", async () => {
 			const banned = await seedUser(BANNED_KEY)
 			const other = await seedUser(OTHER_KEY)

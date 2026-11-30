@@ -27,7 +27,7 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 			const inFlight = await recordBanSettlements(
 				env.DB,
 				chunk.users.map((u) => u.id),
-				{ uncoveredOnly: true }
+				{ banned, uncoveredOnly: true }
 			)
 			for (const id of [...chunk.lyricsIds, ...inFlight]) lyricsIds.add(id)
 		}
@@ -70,8 +70,8 @@ function banChunk(env: Env, keyIds: string[], banned: boolean) {
 			)
 			.bind(banned, ids)
 			.run()
+		const lyricsIds = await recordBanSettlements(tx, ids, { banned })
 		if (banned) for (const user of users) await withdrawPendingSuggestionsBy(tx, user.id)
-		const lyricsIds = await recordBanSettlements(tx, ids)
 		return { users, lyricsIds }
 	})
 }
