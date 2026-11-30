@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { pruneVoteBudgetLedger } from "@/db/vote-budget"
 import { castVote, removeVote } from "@/db/votes"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import {
@@ -161,5 +162,39 @@ describeIntegration("vote budgets (integration)", () => {
 			[voter]
 		)
 		expect(rows[0]).toEqual({ now: config.voteBudget.down, held: config.voteBudget.down * 2 })
+	})
+
+	it("spreads a downvote burst so no day ever counts more than the budget", async () => {
+		const voter = await agedUser()
+		const targets = await lyrics(config.voteBudget.down * 3)
+		for (const id of targets) await castVote(db.env, id, voter, -1)
+		const { rows } = await db.pool.query<{ e: number }>(
+			"SELECT COALESCE(counts_at, first_cast_at) AS e FROM votes WHERE user_id = $1 ORDER BY e",
+			[voter]
+		)
+		const counted = rows.map((r) => Number(r.e))
+		for (let i = 0; i + config.voteBudget.down < counted.length; i++) {
+			expect(counted[i + config.voteBudget.down] - counted[i]).toBeGreaterThanOrEqual(DAY)
+		}
+		expect(counted[counted.length - 1] - counted[0]).toBeGreaterThanOrEqual(2 * DAY)
+	})
+
+	it("prunes only ledger rows that can no longer change a hold", async () => {
+		const voter = await agedUser()
+		const [settled, recentlyCounted, recent, waiting] = await lyrics(4)
+		const t = now()
+		await db.pool.query(
+			`INSERT INTO vote_budget_ledger (user_id, lyrics_id, direction, first_at, counts_at) VALUES
+				($1, $2, -1, $6, NULL), ($1, $3, -1, $6, $7), ($1, $4, -1, $8, NULL), ($1, $5, -1, $6, $9)`,
+			[voter, settled, recentlyCounted, recent, waiting, t - 3 * DAY, t - 3600, t - 3600, t + 3600]
+		)
+
+		await pruneVoteBudgetLedger(db.env)
+
+		const { rows } = await db.pool.query<{ lyrics_id: number }>(
+			"SELECT lyrics_id FROM vote_budget_ledger WHERE user_id = $1 ORDER BY lyrics_id",
+			[voter]
+		)
+		expect(rows.map((r) => r.lyrics_id)).toEqual([recentlyCounted, recent, waiting])
 	})
 })

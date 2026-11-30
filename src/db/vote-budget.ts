@@ -1,6 +1,7 @@
 import { config } from "@/config"
 import { NOW_EPOCH } from "@/db/predicates"
 import { type D1Compat, advisoryXactLockIds } from "@/infra/database"
+import type { Env } from "@/types"
 
 const VOTE_BUDGET_LOCK_NAMESPACE = 5302
 
@@ -60,13 +61,14 @@ async function holdUntil(
 	if (vote === -1) {
 		const slot = await tx
 			.prepare(
-				`SELECT first_at FROM vote_budget_ledger
-				WHERE user_id = ? AND direction = -1 AND first_at > ?
-				ORDER BY first_at DESC OFFSET ? LIMIT 1`
+				`SELECT COALESCE(counts_at, first_at) AS counted_at FROM vote_budget_ledger
+				WHERE user_id = ? AND direction = -1
+				ORDER BY counted_at DESC OFFSET ? LIMIT 1`
 			)
-			.bind(userId, now - windowSec, down - 1)
-			.first<{ first_at: number }>()
-		return slot ? Number(slot.first_at) + windowSec : null
+			.bind(userId, down - 1)
+			.first<{ counted_at: number }>()
+		const freeAt = slot ? Number(slot.counted_at) + windowSec : null
+		return freeAt !== null && freeAt > now ? freeAt : null
 	}
 
 	const freshUntil = Number(createdAt) + windowSec
@@ -79,4 +81,15 @@ async function holdUntil(
 		.bind(userId, freshUntil)
 		.first<{ n: number }>()
 	return Number(used?.n ?? 0) >= freshUp ? freshUntil : null
+}
+
+export async function pruneVoteBudgetLedger(env: Env): Promise<number> {
+	const pruned = await env.DB.prepare(
+		`DELETE FROM vote_budget_ledger
+		WHERE first_at <= ${NOW_EPOCH} - ? AND COALESCE(counts_at, first_at) <= ${NOW_EPOCH} - ?
+		RETURNING 1`
+	)
+		.bind(windowSec, windowSec)
+		.all()
+	return pruned.results.length
 }
