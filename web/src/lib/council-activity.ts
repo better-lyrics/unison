@@ -21,6 +21,8 @@ export const EVENT_WORDS: Record<CouncilEventKind, EventWords> = {
   metadata_reject: { verb: "rejected new details for" },
   flag_remove: { verb: "voted to remove" },
   flag_keep: { verb: "kept" },
+  vote_case_hide: { verb: "voted to hide" },
+  vote_case_keep: { verb: "kept" },
   bookmark: { verb: "bookmarked" },
   release: { verb: "released" },
   member_add: { verb: "added", after: "to the council" },

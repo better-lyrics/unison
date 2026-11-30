@@ -310,6 +310,7 @@ export function useMetadataVote() {
 const FLAG_OUTCOME: Record<FlagVoteResult["status"], string> = {
   removed: "Removed",
   kept: "Kept",
+  hidden: "Hid",
   open: "Vote counted on",
 }
 

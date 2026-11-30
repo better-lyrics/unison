@@ -1,4 +1,4 @@
-import type { BookmarkView, CouncilFlag, EditItem, MetadataItem, QueueItem } from "./council-types"
+import type { BookmarkView, CouncilFlag, EditItem, FlagSource, MetadataItem, QueueItem } from "./council-types"
 import { videoIdFromInput } from "./youtube-music"
 
 export type BookmarkState =
@@ -99,8 +99,9 @@ export function filterMetadata(items: MetadataItem[], text: string): MetadataIte
     .sort((a, b) => a.createdAt - b.createdAt)
 }
 
-export function filterFlags(items: CouncilFlag[], text: string): CouncilFlag[] {
+export function filterFlags(items: CouncilFlag[], text: string, source: FlagSource | "all" = "all"): CouncilFlag[] {
   return items
+    .filter((f) => source === "all" || f.source === source)
     .filter((f) =>
       matches(
         text,

@@ -172,12 +172,22 @@ describe("filterFlags", () => {
       song: "Alone",
       artist: "Heart",
       submitter: { ...OLA, displayName: "Kai" },
-      reports: [{ id: 5, reason: "offensive", details: "Slur in verse two", reporter: null, createdAt: NOW - 9 * HOUR }],
+      reports: [
+        { id: 5, reason: "offensive", details: "Slur in verse two", reporter: null, createdAt: NOW - 9 * HOUR },
+      ],
     })
     expect(filterFlags([newer, older], "").map((f) => f.id)).toEqual([2, 1])
     expect(filterFlags([newer, older], "heart").map((f) => f.id)).toEqual([2])
     expect(filterFlags([newer, older], "kai").map((f) => f.id)).toEqual([2])
     expect(filterFlags([newer, older], "  SLUR ").map((f) => f.id)).toEqual([2])
+  })
+
+  it("keeps only the chosen source", () => {
+    const reports = flagItem({ id: 1 })
+    const votes = flagItem({ id: 2, source: "votes", reports: [] })
+    expect(filterFlags([reports, votes], "", "votes").map((f) => f.id)).toEqual([2])
+    expect(filterFlags([reports, votes], "", "reports").map((f) => f.id)).toEqual([1])
+    expect(filterFlags([reports, votes], "", "all")).toHaveLength(2)
   })
 
   describe("edge cases", () => {
