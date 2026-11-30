@@ -1,6 +1,6 @@
 import { config } from "@/config"
 import { setBannedMany } from "@/db/bans"
-import { refreshStanding } from "@/db/standing"
+import { confirmedEarlyVotesSql, refreshStanding } from "@/db/standing"
 import { castVote } from "@/db/votes"
 import { prepareStanding, recalculateScore, updateScores } from "@/jobs/score-updater"
 import {
@@ -178,7 +178,7 @@ describeIntegration("standing (integration)", () => {
 		expect(passes).toBeGreaterThanOrEqual(3)
 	})
 
-	it("regression: fresh keys that create a downvote consensus on low-vote curators earn nothing and hide nothing", async () => {
+	it("regression: keys with no record that create a downvote consensus on low-vote curators earn nothing and hide nothing", async () => {
 		const curators = [await user(), await user()]
 		const targets: number[] = []
 		for (const curator of curators) {
@@ -191,6 +191,10 @@ describeIntegration("standing (integration)", () => {
 		}
 		const keys: number[] = []
 		for (let k = 0; k < 8; k++) keys.push(await user())
+		await db.pool.query("UPDATE users SET created_at = $1 WHERE id = ANY($2::int[])", [
+			T0 - 100 * 86400,
+			keys,
+		])
 		for (const key of keys) for (const target of targets) await castVote(db.env, target, key, -1)
 
 		await updateScores(db.env)
@@ -206,7 +210,13 @@ describeIntegration("standing (integration)", () => {
 				(SELECT COUNT(*)::int FROM report_cases WHERE lyrics_id = ANY($2::int[]) AND source = 'votes' AND status = 'open') AS cases`,
 			[keys, targets, config.reputation.default]
 		)
-		expect(rows[0]).toEqual({ standing: 0, raised: 0, xp: 0, hidden: 0, cases: targets.length })
+		expect(rows[0]).toEqual({
+			standing: 0,
+			raised: 0,
+			xp: 0,
+			hidden: 0,
+			cases: Math.min(targets.length, config.voteBudget.down),
+		})
 	}, 60_000)
 
 	it("judges agreement by the lyric's current verdict, so a ban restores what a downvote burst took", async () => {
@@ -235,6 +245,24 @@ describeIntegration("standing (integration)", () => {
 		await refreshStanding(db.env)
 
 		expect(await hasStanding(honest)).toBe(true)
+	})
+
+	it("regression: a held vote ranks by when it starts to count, not when it was cast", async () => {
+		const target = await lyric(await user())
+		const held = await user()
+		await db.pool.query(
+			"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at, counts_at) VALUES ($1, $2, 1, 0, $3, $3, $4)",
+			[target, held, T0, T0 + 1000]
+		)
+		const honest = []
+		for (let i = 0; i < config.standing.earlyVoters; i++) honest.push(await user())
+		await consensusOn(target, honest, 1, T0 + 1)
+
+		const { rows } = await db.pool.query<{ user_id: number }>(
+			`SELECT user_id FROM (${confirmedEarlyVotesSql()}) e WHERE lyrics_id = $1 ORDER BY user_id`,
+			[target]
+		)
+		expect(rows.map((r) => r.user_id)).toEqual(honest)
 	})
 
 	it("regression: a standing vote cast before a downvote burst does not confirm the burst", async () => {

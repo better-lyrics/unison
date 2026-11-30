@@ -9,7 +9,7 @@ const log = new Logger("db")
 
 const STAYS_OPEN = `(lyrics.deleted_at IS NULL AND NOT ${AUTO_HIDE_PREDICATE} AND ${VOTE_HIDE_COUNT_RULE})`
 
-const lastCountedDownvote = `(SELECT MAX(v.created_at) FROM votes v JOIN users u ON u.id = v.user_id
+const lastCountedDownvote = `(SELECT MAX(GREATEST(v.created_at, COALESCE(v.counts_at, 0))) FROM votes v JOIN users u ON u.id = v.user_id
 	WHERE v.lyrics_id = lyrics.id AND v.vote = -1 AND v.is_self_vote = 0 AND ${COUNTED_VOTE_PREDICATE})`
 
 const lastKept = `(SELECT MAX(k.decided_at) FROM report_cases k

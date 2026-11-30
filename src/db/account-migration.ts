@@ -47,6 +47,7 @@ export interface MigrationSnapshot {
 	exam_decisions?: unknown[]
 	committee_approvals?: unknown[]
 	vote_strikes?: unknown[]
+	vote_budget_ledger?: unknown[]
 }
 
 export interface MigrationResult {
@@ -260,6 +261,21 @@ export async function runMigration(
 				.bind(newId, oldId)
 				.run()
 			await tx.prepare("UPDATE votes SET user_id = ? WHERE user_id = ?").bind(oldId, newId).run()
+
+			snapshot.vote_budget_ledger = await all(
+				tx,
+				"SELECT * FROM vote_budget_ledger WHERE user_id = ANY(?)",
+				[ids]
+			)
+			await tx
+				.prepare(
+					`INSERT INTO vote_budget_ledger (user_id, lyrics_id, direction, first_at, counts_at)
+					SELECT ?, lyrics_id, direction, first_at, counts_at FROM vote_budget_ledger WHERE user_id = ?
+					ON CONFLICT DO NOTHING`
+				)
+				.bind(oldId, newId)
+				.run()
+			await tx.prepare("DELETE FROM vote_budget_ledger WHERE user_id = ?").bind(newId).run()
 
 			reportCollisions = await countTx(
 				tx,
@@ -824,6 +840,14 @@ interface SnapVote {
 	is_self_vote: number
 	created_at: number
 	first_cast_at?: number
+	counts_at?: number | null
+}
+interface SnapBudgetEntry {
+	user_id: number
+	lyrics_id: number
+	direction: number
+	first_at: number
+	counts_at: number | null
 }
 interface SnapReport {
 	id: number
@@ -1150,7 +1174,7 @@ export async function restoreFromSnapshot(
 		for (const v of snap.votes as SnapVote[]) {
 			await tx
 				.prepare(
-					"INSERT INTO votes (id, lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+					"INSERT INTO votes (id, lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at, counts_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 				)
 				.bind(
 					v.id,
@@ -1159,9 +1183,23 @@ export async function restoreFromSnapshot(
 					v.vote,
 					v.is_self_vote,
 					v.created_at,
-					v.first_cast_at ?? v.created_at
+					v.first_cast_at ?? v.created_at,
+					v.counts_at ?? null
 				)
 				.run()
+		}
+
+		const snapLedger = snap.vote_budget_ledger as SnapBudgetEntry[] | undefined
+		if (snapLedger) {
+			await tx.prepare("DELETE FROM vote_budget_ledger WHERE user_id = ANY(?)").bind(ids).run()
+			for (const b of snapLedger) {
+				await tx
+					.prepare(
+						"INSERT INTO vote_budget_ledger (user_id, lyrics_id, direction, first_at, counts_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+					)
+					.bind(b.user_id, b.lyrics_id, b.direction, b.first_at, b.counts_at)
+					.run()
+			}
 		}
 
 		await tx.prepare("DELETE FROM reports WHERE user_id = ANY(?)").bind(ids).run()

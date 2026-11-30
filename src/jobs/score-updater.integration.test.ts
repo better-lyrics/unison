@@ -28,7 +28,7 @@ describeIntegration("score-updater xp emission (integration)", () => {
 	async function insertUser(reputation = 1.0, avgVote = 0): Promise<number> {
 		keyCounter++
 		const row = await one<{ id: number }>(
-			"INSERT INTO users (key_id, reputation, avg_vote) VALUES ($1, $2, $3) RETURNING id",
+			"INSERT INTO users (key_id, reputation, avg_vote, created_at) VALUES ($1, $2, $3, 1700000000) RETURNING id",
 			[`key-${keyCounter}`, reputation, avgVote]
 		)
 		return row.id
@@ -741,7 +741,11 @@ describeIntegration("score-updater xp emission (integration)", () => {
 				firstClick.release()
 			}
 
-			expect(await secondClick).toEqual({ success: false, message: "Already voted" })
+			expect(await secondClick).toEqual({
+				success: false,
+				message: "Already voted",
+				countsAt: null,
+			})
 			const rows = await pool.query("SELECT vote FROM votes WHERE lyrics_id = $1", [lyricId])
 			expect(rows.rows).toEqual([{ vote: 1 }])
 		})
@@ -766,7 +770,7 @@ describeIntegration("score-updater xp emission (integration)", () => {
 				removal.release()
 			}
 
-			expect(await change).toEqual({ success: true, message: "Vote recorded" })
+			expect(await change).toEqual({ success: true, message: "Vote recorded", countsAt: null })
 			const rows = await pool.query("SELECT vote FROM votes WHERE lyrics_id = $1", [lyricId])
 			expect(rows.rows).toEqual([{ vote: -1 }])
 		})
@@ -850,7 +854,7 @@ describeIntegration("score-updater xp emission (integration)", () => {
 
 				const result = await castVote({ ...env, DB: new D1Compat(impatient) }, lyricId, voter, 1)
 
-				expect(result).toEqual({ success: true, message: "Vote recorded" })
+				expect(result).toEqual({ success: true, message: "Vote recorded", countsAt: null })
 				expect(await isStale(lyricId)).toBe(true)
 				await holder.query("COMMIT")
 			} finally {

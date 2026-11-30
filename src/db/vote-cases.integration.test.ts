@@ -50,6 +50,7 @@ describeIntegration("vote cases (integration)", () => {
 
 	const voter = async (n: number, standing = false): Promise<number> => {
 		const id = await seedUser(db, kid(n))
+		await db.pool.query("UPDATE users SET created_at = 1700000000 WHERE id = $1", [id])
 		if (standing) {
 			await db.pool.query("UPDATE users SET standing_at = $2 WHERE id = $1", [id, STANDING_AT])
 		}
@@ -146,6 +147,28 @@ describeIntegration("vote cases (integration)", () => {
 				[lyricsId]
 			)
 			await downvotedBy(20, 1)
+			expect((await cases()).map((c) => c.status)).toEqual(["kept", "open"])
+		})
+
+		it("reopens after a keep when a downvote cast before it starts to count after it", async () => {
+			await downvotedBy(10, 3)
+			await keep(await openCaseId(), council[0])
+			await db.pool.query(
+				"UPDATE votes SET created_at = 1700000000, first_cast_at = 1700000000 WHERE lyrics_id = $1",
+				[lyricsId]
+			)
+			await db.pool.query(
+				"UPDATE report_cases SET decided_at = decided_at - 60 WHERE lyrics_id = $1",
+				[lyricsId]
+			)
+			const now = Math.floor(Date.now() / 1000)
+			await db.pool.query(
+				"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at, counts_at) VALUES ($1, $2, -1, 0, $3, $3, $4)",
+				[lyricsId, await voter(40), now - 120, now - 30]
+			)
+			await recalculateScore(db.env, lyricsId, { waitForLock: true })
+			await syncVoteCases(db.env)
+
 			expect((await cases()).map((c) => c.status)).toEqual(["kept", "open"])
 		})
 

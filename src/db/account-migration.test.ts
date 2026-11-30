@@ -188,6 +188,7 @@ function mergeSeed(): unknown[] {
 		], // requests snapshot
 		[{ id: 30, author_id: 2, reviewed_by: null }], // lyric_revisions snapshot
 		{ n: 1 }, // vote collisions
+		[], // vote budget ledger snapshot
 		{ n: 0 }, // report collisions
 		[], // withdrawn suggestions
 		{ n: 1 }, // request collisions
@@ -243,6 +244,7 @@ describe("runMigration (merge case)", () => {
 				"reports",
 				"request_fulfillments",
 				"users",
+				"vote_budget_ledger",
 				"vote_strikes",
 				"votes",
 				"withdrawn_suggestions",

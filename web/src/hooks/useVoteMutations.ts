@@ -5,7 +5,7 @@ import type { ReportReason } from "@/lib/report-reasons"
 import { pushToast } from "@/lib/toast"
 import type { VariantFull, VariantSummary } from "@/lib/types"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { useCallback } from "react"
+import { useCallback, useState } from "react"
 import { lyricsKeys } from "./useLyricsData"
 
 export interface UseVoteMutationsArgs {
@@ -13,10 +13,17 @@ export interface UseVoteMutationsArgs {
   videoId: string
 }
 
+export interface HeldVote {
+  variantId: number
+  vote: 1 | -1
+  countsAt: number
+}
+
 export interface UseVoteMutationsResult {
   upvote: () => void
   downvote: () => void
   report: (reason: ReportReason) => void
+  held: HeldVote | null
 }
 
 type VariantsCache = { variants: VariantSummary[] } | undefined
@@ -120,12 +127,18 @@ export function useVoteMutations(args: UseVoteMutationsArgs): UseVoteMutationsRe
     [queryClient, variantsKey, variantKey],
   )
 
-  const voteMutation = useMutation<void, Error, 1 | -1, RollbackSnapshot>({
+  const [held, setHeld] = useState<HeldVote | null>(null)
+
+  const voteMutation = useMutation<number | null, Error, 1 | -1, RollbackSnapshot>({
     mutationFn: (value) => voteVariant(variantId, value),
     onMutate: async (value) => {
       const snap = snapshot()
       writeOptimistic(value)
+      setHeld(null)
       return snap
+    },
+    onSuccess: (countsAt, value) => {
+      setHeld(countsAt === null ? null : { variantId, vote: value, countsAt })
     },
     onError: (err, _value, snap) => {
       if (snap) restore(snap)
@@ -139,6 +152,7 @@ export function useVoteMutations(args: UseVoteMutationsArgs): UseVoteMutationsRe
     onMutate: async () => {
       const snap = snapshot()
       writeOptimistic(null)
+      setHeld(null)
       return snap
     },
     onError: (err, _value, snap) => {
@@ -185,5 +199,5 @@ export function useVoteMutations(args: UseVoteMutationsArgs): UseVoteMutationsRe
     [reportMutation],
   )
 
-  return { upvote, downvote, report }
+  return { upvote, downvote, report, held }
 }

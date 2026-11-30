@@ -1,4 +1,6 @@
 import { invalidateCacheForLyric } from "@/db/lyrics"
+import { NOW_EPOCH } from "@/db/predicates"
+import { spendVoteBudget } from "@/db/vote-budget"
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import { MARK_SCORE_STALE, recalculateScore } from "@/jobs/score-updater"
@@ -7,12 +9,18 @@ import { updateUserAvgVote } from "./users"
 
 const log = new Logger("db")
 
+export interface CastVoteResult {
+	success: boolean
+	message: string
+	countsAt: number | null
+}
+
 export function castVote(
 	env: Env,
 	lyricsId: number,
 	userId: number,
 	vote: 1 | -1
-): Promise<{ success: boolean; message: string }> {
+): Promise<CastVoteResult> {
 	return castVoteAttempt(env, lyricsId, userId, vote, true)
 }
 
@@ -22,7 +30,7 @@ async function castVoteAttempt(
 	userId: number,
 	vote: 1 | -1,
 	retryOnConflict: boolean
-): Promise<{ success: boolean; message: string }> {
+): Promise<CastVoteResult> {
 	const lyrics = await env.DB.prepare(
 		`SELECT submitter_id, deleted_at,
 			EXISTS (SELECT 1 FROM users WHERE id = ? AND banned_at IS NOT NULL) AS voter_banned
@@ -32,13 +40,25 @@ async function castVoteAttempt(
 		.first<{ submitter_id: number | null; deleted_at: number | null; voter_banned: boolean }>()
 
 	if (lyrics?.deleted_at != null) {
-		return { success: false, message: "Lyrics no longer available" }
+		return { success: false, message: "Lyrics no longer available", countsAt: null }
 	}
 	if (lyrics?.voter_banned) {
-		return { success: true, message: "Vote recorded" }
+		return { success: true, message: "Vote recorded", countsAt: null }
 	}
 
 	const isSelfVote = lyrics?.submitter_id === userId ? 1 : 0
+	const holdVote = async (tx: D1Compat): Promise<number | null> => {
+		if (isSelfVote) return null
+		const release = await spendVoteBudget(tx, userId, lyricsId, vote)
+		const row = await tx
+			.prepare(
+				`UPDATE votes SET counts_at = GREATEST(counts_at, ?::int) WHERE lyrics_id = ? AND user_id = ?
+				RETURNING CASE WHEN counts_at > ${NOW_EPOCH} THEN counts_at END AS held_until`
+			)
+			.bind(release, lyricsId, userId)
+			.first<{ held_until: number | null }>()
+		return row?.held_until == null ? null : Number(row.held_until)
+	}
 
 	const existing = await env.DB.prepare(
 		"SELECT vote FROM votes WHERE lyrics_id = ? AND user_id = ?"
@@ -48,47 +68,51 @@ async function castVoteAttempt(
 
 	if (existing) {
 		if (existing.vote === vote) {
-			return { success: false, message: "Already voted" }
+			return { success: false, message: "Already voted", countsAt: null }
 		}
 
-		const { written, gen } = await writeVote(env, lyricsId, (tx) =>
-			tx
+		const { written, gen, countsAt } = await writeVote(env, lyricsId, async (tx) => {
+			const row = await tx
 				.prepare(
 					`UPDATE votes SET vote = ?, created_at = EXTRACT(EPOCH FROM NOW())::INTEGER
 					WHERE lyrics_id = ? AND user_id = ? RETURNING 1 AS written`
 				)
 				.bind(vote, lyricsId, userId)
-		)
+				.first()
+			return row ? holdVote(tx) : false
+		})
 		if (!written) {
 			if (retryOnConflict) return castVoteAttempt(env, lyricsId, userId, vote, false)
-			return { success: false, message: "Already voted" }
+			return { success: false, message: "Already voted", countsAt: null }
 		}
 
 		await invalidateCacheForLyric(env, lyricsId)
 		await updateUserAvgVote(env, userId)
 		await recalculateAfterVote(env, lyricsId, gen)
-		log.info("vote changed", { lyricsId, userId, vote })
-		return { success: true, message: "Vote updated" }
+		log.info("vote changed", { lyricsId, userId, vote, countsAt })
+		return { success: true, message: "Vote updated", countsAt }
 	}
 
-	const { written, gen } = await writeVote(env, lyricsId, (tx) =>
-		tx
+	const { written, gen, countsAt } = await writeVote(env, lyricsId, async (tx) => {
+		const row = await tx
 			.prepare(
 				`INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES (?, ?, ?, ?)
 				ON CONFLICT (lyrics_id, user_id) DO NOTHING RETURNING 1 AS written`
 			)
 			.bind(lyricsId, userId, vote, isSelfVote)
-	)
+			.first()
+		return row ? holdVote(tx) : false
+	})
 	if (!written) {
 		if (retryOnConflict) return castVoteAttempt(env, lyricsId, userId, vote, false)
-		return { success: false, message: "Already voted" }
+		return { success: false, message: "Already voted", countsAt: null }
 	}
 
 	await invalidateCacheForLyric(env, lyricsId)
 	await updateUserAvgVote(env, userId)
 	await recalculateAfterVote(env, lyricsId, gen)
-	log.info("vote cast", { lyricsId, userId, vote, selfVote: !!isSelfVote })
-	return { success: true, message: "Vote recorded" }
+	log.info("vote cast", { lyricsId, userId, vote, selfVote: !!isSelfVote, countsAt })
+	return { success: true, message: "Vote recorded", countsAt }
 }
 
 export async function getUserVote(
@@ -139,11 +163,13 @@ export async function removeVote(
 		return { success: false, message: "No vote to remove" }
 	}
 
-	const { written, gen } = await writeVote(env, lyricsId, (tx) =>
-		tx
+	const { written, gen } = await writeVote(env, lyricsId, async (tx) => {
+		const row = await tx
 			.prepare("DELETE FROM votes WHERE lyrics_id = ? AND user_id = ? RETURNING 1 AS written")
 			.bind(lyricsId, userId)
-	)
+			.first()
+		return row ? null : false
+	})
 	if (!written) return { success: false, message: "No vote to remove" }
 
 	await invalidateCacheForLyric(env, lyricsId)
@@ -153,15 +179,15 @@ export async function removeVote(
 	return { success: true, message: "Vote removed" }
 }
 
-type Statement = ReturnType<D1Compat["prepare"]>
-
+// voteWrite returns false when nothing was written, else when the vote counts (null for now).
 async function writeVote(
 	env: Env,
 	lyricsId: number,
-	voteWrite: (tx: D1Compat) => Statement
-): Promise<{ written: boolean; gen: string | null }> {
+	voteWrite: (tx: D1Compat) => Promise<number | null | false>
+): Promise<{ written: boolean; gen: string | null; countsAt: number | null }> {
 	return env.DB.transaction(async (tx) => {
-		if (!(await voteWrite(tx).first())) return { written: false, gen: null }
+		const countsAt = await voteWrite(tx)
+		if (countsAt === false) return { written: false, gen: null, countsAt: null }
 		const row = await tx
 			.prepare(
 				`UPDATE lyrics SET updated_at = EXTRACT(EPOCH FROM NOW())::INTEGER, ${MARK_SCORE_STALE}
@@ -169,7 +195,7 @@ async function writeVote(
 			)
 			.bind(lyricsId)
 			.first<{ gen: string }>()
-		return { written: true, gen: row?.gen ?? null }
+		return { written: true, gen: row?.gen ?? null, countsAt }
 	})
 }
 

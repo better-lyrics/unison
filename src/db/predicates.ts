@@ -101,7 +101,12 @@ export const RIVAL_DOWNVOTE_EXPR = `(v.vote = -1 AND EXISTS (
 		)
 ))`
 
-export const COUNTED_VOTE_PREDICATE = `(${COUNTED_VOTER_PREDICATE} AND NOT ${RIVAL_DOWNVOTE_EXPR})`
+export const VOTE_COUNTS_NOW = `(v.counts_at IS NULL OR v.counts_at <= ${NOW_EPOCH})`
+
+export const countedFrom = (v: string) =>
+	`GREATEST(${v}.first_cast_at, COALESCE(${v}.counts_at, 0))`
+
+export const COUNTED_VOTE_PREDICATE = `(${COUNTED_VOTER_PREDICATE} AND ${VOTE_COUNTS_NOW} AND NOT ${RIVAL_DOWNVOTE_EXPR})`
 
 export const VOTE_HIDE_KEEP_RULE = `COALESCE((
 	SELECT COUNT(*) >= 2 AND COUNT(*) FILTER (WHERE v.vote = -1) >= ${autoHide.downvoteRatio} * COUNT(*)
@@ -124,6 +129,7 @@ export const LOYAL_ONLY_EXPR_JOINED = `COALESCE((
 	FROM votes v
 	JOIN users u ON u.id = v.user_id
 	WHERE v.lyrics_id = l.id AND v.vote = 1 AND v.is_self_vote = 0 AND ${COUNTED_VOTER_PREDICATE}
+		AND ${VOTE_COUNTS_NOW}
 ), FALSE)`
 
 export const BANNED_SUBMITTER_PREDICATE = buildBannedSubmitterPredicate("")

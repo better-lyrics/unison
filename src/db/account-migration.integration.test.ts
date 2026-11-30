@@ -1575,4 +1575,70 @@ describeIntegration("account migration (integration)", () => {
 			})
 		})
 	})
+
+	describe("vote budgets", () => {
+		const OWNER_KEY = `${"d".repeat(58)}budget`
+		const HELD_UNTIL = 2_000_000_000
+
+		const ledgerRows = async () =>
+			(
+				await pool.query(
+					"SELECT user_id, lyrics_id, first_at, counts_at FROM vote_budget_ledger ORDER BY user_id, lyrics_id"
+				)
+			).rows
+
+		async function seedBudgets() {
+			const { oldId, newId } = await seedIdentities()
+			await pool.query("INSERT INTO public_keys (key_id, public_key) VALUES ($1, 'o')", [OWNER_KEY])
+			const owner = await one<{ id: number }>(
+				"INSERT INTO users (key_id) VALUES ($1) RETURNING id",
+				[OWNER_KEY]
+			)
+			const shared = await insertLyric(owner.id, "vidBudget01")
+			const onlyNew = await insertLyric(owner.id, "vidBudget02")
+			await pool.query(
+				"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, counts_at) VALUES ($1, $2, -1, 0, $3)",
+				[onlyNew, newId, HELD_UNTIL]
+			)
+			await pool.query(
+				`INSERT INTO vote_budget_ledger (user_id, lyrics_id, direction, first_at, counts_at) VALUES
+					($1, $3, -1, 100, NULL), ($2, $3, -1, 200, NULL), ($2, $4, -1, 300, $5)`,
+				[oldId, newId, shared, onlyNew, HELD_UNTIL]
+			)
+			return { oldId, newId, shared, onlyNew }
+		}
+
+		it("regression: merging carries the merged key's spent budget and held votes to the survivor", async () => {
+			const { oldId, shared, onlyNew } = await seedBudgets()
+
+			await migrate("sess-budget")
+
+			expect(await ledgerRows()).toEqual([
+				{ user_id: oldId, lyrics_id: shared, first_at: 100, counts_at: null },
+				{ user_id: oldId, lyrics_id: onlyNew, first_at: 300, counts_at: HELD_UNTIL },
+			])
+			expect(
+				await one("SELECT counts_at FROM votes WHERE lyrics_id = $1 AND user_id = $2", [
+					onlyNew,
+					oldId,
+				])
+			).toEqual({ counts_at: HELD_UNTIL })
+		})
+
+		it("regression: undo restores both keys' budgets and keeps a held vote held", async () => {
+			const { newId, onlyNew } = await seedBudgets()
+			const before = await ledgerRows()
+
+			const auditId = await migrate("sess-budget-undo")
+			expect(await restoreFromSnapshot(env, auditId)).toEqual({ restored: true })
+
+			expect(await ledgerRows()).toEqual(before)
+			expect(
+				await one("SELECT counts_at FROM votes WHERE lyrics_id = $1 AND user_id = $2", [
+					onlyNew,
+					newId,
+				])
+			).toEqual({ counts_at: HELD_UNTIL })
+		})
+	})
 })

@@ -173,7 +173,7 @@ describeIntegration("badge derivation (integration)", () => {
 		createdAt: number
 	): Promise<void> {
 		await pool.query(
-			"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at) VALUES ($1, $2, $3, 0, $4)",
+			"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at) VALUES ($1, $2, $3, 0, $4, $4)",
 			[lyricsId, voterId, vote, createdAt]
 		)
 	}
@@ -555,6 +555,29 @@ describeIntegration("badge derivation (integration)", () => {
 			await seedVote(early, userId, 1, 50)
 			const res = await run("tastemaker", userId)
 			expect(res.progress?.current).toBe(1)
+		})
+
+		it("regression: tastemaker ranks a held upvote by when it starts to count", async () => {
+			const userId = await seedUser()
+			const author = await seedUser()
+			const winner = await insertLyric({ submitterId: author, effectiveScore: 0.95, voteCount: 5 })
+			await pool.query(
+				"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at, counts_at) VALUES ($1, $2, 1, 0, 50, 50, 500)",
+				[winner, userId]
+			)
+			for (let i = 0; i < 3; i++) await seedVote(winner, await seedUser(), 1, 100 + i)
+
+			const stillHeld = await insertLyric({
+				submitterId: author,
+				effectiveScore: 0.95,
+				voteCount: 5,
+			})
+			await pool.query(
+				"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at, counts_at) VALUES ($1, $2, 1, 0, 50, 50, 2100000000)",
+				[stillHeld, userId]
+			)
+
+			expect((await run("tastemaker", userId)).progress?.current).toBe(0)
 		})
 
 		it("guardian ignores healthy and submitter-deleted lyrics, counts admin-deleted", async () => {
