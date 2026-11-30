@@ -3,14 +3,36 @@ import { config } from "@/config"
 export type CohortDirection = "up" | "down"
 export type CohortAction = "ban" | "hold"
 
-export function cohortAction(key: {
-	exempt: boolean
-	inCluster: boolean
-	medianGapSec: number | null
-}): CohortAction {
-	const machinePace =
-		key.medianGapSec !== null && key.medianGapSec < config.voteIntegrity.cohort.machineGapSec
-	return !key.exempt && key.inCluster && machinePace ? "ban" : "hold"
+export function machinePaced(medianGapSec: number | null): boolean {
+	return medianGapSec !== null && medianGapSec < config.voteIntegrity.cohort.machineGapSec
+}
+
+export function creationClusters<T extends { createdAt: number }>(
+	keys: T[],
+	windowSec: number,
+	minSize: number
+): T[][] {
+	const sorted = [...keys].sort((a, b) => a.createdAt - b.createdAt)
+	const inCluster = new Array<boolean>(sorted.length).fill(false)
+	let end = 0
+	for (let start = 0; start < sorted.length; start++) {
+		while (end < sorted.length && sorted[end].createdAt - sorted[start].createdAt <= windowSec)
+			end++
+		if (end - start >= minSize) inCluster.fill(true, start, end)
+	}
+	const clusters: T[][] = []
+	let current: T[] = []
+	for (const [i, key] of sorted.entries()) {
+		if (!inCluster[i]) continue
+		const last = current.at(-1)
+		if (last && key.createdAt - last.createdAt > windowSec) {
+			clusters.push(current)
+			current = []
+		}
+		current.push(key)
+	}
+	if (current.length > 0) clusters.push(current)
+	return clusters
 }
 
 export function median(values: number[]): number | null {

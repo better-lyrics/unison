@@ -520,6 +520,10 @@ export async function undoStrike(
 			.prepare("UPDATE vote_strikes SET undone_at = ?, undone_by = ? WHERE id = ?")
 			.bind(now, actorId, strikeId)
 			.run()
+		await tx
+			.prepare("UPDATE vote_strike_holds SET released = TRUE WHERE strike_id = ?")
+			.bind(strikeId)
+			.run()
 		const keys = await tx
 			.prepare("UPDATE users SET votes_discounted_at = NULL WHERE vote_strike_id = ? RETURNING id")
 			.bind(strikeId)
@@ -749,6 +753,16 @@ export async function claimHeldKeysForBan(
 			.bind(strikeId, COMMUNITY_KEY_ID)
 			.all<{ key_id: string }>()
 		if (held.results.length === 0) return { result: "nothing_held" }
+		await tx
+			.prepare(
+				`UPDATE vote_strike_holds h SET acted = TRUE FROM users u
+				WHERE h.strike_id = ? AND u.id = h.user_id AND u.key_id = ANY(?::text[])`
+			)
+			.bind(
+				strikeId,
+				held.results.map((r) => r.key_id)
+			)
+			.run()
 		await recordCouncilEvent(tx, {
 			actorId,
 			kind: "vote_held_ban",
@@ -778,7 +792,10 @@ export async function releaseStrikeKeys(tx: D1Compat, userIds: number[]): Promis
 	if (userIds.length === 0) return
 	await tx
 		.prepare(
-			"UPDATE vote_strike_holds SET released = TRUE WHERE user_id = ANY(?::int[]) AND NOT released"
+			`UPDATE vote_strike_holds h SET released = TRUE
+			FROM users u
+			WHERE u.id = h.user_id AND h.strike_id = u.ban_cohort_id AND u.banned_at IS NOT NULL
+				AND u.id = ANY(?::int[]) AND NOT h.released`
 		)
 		.bind(userIds)
 		.run()
@@ -792,7 +809,7 @@ export async function unfinishedCohortBans(
 		FROM vote_strikes s
 		JOIN vote_strike_holds h ON h.strike_id = s.id AND h.acted AND NOT h.released
 		JOIN users u ON u.id = h.user_id
-		WHERE s.kind = 'cohort' AND s.undone_at IS NULL AND s.evidence -> 0 ->> 'action' = 'ban'
+		WHERE s.kind IN ('cohort', 'clique') AND s.undone_at IS NULL
 			AND u.banned_at IS NULL
 		GROUP BY s.id
 		ORDER BY s.id`
@@ -822,4 +839,8 @@ export async function releasedFromStrike(
 		.bind(strikeId, userIds)
 		.all<{ user_id: number }>()
 	return new Set(res.results.map((r) => r.user_id))
+}
+
+export async function addStrikeHolds(env: Env, strikeId: number, userIds: number[]): Promise<void> {
+	await recordStrikeKeys(env.DB, strikeId, userIds, false)
 }

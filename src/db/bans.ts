@@ -92,6 +92,7 @@ function banChunk(env: Env, keyIds: string[], banned: boolean, cohortId: number 
 		}
 		const ids = users.map((u) => u.id)
 		if (banned) for (const user of users) await lockRevisionAuthor(tx, user.id)
+		else await releaseStrikeKeys(tx, ids)
 		await tx
 			.prepare(
 				`UPDATE users SET ban_cohort_id = CASE WHEN ? AND banned_at IS NOT NULL AND ?::int IS NOT NULL
@@ -118,7 +119,6 @@ function banChunk(env: Env, keyIds: string[], banned: boolean, cohortId: number 
 			.run()
 		const lyricsIds = await recordBanSettlements(tx, ids, { banned })
 		if (banned) for (const user of users) await withdrawPendingSuggestionsBy(tx, user.id)
-		else await releaseStrikeKeys(tx, ids)
 		return { users, lyricsIds }
 	})
 }

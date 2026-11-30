@@ -3,187 +3,103 @@ import { exemptFromAutoAction } from "@/db/standing"
 import type { Env } from "@/types"
 import type { CohortDirection, EvidenceCurator } from "@/utils/vote-cohort"
 
-export interface CohortMember {
+export interface CohortKey {
 	userId: number
 	keyId: string
 	direction: CohortDirection
-	keyCreatedAt: number
+	createdAt: number
 	exempt: boolean
-	cohort: string
-	inCluster: boolean
 	votes: number
 	directionVotes: number
 	medianGapSec: number | null
-	topSubmitterId: number
 	lastVoteAt: number
 }
 
-export async function findCohortMembers(env: Env, now: number): Promise<CohortMember[]> {
-	const {
-		windowSec,
-		minKeys,
-		minTargetVotes,
-		minDirectionShare,
-		creationClusterSec,
-		freshKeySec,
-		freshSubmitterSec,
-		submitterWindowSec,
-	} = config.voteIntegrity.cohort
-	const res = await env.DB.prepare(`
-		WITH raw AS (
-			SELECT v.user_id, v.lyrics_id, v.vote, v.created_at, l.submitter_id AS sid
-			FROM votes v
-			JOIN lyrics l ON l.id = v.lyrics_id
-			JOIN users u ON u.id = v.user_id
-			JOIN users s ON s.id = l.submitter_id
-			WHERE v.created_at >= ?::int AND v.created_at <= ?::int AND v.is_self_vote = 0
-				AND l.deleted_at IS NULL AND s.key_id <> ?
-				AND u.banned_at IS NULL AND u.votes_discounted_at IS NULL
-				AND NOT EXISTS (SELECT 1 FROM vote_strike_holds h WHERE h.user_id = v.user_id)
-		),
-		keys AS (
-			SELECT r.user_id, u.created_at AS key_created, COUNT(*) AS votes,
-				COUNT(*) FILTER (WHERE r.vote = 1) AS up
-			FROM raw r JOIN users u ON u.id = r.user_id
-			GROUP BY r.user_id, u.created_at
-			HAVING u.created_at >= MIN(r.created_at) - ?::int
-		),
-		fresh_submitters AS (
-			SELECT id, 'w' || (created_at / ?::int) AS bucket FROM users
-			WHERE id IN (SELECT sid FROM raw) AND created_at >= ?::int
-			UNION ALL
-			SELECT id, 'x' || ((created_at + ?::int / 2) / ?::int) FROM users
-			WHERE id IN (SELECT sid FROM raw) AND created_at >= ?::int
-		),
-		grouped AS (
-			SELECT 'c' || r.sid AS gkey, r.vote, r.user_id, r.sid FROM raw r
-			UNION ALL
-			SELECT f.bucket, r.vote, r.user_id, r.sid
-			FROM raw r JOIN fresh_submitters f ON f.id = r.sid
-			WHERE r.vote = 1
-		),
-		key_targets AS (
-			SELECT g.gkey, g.vote, g.user_id, k.key_created, COUNT(*) AS target_votes
-			FROM grouped g JOIN keys k ON k.user_id = g.user_id
-			WHERE (CASE WHEN g.vote = 1 THEN k.up ELSE k.votes - k.up END) >= ?::float8 * k.votes
-			GROUP BY g.gkey, g.vote, g.user_id, k.key_created
-			HAVING COUNT(*) >= ?::int
-		),
-		cohorts AS (
-			SELECT kt.gkey, kt.vote FROM key_targets kt
-			JOIN grouped g ON g.gkey = kt.gkey AND g.vote = kt.vote AND g.user_id = kt.user_id
-			GROUP BY kt.gkey, kt.vote
-			HAVING COUNT(DISTINCT kt.user_id) >= ?::int
-				AND (kt.gkey LIKE 'c%' OR COUNT(DISTINCT g.sid) >= 2)
-		),
-		cluster_scan AS (
-			SELECT kt.gkey, kt.vote, kt.user_id, kt.target_votes, kt.key_created,
-				COUNT(*) OVER (
-					PARTITION BY kt.gkey, kt.vote ORDER BY kt.key_created
-					RANGE BETWEEN CURRENT ROW AND ?::int FOLLOWING
-				) AS window_keys
-			FROM key_targets kt JOIN cohorts c ON c.gkey = kt.gkey AND c.vote = kt.vote
-		),
-		cluster_keys AS (
-			SELECT gkey, vote, user_id, target_votes,
-				MAX(window_keys) OVER (
-					PARTITION BY gkey, vote ORDER BY key_created
-					RANGE BETWEEN ?::int PRECEDING AND CURRENT ROW
-				) >= ?::int AS in_cluster
-			FROM cluster_scan
-		),
-		clustered AS (
-			SELECT gkey, vote FROM cluster_keys GROUP BY gkey, vote HAVING bool_or(in_cluster)
-		),
-		target_curator AS (
-			SELECT DISTINCT ON (g.gkey, g.vote) g.gkey, g.vote, g.sid
-			FROM grouped g JOIN clustered c ON c.gkey = g.gkey AND c.vote = g.vote
-			JOIN key_targets kt ON kt.gkey = g.gkey AND kt.vote = g.vote AND kt.user_id = g.user_id
-			GROUP BY g.gkey, g.vote, g.sid
-			ORDER BY g.gkey, g.vote, COUNT(*) DESC, g.sid
-		),
-		members AS (
-			SELECT DISTINCT ON (ck.user_id, ck.vote) ck.user_id, ck.vote, ck.gkey, ck.in_cluster, tc.sid
-			FROM cluster_keys ck
-			JOIN clustered c ON c.gkey = ck.gkey AND c.vote = ck.vote
-			JOIN target_curator tc ON tc.gkey = ck.gkey AND tc.vote = ck.vote
-			ORDER BY ck.user_id, ck.vote, ck.in_cluster DESC, ck.target_votes DESC, ck.gkey
-		),
-		member_votes AS (
-			SELECT raw.* FROM raw WHERE user_id IN (SELECT user_id FROM members)
-		),
-		pace AS (
-			SELECT user_id, percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS median_gap
-			FROM (
-				SELECT user_id,
-					created_at - LAG(created_at) OVER (PARTITION BY user_id ORDER BY created_at) AS gap
-				FROM member_votes
-			) g
-			WHERE gap IS NOT NULL
-			GROUP BY user_id
-		),
-		tallies AS (
-			SELECT user_id, COUNT(*) AS votes, COUNT(*) FILTER (WHERE vote = 1) AS up,
-				MAX(created_at) AS last_vote
-			FROM member_votes GROUP BY user_id
-		)
-		SELECT m.user_id, m.vote, u.key_id, u.created_at, ${exemptFromAutoAction("u")} AS exempt,
-			m.gkey, m.in_cluster, t.votes, t.up, t.last_vote, p.median_gap, m.sid
-		FROM members m
-		JOIN users u ON u.id = m.user_id
-		JOIN tallies t ON t.user_id = m.user_id
-		LEFT JOIN pace p ON p.user_id = m.user_id
-		ORDER BY m.user_id, m.vote
-	`)
-		.bind(
-			now - windowSec,
-			now,
-			COMMUNITY_KEY_ID,
-			freshKeySec,
-			submitterWindowSec,
-			now - freshSubmitterSec,
-			submitterWindowSec,
-			submitterWindowSec,
-			now - freshSubmitterSec,
-			minDirectionShare,
-			minTargetVotes,
-			minKeys,
-			creationClusterSec,
-			creationClusterSec,
-			minKeys
-		)
-		.all<{
-			user_id: number
-			vote: number
-			key_id: string
-			created_at: number
-			exempt: boolean
-			gkey: string
-			in_cluster: boolean
-			votes: number | string
-			up: number | string
-			last_vote: number
-			median_gap: number | string | null
-			sid: number
-		}>()
-	return res.results.map((r) => {
-		const votes = Number(r.votes)
-		const up = Number(r.up)
-		return {
-			userId: r.user_id,
-			keyId: r.key_id,
-			direction: r.vote === 1 ? "up" : "down",
-			keyCreatedAt: r.created_at,
-			exempt: r.exempt,
-			cohort: `${r.gkey}:${r.vote}`,
-			inCluster: r.in_cluster,
-			votes,
-			directionVotes: r.vote === 1 ? up : votes - up,
-			medianGapSec: r.median_gap === null ? null : Number(r.median_gap),
-			topSubmitterId: r.sid,
-			lastVoteAt: r.last_vote,
-		}
+export async function findCohortKeys(env: Env, now: number): Promise<CohortKey[]> {
+	const { windowSec, minTargetVotes, minDirectionShare, freshKeySec, readTimeoutMs } =
+		config.voteIntegrity.cohort
+	return env.DB.transaction(async (tx) => {
+		await tx.prepare(`SET LOCAL statement_timeout = ${Math.floor(readTimeoutMs)}`).run()
+		const res = await tx
+			.prepare(`
+				WITH paced AS (
+					SELECT user_id, vote, created_at,
+						created_at - LAG(created_at) OVER (PARTITION BY user_id ORDER BY created_at) AS gap
+					FROM votes
+					WHERE created_at >= ?::int AND created_at <= ?::int AND is_self_vote = 0
+				),
+				per_key AS (
+					SELECT user_id, COUNT(*) AS votes, COUNT(*) FILTER (WHERE vote = 1) AS up,
+						MIN(created_at) AS first_vote, MAX(created_at) AS last_vote,
+						percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS median_gap
+					FROM paced GROUP BY user_id
+					HAVING GREATEST(COUNT(*) FILTER (WHERE vote = 1), COUNT(*) FILTER (WHERE vote = -1)) >= ?::int
+						AND GREATEST(COUNT(*) FILTER (WHERE vote = 1), COUNT(*) FILTER (WHERE vote = -1))
+							>= ?::float8 * COUNT(*)
+				)
+				SELECT k.user_id, u.key_id, u.created_at, k.votes, k.up, k.last_vote, k.median_gap,
+					${exemptFromAutoAction("u")} AS exempt
+				FROM per_key k
+				JOIN users u ON u.id = k.user_id
+				WHERE u.banned_at IS NULL AND u.votes_discounted_at IS NULL
+					AND u.created_at >= k.first_vote - ?::int
+					AND NOT EXISTS (SELECT 1 FROM vote_strike_holds h
+						WHERE h.user_id = k.user_id AND (h.acted OR h.released))
+				ORDER BY k.user_id
+			`)
+			.bind(now - windowSec, now, minTargetVotes, minDirectionShare, freshKeySec)
+			.all<{
+				user_id: number
+				key_id: string
+				created_at: number
+				votes: number | string
+				up: number | string
+				last_vote: number
+				median_gap: number | string | null
+				exempt: boolean
+			}>()
+		return res.results.map((r) => {
+			const votes = Number(r.votes)
+			const up = Number(r.up)
+			const direction: CohortDirection = up * 2 >= votes ? "up" : "down"
+			return {
+				userId: r.user_id,
+				keyId: r.key_id,
+				direction,
+				createdAt: r.created_at,
+				exempt: r.exempt,
+				votes,
+				directionVotes: direction === "up" ? up : votes - up,
+				medianGapSec: r.median_gap === null ? null : Number(r.median_gap),
+				lastVoteAt: r.last_vote,
+			}
+		})
 	})
+}
+
+export async function bannedCohortCreations(env: Env, from: number, to: number): Promise<number[]> {
+	const res = await env.DB.prepare(
+		`SELECT u.created_at FROM vote_strike_holds h
+		JOIN vote_strikes s ON s.id = h.strike_id
+		JOIN users u ON u.id = h.user_id
+		WHERE h.acted AND NOT h.released AND s.kind = 'cohort' AND s.undone_at IS NULL
+			AND u.banned_at IS NOT NULL AND u.created_at BETWEEN ?::int AND ?::int`
+	)
+		.bind(from, to)
+		.all<{ created_at: number }>()
+	return res.results.map((r) => r.created_at)
+}
+
+export async function openHolds(env: Env, userIds: number[]): Promise<Map<number, number>> {
+	const res = await env.DB.prepare(
+		`SELECT DISTINCT ON (h.user_id) h.user_id, h.strike_id FROM vote_strike_holds h
+		JOIN vote_strikes s ON s.id = h.strike_id
+		WHERE h.user_id = ANY(?::int[]) AND s.kind = 'cohort' AND NOT h.acted
+		ORDER BY h.user_id, s.undone_at IS NULL DESC, h.strike_id DESC`
+	)
+		.bind(userIds)
+		.all<{ user_id: number; strike_id: number }>()
+	return new Map(res.results.map((r) => [r.user_id, r.strike_id]))
 }
 
 export interface CohortTargets {

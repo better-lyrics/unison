@@ -1,6 +1,7 @@
 import { config } from "@/config"
 import { setBannedMany } from "@/db/bans"
 import { LOCK_NAMESPACE } from "@/infra/database"
+import { findCohortKeys } from "@/db/vote-cohorts"
 import { recordStrikes } from "@/db/vote-strikes"
 import { recalculateScore } from "@/jobs/score-updater"
 import {
@@ -453,7 +454,7 @@ describeIntegration("vote cohort detector", () => {
 				start: NOW - 40 * MINUTE,
 			})
 			const stragglers: number[] = []
-			for (let k = 0; k < 3; k++) {
+			for (let k = 0; k < 10; k++) {
 				const key = await seedKey(NOW - 4 * HOUR + k)
 				for (let i = 0; i < 12; i++)
 					await vote(key, lyrics[i], 1, NOW - 30 * MINUTE + k * 3 + i * 5)
@@ -464,8 +465,8 @@ describeIntegration("vote cohort detector", () => {
 
 			expect((await userState(cluster)).every((u) => u.banned)).toBe(true)
 			expect((await userState(stragglers)).some((u) => u.banned || u.discounted)).toBe(false)
-			const [strike] = await strikes()
-			expect(await holds(strike.id)).toEqual(stragglers)
+			const hold = (await strikes()).find((s) => s.evidence[0].action === "hold")
+			expect(hold && (await holds(hold.id))).toEqual(stragglers)
 		})
 
 		it("regression: the six-hourly ring check does not discount a cohort the council undid", async () => {
@@ -525,30 +526,78 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState(ring)).every((u) => u.discounted && !u.banned)).toBe(true)
 		})
 
-		it("opens one case per attacked curator", async () => {
+		it("bans a key cluster as one case that lists every curator it hit", async () => {
 			const first = await curatorWith(12)
 			const second = await curatorWith(12)
-			await burst(first.lyrics, {
+			await burst([...first.lyrics, ...second.lyrics], {
 				keys: 20,
 				dir: -1,
-				perKey: 12,
+				perKey: 24,
 				gapSec: 4,
 				start: NOW - 40 * MINUTE,
-			})
-			await burst(second.lyrics, {
-				keys: 20,
-				dir: -1,
-				perKey: 12,
-				gapSec: 4,
-				start: NOW - 30 * MINUTE,
 			})
 
 			await detect()
 
-			expect((await strikes()).map((s) => s.submitter_id).sort((a, b) => a - b)).toEqual(
+			const all = await strikes()
+			expect(all).toHaveLength(1)
+			const evidence = all[0].evidence[0] as unknown as { curators: { userId: number }[] }
+			expect(evidence.curators.map((c) => c.userId).sort((a, b) => a - b)).toEqual(
 				[first.curator, second.curator].sort((a, b) => a - b)
 			)
 		})
+
+		it("upgrades held keys to a ban once their cluster grows past the ban floor", async () => {
+			const { lyrics } = await curatorWith(12)
+			const early = await burst(lyrics, {
+				keys: 12,
+				dir: -1,
+				perKey: 12,
+				gapSec: 5,
+				start: NOW - 50 * MINUTE,
+			})
+			await detect(NOW - 30 * MINUTE)
+			expect((await userState(early)).some((u) => u.banned)).toBe(false)
+			const late = await burst(lyrics, {
+				keys: 10,
+				dir: -1,
+				perKey: 12,
+				gapSec: 5,
+				start: NOW - 20 * MINUTE,
+			})
+
+			await detect()
+
+			expect((await userState([...early, ...late])).every((u) => u.banned)).toBe(true)
+		})
+
+		it("bans the whole attack across the hour: 150 keys, 200 downvotes each over 10 curators", async () => {
+			const start = NOW - HOUR
+			const targets: number[] = []
+			for (let c = 0; c < 10; c++) targets.push(...(await curatorWith(20)).lyrics)
+			const created = await db.pool.query<{ id: number }>(
+				`INSERT INTO users (key_id, created_at)
+				SELECT 'attack-' || $1 || '-' || g, $2 + g / 3 FROM generate_series(1, 150) g RETURNING id`,
+				[process.pid, start - 2 * MINUTE]
+			)
+			const keys = created.rows.map((r) => r.id)
+			await db.pool.query(
+				`INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at)
+				SELECT t.lyric, k.id, -1, 0, $3 + (t.i - 1) * 18 + k.n, $3 + (t.i - 1) * 18 + k.n
+				FROM unnest($1::int[]) WITH ORDINALITY AS k(id, n)
+				CROSS JOIN unnest($2::int[]) WITH ORDINALITY AS t(lyric, i)`,
+				[keys, targets, start]
+			)
+			await db.pool.query("ANALYZE votes")
+
+			const began = Date.now()
+			await findCohortKeys(db.env, NOW)
+			const readMs = Date.now() - began
+			for (let tick = 1; tick <= 12; tick++) await detect(start + tick * 5 * MINUTE)
+
+			expect(readMs).toBeLessThan(3000)
+			expect((await userState(keys)).every((u) => u.banned)).toBe(true)
+		}, 120_000)
 
 		it("bans a machine-paced ring", async () => {
 			const { lyrics } = await curatorWith(10, NOW - 2 * DAY)
@@ -875,6 +924,66 @@ describeIntegration("vote cohort detector", () => {
 			await setBannedMany(db.env, [rows[0].key_id], true, { cohortId: strike.id })
 
 			expect((await userState([farm[0]]))[0].banned).toBe(false)
+		})
+
+		it("regression: unbanning a key that was never banned leaves its holds open", async () => {
+			const targets = (await curatorWith(6)).lyrics
+			const farm: number[] = []
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(NOW - 300 * DAY)
+				for (const [i, id] of targets.entries()) await vote(key, id, -1, NOW - 15 * DAY + i * DAY)
+				farm.push(key)
+			}
+			await runCliquePass(db.env, NOW, LIVE)
+			const [strike] = await strikes()
+			const { rows } = await db.pool.query<{ key_id: string }>(
+				"SELECT key_id FROM users WHERE id = $1",
+				[farm[0]]
+			)
+
+			await setBannedMany(db.env, [rows[0].key_id], false)
+
+			expect(await holds(strike.id)).toEqual(farm)
+			expect(
+				await banHeldVoters(db.env, strike.id, await seedCouncilMember(db, `nb-${process.pid}`))
+			).toBe("banned")
+			expect((await userState(farm)).every((u) => u.banned)).toBe(true)
+		})
+
+		it("regression: a held ban that failed partway is finished by the next run", async () => {
+			const targets = (await curatorWith(6)).lyrics
+			const farm: number[] = []
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(NOW - 300 * DAY)
+				for (const [i, id] of targets.entries()) await vote(key, id, -1, NOW - 15 * DAY + i * DAY)
+				farm.push(key)
+			}
+			await runCliquePass(db.env, NOW, LIVE)
+			const [strike] = await strikes()
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION held_ban_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ${farm[2]} AND NEW.banned_at IS NOT NULL THEN RAISE EXCEPTION 'blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER held_ban_fail BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION held_ban_fail()"
+			)
+			try {
+				await expect(
+					banHeldVoters(db.env, strike.id, await seedCouncilMember(db, `hb-${process.pid}`))
+				).rejects.toThrow("blocked")
+			} finally {
+				await db.pool.query("DROP TRIGGER IF EXISTS held_ban_fail ON users")
+				await db.pool.query("DROP FUNCTION IF EXISTS held_ban_fail()")
+			}
+
+			await detect()
+
+			expect((await userState(farm)).every((u) => u.banned && u.ban_cohort_id === strike.id)).toBe(
+				true
+			)
 		})
 
 		it("regression: banning held keys of a case undone in between bans nobody", async () => {
