@@ -116,7 +116,7 @@ describeIntegration("vote budgets (integration)", () => {
 
 		expect(results).toEqual([
 			...Array(config.voteBudget.down).fill(until),
-			...Array(config.voteBudget.down).fill(until + config.voteBudget.windowSec),
+			...Array(config.voteBudget.down).fill(until + config.voteBudget.windowSec + 1),
 		])
 	})
 
@@ -141,12 +141,30 @@ describeIntegration("vote budgets (integration)", () => {
 		).rows[0].first_at
 		const held = targets[targets.length - 1]
 		expect(await countsAt(targets[0], voter)).toBeNull()
-		expect(await countsAt(held, voter)).toBe(first + DAY)
+		expect(await countsAt(held, voter)).toBe(first + DAY + 1)
 		expect(await counts(held)).toMatchObject({ downvotes: 0, standing_down: 0 })
 
 		await mature(held, voter)
 		await resyncVoteCounts(db.env)
 		expect(await counts(held)).toMatchObject({ downvotes: 1, standing_down: 1 })
+	})
+
+	it("regression: a flip after a held vote matures keeps its release time", async () => {
+		const voter = await agedUser()
+		const targets = await lyrics(config.voteBudget.down + 1)
+		for (const id of targets) await castVote(db.env, id, voter, -1)
+		const held = targets[targets.length - 1]
+		const released = now() - 60
+		await db.pool.query(
+			"UPDATE vote_budget_ledger SET counts_at = $1 WHERE user_id = $2 AND lyrics_id = $3",
+			[released, voter, held]
+		)
+
+		await castVote(db.env, held, voter, 1)
+		const back = await castVote(db.env, held, voter, -1)
+
+		expect(back.countsAt).toBeNull()
+		expect(await countsAt(held, voter)).toBe(released)
 	})
 
 	it("removing or flipping votes does not give the budget back", async () => {
@@ -199,19 +217,19 @@ describeIntegration("vote budgets (integration)", () => {
 		)
 		const counted = rows.map((r) => Number(r.e))
 		for (let i = 0; i + config.voteBudget.down < counted.length; i++) {
-			expect(counted[i + config.voteBudget.down] - counted[i]).toBeGreaterThanOrEqual(DAY)
+			expect(counted[i + config.voteBudget.down] - counted[i]).toBeGreaterThan(DAY)
 		}
 		expect(counted[counted.length - 1] - counted[0]).toBeGreaterThanOrEqual(2 * DAY)
 	})
 
-	it("prunes only ledger rows that can no longer change a hold", async () => {
+	it("prunes only ledger rows that can no longer change a hold or a release time", async () => {
 		const voter = await agedUser()
-		const [settled, recentlyCounted, recent, waiting] = await lyrics(4)
+		const [settled, released, recent, waiting] = await lyrics(4)
 		const t = now()
 		await db.pool.query(
 			`INSERT INTO vote_budget_ledger (user_id, lyrics_id, direction, first_at, counts_at) VALUES
 				($1, $2, -1, $6, NULL), ($1, $3, -1, $6, $7), ($1, $4, -1, $8, NULL), ($1, $5, -1, $6, $9)`,
-			[voter, settled, recentlyCounted, recent, waiting, t - 3 * DAY, t - 3600, t - 3600, t + 3600]
+			[voter, settled, released, recent, waiting, t - 4 * DAY, t - 3 * DAY, t - 3600, t + 3600]
 		)
 
 		await pruneVoteBudgetLedger(db.env)
@@ -220,8 +238,6 @@ describeIntegration("vote budgets (integration)", () => {
 			"SELECT lyrics_id FROM vote_budget_ledger WHERE user_id = $1 ORDER BY lyrics_id",
 			[voter]
 		)
-		expect(rows.map((r) => r.lyrics_id)).toEqual(
-			[recentlyCounted, recent, waiting].sort((a, b) => a - b)
-		)
+		expect(rows.map((r) => r.lyrics_id)).toEqual([released, recent, waiting].sort((a, b) => a - b))
 	})
 })

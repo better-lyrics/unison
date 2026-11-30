@@ -48,14 +48,14 @@ async function castVoteAttempt(
 	const isSelfVote = lyrics?.submitter_id === userId ? 1 : 0
 	const holdVote = async (tx: D1Compat): Promise<number | null> => {
 		if (isSelfVote) return null
-		const countsAt = await spendVoteBudget(tx, userId, lyricsId, vote)
+		const { countsAt, held } = await spendVoteBudget(tx, userId, lyricsId, vote)
 		if (countsAt !== null) {
 			await tx
 				.prepare("UPDATE votes SET counts_at = ? WHERE lyrics_id = ? AND user_id = ?")
 				.bind(countsAt, lyricsId, userId)
 				.run()
 		}
-		return countsAt
+		return held ? countsAt : null
 	}
 
 	const existing = await env.DB.prepare(

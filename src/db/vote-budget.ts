@@ -7,13 +7,18 @@ const VOTE_BUDGET_LOCK_NAMESPACE = 5302
 
 const { down, freshKeyHoldSec, windowSec } = config.voteBudget
 
+export interface VoteRelease {
+	countsAt: number | null
+	held: boolean
+}
+
 // Call inside the vote's transaction: the per-voter lock keeps concurrent votes from one key in budget.
 export async function spendVoteBudget(
 	tx: D1Compat,
 	userId: number,
 	lyricsId: number,
 	vote: 1 | -1
-): Promise<number | null> {
+): Promise<VoteRelease> {
 	await advisoryXactLockIds(tx, VOTE_BUDGET_LOCK_NAMESPACE, userId)
 
 	const voter = await tx
@@ -33,11 +38,11 @@ export async function spendVoteBudget(
 			spent: boolean
 			spent_counts_at: number | null
 		}>()
-	if (!voter) return null
+	if (!voter) return { countsAt: null, held: false }
 	const now = Number(voter.now)
 	if (voter.spent) {
-		const at = voter.spent_counts_at === null ? null : Number(voter.spent_counts_at)
-		return at !== null && at > now ? at : null
+		const countsAt = voter.spent_counts_at === null ? null : Number(voter.spent_counts_at)
+		return { countsAt, held: countsAt !== null && countsAt > now }
 	}
 
 	const countsAt = voter.exempt ? null : await holdUntil(tx, userId, vote, now, voter.created_at)
@@ -48,7 +53,7 @@ export async function spendVoteBudget(
 		)
 		.bind(userId, lyricsId, vote, now, countsAt)
 		.run()
-	return countsAt
+	return { countsAt, held: countsAt !== null }
 }
 
 async function holdUntil(
@@ -70,17 +75,17 @@ async function holdUntil(
 		)
 		.bind(userId, down - 1)
 		.first<{ counted_at: number }>()
-	const countsAt = slot ? Math.max(earliest, Number(slot.counted_at) + windowSec) : earliest
+	const countsAt = slot ? Math.max(earliest, Number(slot.counted_at) + windowSec + 1) : earliest
 	return countsAt > now ? countsAt : null
 }
 
 export async function pruneVoteBudgetLedger(env: Env): Promise<number> {
 	const pruned = await env.DB.prepare(
 		`DELETE FROM vote_budget_ledger
-		WHERE first_at <= ${NOW_EPOCH} - ? AND COALESCE(counts_at, first_at) <= ${NOW_EPOCH} - ?
+		WHERE counts_at IS NULL AND first_at < ${NOW_EPOCH} - ?
 		RETURNING 1`
 	)
-		.bind(windowSec, windowSec)
+		.bind(windowSec)
 		.all()
 	return pruned.results.length
 }
