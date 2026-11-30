@@ -184,6 +184,18 @@ describeIntegration("shadowban (integration)", () => {
 			expect(after.rows[0]).toEqual({ vote_count: 0, effective_score: 0 })
 		})
 
+		it("regression: a banned downvoter stops lowering the shown score", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const lyric = await submit(other)
+			await castVote(db.env, lyric, banned, -1)
+
+			await setBanned(db.env, BANNED_KEY, true)
+
+			const row = await db.pool.query("SELECT score FROM lyrics WHERE id = $1", [lyric])
+			expect(row.rows[0].score).toBe(0)
+		})
+
 		it("unban counts the old votes again", async () => {
 			const banned = await seedUser(BANNED_KEY)
 			const other = await seedUser(OTHER_KEY)

@@ -126,6 +126,15 @@ export async function awardPenaltyXp(
 	})
 }
 
+export async function revokePenaltyXp(env: Env, lyricsIds: number[]): Promise<void> {
+	if (lyricsIds.length === 0) return
+	await env.DB.prepare(
+		"DELETE FROM contribution_events WHERE kind = 'penalized' AND ref_type = 'lyric' AND ref_id = ANY(?::int[])"
+	)
+		.bind(lyricsIds)
+		.run()
+}
+
 export async function awardStrikePenaltyXp(
 	env: Env,
 	submitterId: number,

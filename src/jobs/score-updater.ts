@@ -5,14 +5,15 @@ import {
 	awardConsensusVotes,
 	awardFirstForSongXp,
 	awardPenaltyXp,
+	revokePenaltyXp,
 } from "@/db/contribution-events"
 import { invalidateCacheForLyric } from "@/db/lyrics"
-import { updateReputations } from "@/db/reputation"
 import {
 	COUNTED_VOTE_PREDICATE,
 	LOYAL_ONLY_EXPR_JOINED,
 	VOTE_HIDE_PREDICATE,
 } from "@/db/predicates"
+import { updateReputations } from "@/db/reputation"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
 
@@ -69,6 +70,7 @@ export async function recalculateScore(env: Env, lyricsId: number): Promise<void
 			vote_count = ?,
 			upvotes = ?,
 			downvotes = ?,
+			score = ?,
 			diversity_bonus = ?,
 			confidence = ?,
 			loyal_only = ?,
@@ -80,6 +82,7 @@ export async function recalculateScore(env: Env, lyricsId: number): Promise<void
 			update.vote_count,
 			upvotes,
 			downvotes,
+			upvotes - downvotes,
 			update.diversity_bonus,
 			update.confidence,
 			loyalOnly,
@@ -217,6 +220,30 @@ async function applyAutoHidePenalty(env: Env): Promise<void> {
 		affected_submitters: penalized.size,
 		affected_rows: flippedIds.length,
 		lyrics_ids: flippedIds.slice(0, 10),
+	})
+}
+
+export async function liftAutoHidePenalty(env: Env, lyricsIds: number[]): Promise<number[]> {
+	if (lyricsIds.length === 0) return []
+	return env.DB.transaction(async (tx) => {
+		const lifted = await tx
+			.prepare(
+				`UPDATE lyrics SET reputation_penalized = FALSE
+				WHERE id = ANY(?::int[]) AND reputation_penalized
+				RETURNING id, submitter_id`
+			)
+			.bind(lyricsIds)
+			.all<{ id: number; submitter_id: number | null }>()
+		const rows = lifted.results || []
+		await revokePenaltyXp(
+			{ ...env, DB: tx },
+			rows.map((r) => r.id)
+		)
+		const submitters = [
+			...new Set(rows.flatMap((r) => (r.submitter_id === null ? [] : [r.submitter_id]))),
+		]
+		await updateReputations({ ...env, DB: tx }, submitters)
+		return submitters
 	})
 }
 
