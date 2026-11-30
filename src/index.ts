@@ -26,7 +26,7 @@ import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
 import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
 import { runDumpJob } from "@/jobs/dump"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
-import { prepareStanding, updateScores } from "@/jobs/score-updater"
+import { prepareStanding, settleBans, updateScores } from "@/jobs/score-updater"
 import { auditThresholds } from "@/jobs/threshold-audit"
 import {
 	backfillRivalStrikes,
@@ -301,6 +301,12 @@ prepareStanding(env)
 		if (evicted !== null) log.info("primary lookup caches evicted", { videos: evicted })
 	})
 	.catch((err) => log.error("standing refresh failed", { error: (err as Error).message }))
+
+settleBans(env)
+	.then((settled) => {
+		if (settled > 0) log.info("ban settlement backfill complete", { settled })
+	})
+	.catch((err) => log.error("ban settlement backfill failed", { error: (err as Error).message }))
 
 backfillVoteIntegrity(env)
 	.then((result) => {

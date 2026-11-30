@@ -1,10 +1,12 @@
 import { config } from "@/config"
+import { type PendingSettlement, markSettled, pendingSettlements } from "@/db/ban-settlements"
 import { type AwardedBadge, evaluateAndAward } from "@/db/badges"
 import {
 	awardConfidenceXp,
 	awardConsensusVotes,
 	awardFirstForSongXp,
 	awardPenaltyXp,
+	revokeConfidenceXp,
 	revokePenaltyXp,
 } from "@/db/contribution-events"
 import { lapseUnqualifiedCases } from "@/db/flags"
@@ -203,6 +205,30 @@ export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<
 		.run()
 }
 
+export async function settleBans(env: Env, lyricsIds?: number[]): Promise<number> {
+	let settled = 0
+	for (const settlement of await pendingSettlements(env.DB, lyricsIds)) {
+		try {
+			await settleBan(env, settlement)
+			settled++
+		} catch (err) {
+			log.error("ban settlement failed", { lyricsId: settlement.lyrics_id, error: String(err) })
+		}
+	}
+	return settled
+}
+
+async function settleBan(env: Env, settlement: PendingSettlement): Promise<void> {
+	await recalculateScore(env, settlement.lyrics_id, { waitForLock: true })
+	if (settlement.submitter_id !== null && !settlement.submitter_banned) {
+		await revokeConfidenceXp(env, settlement.submitter_id, [settlement.lyrics_id], {
+			from: settlement.confidence_before,
+			afterEventId: settlement.xp_event_floor,
+		})
+	}
+	await markSettled(env.DB, settlement)
+}
+
 export interface UserBadgeAward {
 	userId: number
 	badges: AwardedBadge[]
@@ -219,6 +245,10 @@ export async function updateScores(
 
 	await awardConsensusVotes(env).catch((err) =>
 		log.error("consensus xp failed", { error: (err as Error).message })
+	)
+
+	await settleBans(env).catch((err) =>
+		log.error("ban settlement failed", { error: (err as Error).message })
 	)
 
 	const staleLyrics = await env.DB.prepare(`

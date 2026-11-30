@@ -1,4 +1,3 @@
-import { settleBans } from "@/db/ban-settlements"
 import { revokeConfidenceXpForLyrics } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
 import { lapseUnqualifiedCases } from "@/db/flags"
@@ -24,7 +23,7 @@ import {
 } from "@/db/vote-strikes"
 import { Logger } from "@/infra/logger"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
-import { recalculateScore } from "@/jobs/score-updater"
+import { recalculateScore, settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 
 const log = new Logger("cron")
@@ -42,6 +41,10 @@ export async function runVoteIntegrity(
 	now = Math.floor(Date.now() / 1000),
 	opts: { all?: boolean } = {}
 ): Promise<{ strikes: number; keys: number }> {
+	const bans = await settleBans(env).catch((err) => {
+		log.error("ban settlement failed", { error: String(err) })
+		return 0
+	})
 	const suspects = await findSuspectKeys(env, { now, all: opts.all })
 	const recorded = suspects.length > 0 ? await recordStrikes(env, suspects, now) : []
 	const rivalStrikes = await strikeRivals(env, now, opts.all)
@@ -66,7 +69,6 @@ export async function runVoteIntegrity(
 		}
 	}
 	const swept = await sweepLoyalLyrics(env)
-	const bans = await settleBans(env)
 	const lapsed = recorded.length === 0 ? 0 : await lapseAfterDiscounts(env)
 	if (settled === 0 && swept === 0 && resynced === 0 && bans === 0 && lapsed === 0) return result
 
