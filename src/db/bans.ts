@@ -84,13 +84,27 @@ function banChunk(env: Env, keyIds: string[], banned: boolean, cohortId: number 
 		if (banned) for (const user of users) await lockRevisionAuthor(tx, user.id)
 		await tx
 			.prepare(
-				`UPDATE users SET
-					banned_at = CASE WHEN ? THEN COALESCE(banned_at, EXTRACT(EPOCH FROM NOW())::INTEGER) END,
-					ban_cohort_id = CASE WHEN ? AND banned_at IS NOT NULL AND ?::int IS NOT NULL
-						THEN ban_cohort_id ELSE ?::int END
-				WHERE id = ANY(?::int[])`
+				`UPDATE users SET ban_cohort_id = CASE WHEN ? AND banned_at IS NOT NULL AND ?::int IS NOT NULL
+					THEN ban_cohort_id ELSE ?::int END
+				WHERE id = ANY(?::int[]) AND ban_cohort_id IS DISTINCT FROM
+					CASE WHEN ? AND banned_at IS NOT NULL AND ?::int IS NOT NULL THEN ban_cohort_id ELSE ?::int END`
 			)
-			.bind(banned, banned, cohortId, banned ? cohortId : null, ids)
+			.bind(
+				banned,
+				cohortId,
+				banned ? cohortId : null,
+				ids,
+				banned,
+				cohortId,
+				banned ? cohortId : null
+			)
+			.run()
+		await tx
+			.prepare(
+				`UPDATE users SET banned_at = CASE WHEN ? THEN COALESCE(banned_at, EXTRACT(EPOCH FROM NOW())::INTEGER) END
+				 WHERE id = ANY(?::int[])`
+			)
+			.bind(banned, ids)
 			.run()
 		const lyricsIds = await recordBanSettlements(tx, ids, { banned })
 		if (banned) for (const user of users) await withdrawPendingSuggestionsBy(tx, user.id)

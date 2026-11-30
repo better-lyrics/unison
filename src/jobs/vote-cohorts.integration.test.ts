@@ -129,6 +129,9 @@ describeIntegration("vote cohort detector", () => {
 	})
 
 	afterAll(async () => {
+		await db.pool.query("DELETE FROM council_events")
+		await db.pool.query("DELETE FROM ban_settlements")
+		await wipeRevisionData(db)
 		await db.pool.end()
 	})
 
