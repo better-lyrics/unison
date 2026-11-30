@@ -68,7 +68,7 @@ export function VoteControls({ variantId, videoId, variant, beforeReport }: Vote
   const upActive = variant.userVote === 1
   const downActive = variant.userVote === -1
   const heldLabel = (vote: 1 | -1) =>
-    mutations.held?.vote === vote && variant.userVote === vote
+    mutations.held?.variantId === variantId && mutations.held.vote === vote && variant.userVote === vote
       ? `Your vote counts in ${formatRemaining(mutations.held.countsAt - Math.floor(Date.now() / 1000))}`
       : null
 

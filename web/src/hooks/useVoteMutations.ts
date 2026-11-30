@@ -14,6 +14,7 @@ export interface UseVoteMutationsArgs {
 }
 
 export interface HeldVote {
+  variantId: number
   vote: 1 | -1
   countsAt: number
 }
@@ -137,7 +138,7 @@ export function useVoteMutations(args: UseVoteMutationsArgs): UseVoteMutationsRe
       return snap
     },
     onSuccess: (countsAt, value) => {
-      setHeld(countsAt === null ? null : { vote: value, countsAt })
+      setHeld(countsAt === null ? null : { variantId, vote: value, countsAt })
     },
     onError: (err, _value, snap) => {
       if (snap) restore(snap)

@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const upvote = vi.fn()
 const downvote = vi.fn()
 const report = vi.fn()
+let held: { variantId: number; vote: 1 | -1; countsAt: number } | null = null
 
 vi.mock("@/hooks/useVoteMutations", () => ({
-  useVoteMutations: () => ({ upvote, downvote, report }),
+  useVoteMutations: () => ({ upvote, downvote, report, held }),
 }))
 
 let sessionStatus: "signed-in" | "signed-out" | "loading" = "signed-in"
@@ -21,6 +22,7 @@ beforeEach(() => {
   upvote.mockReset()
   downvote.mockReset()
   report.mockReset()
+  held = null
   sessionStatus = "signed-in"
 })
 
@@ -133,5 +135,17 @@ describe("VoteControls", () => {
     fireEvent.mouseDown(screen.getByTestId("outside"))
     await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull())
     expect(report).not.toHaveBeenCalled()
+  })
+
+  it("regression: a held vote's hint stays on the variant it was cast on", async () => {
+    held = { variantId: 1, vote: -1, countsAt: Math.floor(Date.now() / 1000) + 5 * 3600 + 60 }
+    const { rerender } = render(<VoteControls variantId={2} videoId="v1" variant={{ score: 0, userVote: -1 }} />)
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /downvote/i }))
+    await new Promise((r) => setTimeout(r, 200))
+    expect(screen.queryByText(/counts in/i)).toBeNull()
+
+    rerender(<VoteControls variantId={1} videoId="v1" variant={{ score: 0, userVote: -1 }} />)
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /downvote/i }))
+    await waitFor(() => expect(screen.getByText("Your vote counts in 5h")).toBeTruthy())
   })
 })
