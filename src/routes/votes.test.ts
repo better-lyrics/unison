@@ -307,7 +307,7 @@ describe("DELETE /lyrics/:id/vote bearer path", () => {
 			{ id: 11, key_id: keyId },
 			LYRICS_ROW,
 			{ vote: 1, video_id: "vid7" },
-			null,
+			{ written: 1 },
 			null,
 		])
 		const env = makeEnv(db, cache)
@@ -485,7 +485,7 @@ describe("signed-envelope path regression", () => {
 			{ id: 22, key_id: keyId },
 			LYRICS_ROW,
 			{ vote: 1, video_id: "vid7" },
-			null,
+			{ written: 1 },
 			null,
 		])
 		const env = makeEnv(db, makeMockCache())
@@ -748,7 +748,7 @@ describe("vote rate limiting", () => {
 			{ id: 11, key_id: keyId },
 			LYRICS_ROW,
 			{ vote: 1, video_id: "vid7" },
-			null,
+			{ written: 1 },
 			null,
 		])
 		const app = voteRoutes(makeEnv(db, cache))

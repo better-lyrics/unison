@@ -139,11 +139,12 @@ export async function removeVote(
 		return { success: false, message: "No vote to remove" }
 	}
 
-	const { gen } = await writeVote(env, lyricsId, (tx) =>
+	const { written, gen } = await writeVote(env, lyricsId, (tx) =>
 		tx
 			.prepare("DELETE FROM votes WHERE lyrics_id = ? AND user_id = ? RETURNING 1 AS written")
 			.bind(lyricsId, userId)
 	)
+	if (!written) return { success: false, message: "No vote to remove" }
 
 	await invalidateCacheForLyric(env, lyricsId)
 	await updateUserAvgVote(env, userId)

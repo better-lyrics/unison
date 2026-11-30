@@ -6,7 +6,10 @@ import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
 import type { D1Compat } from "@/infra/database"
+import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
+
+const log = new Logger("db")
 
 export async function setBanned(env: Env, keyId: string, banned: boolean): Promise<boolean> {
 	return (await setBannedMany(env, [keyId], banned)) > 0
@@ -17,30 +20,34 @@ export async function setBannedMany(env: Env, keyIds: string[], banned: boolean)
 	const userIds: number[] = []
 	const lyricsIds = new Set<number>()
 	const { banChunkSize } = config.moderation
-	for (let start = 0; start < keyIds.length; start += banChunkSize) {
-		const chunk = await banChunk(env, keyIds.slice(start, start + banChunkSize), banned)
-		count += chunk.users.length
-		userIds.push(...chunk.users.map((u) => u.id))
-		for (const user of chunk.users) await invalidateCacheForAccount(env, user.key_id)
-		for (const id of chunk.lyricsIds) lyricsIds.add(id)
+	try {
+		for (let start = 0; start < keyIds.length; start += banChunkSize) {
+			const chunk = await banChunk(env, keyIds.slice(start, start + banChunkSize), banned)
+			count += chunk.users.length
+			userIds.push(...chunk.users.map((u) => u.id))
+			for (const user of chunk.users) await invalidateCacheForAccount(env, user.key_id)
+			for (const id of chunk.lyricsIds) lyricsIds.add(id)
+		}
+	} finally {
+		if (count > 0) {
+			await settleBans(
+				env,
+				[...lyricsIds].sort((a, b) => a - b)
+			)
+			await recheckReportCases(env, userIds, banned)
+			await evictFeedCaches(env)
+			await invalidateCuratorLeaderboardCache(env)
+		}
 	}
-	if (count === 0) return 0
-
-	await settleBans(
-		env,
-		[...lyricsIds].sort((a, b) => a - b)
-	)
-	if (banned) await lapseUnqualifiedCases(env)
-	else await reopenCasesReportedBy(env, userIds)
-	await evictFeedCaches(env)
-	await invalidateCuratorLeaderboardCache(env)
 	return count
 }
 
 function banChunk(env: Env, keyIds: string[], banned: boolean) {
 	return env.DB.transaction(async (tx) => {
 		const found = await tx
-			.prepare("SELECT id, key_id FROM users WHERE key_id = ANY(?::text[]) ORDER BY id FOR UPDATE")
+			.prepare(
+				"SELECT id, key_id FROM users WHERE key_id = ANY(?::text[]) ORDER BY id FOR NO KEY UPDATE"
+			)
 			.bind(keyIds)
 			.all<{ id: number; key_id: string }>()
 		const users = found.results
@@ -57,6 +64,15 @@ function banChunk(env: Env, keyIds: string[], banned: boolean) {
 		const lyricsIds = await recordBanSettlements(tx, ids)
 		return { users, lyricsIds }
 	})
+}
+
+async function recheckReportCases(env: Env, userIds: number[], banned: boolean): Promise<void> {
+	try {
+		if (banned) await lapseUnqualifiedCases(env)
+		else await reopenCasesReportedBy(env, userIds)
+	} catch (err) {
+		log.error("ban report case recheck failed", { error: String(err) })
+	}
 }
 
 export async function isBanned(db: D1Compat, userId: number): Promise<boolean> {

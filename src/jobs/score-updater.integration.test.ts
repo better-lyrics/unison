@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { config } from "@/config"
 import { awardConsensusVotes, getXp } from "@/db/contribution-events"
-import { castVote } from "@/db/votes"
+import { castVote, removeVote } from "@/db/votes"
 import { D1Compat } from "@/infra/database"
 import { SCORE_LOCK_NAMESPACE, recalculateScore, updateScores } from "@/jobs/score-updater"
 import { seedVerdictConfirmer, wipeCouncilTables } from "@/test/integration-harness"
@@ -770,6 +770,29 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			expect(await change).toEqual({ success: true, message: "Vote recorded" })
 			const rows = await pool.query("SELECT vote FROM votes WHERE lyrics_id = $1", [lyricId])
 			expect(rows.rows).toEqual([{ vote: -1 }])
+		})
+
+		it("regression: a removal that loses the race to another removal answers no vote to remove", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidRemoveRace")
+			const voter = await insertUser()
+			await castVote(env, lyricId, voter, 1)
+			const firstRemoval = await pool.connect()
+			let secondRemoval: Promise<{ success: boolean; message: string }>
+			try {
+				await firstRemoval.query("BEGIN")
+				await firstRemoval.query("DELETE FROM votes WHERE lyrics_id = $1 AND user_id = $2", [
+					lyricId,
+					voter,
+				])
+				secondRemoval = removeVote(env, lyricId, voter)
+				await new Promise((r) => setTimeout(r, 200))
+				await firstRemoval.query("COMMIT")
+			} finally {
+				firstRemoval.release()
+			}
+
+			expect(await secondRemoval).toEqual({ success: false, message: "No vote to remove" })
 		})
 
 		const isStale = async (lyricsId: number): Promise<boolean> =>

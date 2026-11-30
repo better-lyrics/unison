@@ -196,7 +196,7 @@ export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<
 			SELECT id FROM lyrics
 			WHERE ${changed} ${lyricsId === undefined ? "" : "AND id = ?"}
 			ORDER BY id
-			FOR UPDATE
+			FOR NO KEY UPDATE
 		) target
 		WHERE lyrics.id = target.id AND ${changed}`
 	)
