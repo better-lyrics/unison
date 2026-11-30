@@ -280,15 +280,15 @@ describe("removeVote", () => {
 
 	it("leaves the vote counts to the recalculation", async () => {
 		const cache = createMockCache()
-		const db = createMockDB([{ vote: 1, video_id: "vid" }])
+		const db = createMockDB([{ vote: 1, video_id: "vid" }, { written: 1 }, { gen: "1" }])
 		const env = createEnv(db, cache)
 
 		await removeVote(env, 1, 42)
 
 		const updates = db.calls.filter((c) => c.sql.includes("UPDATE lyrics"))
-		expect(updates.map((c) => c.sql).join()).not.toMatch(
-			/\b(upvotes|downvotes|vote_count|score)\s*=/
-		)
+		expect(updates).toHaveLength(1)
+		expect(updates[0].sql).toContain("score_gen = score_gen + 1")
+		expect(updates[0].sql).not.toMatch(/\b(upvotes|downvotes|vote_count|score)\s*=/)
 	})
 })
 

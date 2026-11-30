@@ -181,10 +181,16 @@ export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<
 	const hidden = `COALESCE(CASE WHEN vote_hidden_since IS NULL
 		THEN ${VOTE_HIDE_COUNT_RULE} AND standing_down >= ${config.moderation.autoHide.minStandingDownvotes}
 		ELSE ${VOTE_HIDE_KEEP_RULE} END, FALSE)`
+	const changed = `deleted_at IS NULL AND (vote_hidden_since IS NULL) = ${hidden}`
 	await env.DB.prepare(
 		`UPDATE lyrics SET vote_hidden_since = CASE WHEN ${hidden} THEN ${NOW_EPOCH} END
-		WHERE deleted_at IS NULL AND (vote_hidden_since IS NULL) = ${hidden}
-			${lyricsId === undefined ? "" : "AND id = ?"}`
+		FROM (
+			SELECT id FROM lyrics
+			WHERE ${changed} ${lyricsId === undefined ? "" : "AND id = ?"}
+			ORDER BY id
+			FOR UPDATE
+		) target
+		WHERE lyrics.id = target.id AND ${changed}`
 	)
 		.bind(...(lyricsId === undefined ? [] : [lyricsId]))
 		.run()
