@@ -69,7 +69,7 @@ export function cohortNote(e: CohortEvidence): string {
 				`Every pair shares at least ${count(e.pairs.minShared, "lyric")} (overlap at least ${Math.round(e.pairs.minJaccard * 100)}%).`
 			)
 		}
-		lines.push("They have no standing until the council decides.")
+		lines.push("The council decides what happens to them.")
 		return lines.join(" ")
 	}
 	const acted = { ban: "Banned", discount: "Discounted", hold: "Held" }[e.action]

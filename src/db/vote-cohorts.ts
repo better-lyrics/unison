@@ -9,7 +9,6 @@ export interface CohortMember {
 	direction: CohortDirection
 	keyCreatedAt: number
 	exempt: boolean
-	recentlyHeld: boolean
 	votes: number
 	directionVotes: number
 	medianGapSec: number | null
@@ -18,38 +17,69 @@ export interface CohortMember {
 }
 
 export async function findCohortMembers(env: Env, now: number): Promise<CohortMember[]> {
-	const { windowSec, minKeys, freshKeySec, freshSubmitterSec, submitterWindowSec } =
-		config.voteIntegrity.cohort
+	const {
+		windowSec,
+		minKeys,
+		minVotesPerKey,
+		creationClusterSec,
+		freshKeySec,
+		freshSubmitterSec,
+		submitterWindowSec,
+	} = config.voteIntegrity.cohort
 	const res = await env.DB.prepare(`
-		WITH live AS (
+		WITH raw AS (
 			SELECT v.user_id, v.lyrics_id, v.vote, v.created_at, l.submitter_id AS sid
 			FROM votes v
 			JOIN lyrics l ON l.id = v.lyrics_id
 			JOIN users u ON u.id = v.user_id
+			JOIN users s ON s.id = l.submitter_id
 			WHERE v.created_at >= ?::int AND v.created_at <= ?::int AND v.is_self_vote = 0
-				AND l.submitter_id IS NOT NULL AND l.deleted_at IS NULL AND u.banned_at IS NULL
-				AND u.votes_discounted_at IS NULL
+				AND l.deleted_at IS NULL AND s.key_id <> ?
+				AND u.banned_at IS NULL AND u.votes_discounted_at IS NULL
+				AND NOT EXISTS (SELECT 1 FROM vote_strike_holds h WHERE h.user_id = v.user_id)
+		),
+		fresh_keys AS (
+			SELECT r.user_id, u.created_at AS key_created
+			FROM raw r JOIN users u ON u.id = r.user_id
+			GROUP BY r.user_id, u.created_at
+			HAVING COUNT(*) >= ?::int AND u.created_at >= MIN(r.created_at) - ?::int
+		),
+		live AS (
+			SELECT raw.*, k.key_created FROM raw JOIN fresh_keys k ON k.user_id = raw.user_id
 		),
 		fresh_submitters AS (
 			SELECT id, created_at / ?::int AS bucket FROM users
-			WHERE id IN (SELECT sid FROM live) AND created_at >= ?::int AND key_id <> ?
+			WHERE id IN (SELECT sid FROM live) AND created_at >= ?::int
 		),
 		grouped AS (
-			SELECT 'c' || live.sid AS gkey, live.vote, live.user_id, live.sid FROM live
+			SELECT 'c' || live.sid AS gkey, live.vote, live.user_id, live.sid, live.key_created FROM live
 			UNION ALL
-			SELECT 'w' || f.bucket, live.vote, live.user_id, live.sid
-			FROM live
-			JOIN fresh_submitters f ON f.id = live.sid
-			JOIN users k ON k.id = live.user_id
-			WHERE live.vote = 1 AND k.created_at >= ?::int
+			SELECT 'w' || f.bucket, live.vote, live.user_id, live.sid, live.key_created
+			FROM live JOIN fresh_submitters f ON f.id = live.sid
+			WHERE live.vote = 1
 		),
 		cohorts AS (
 			SELECT gkey, vote FROM grouped GROUP BY gkey, vote
 			HAVING COUNT(DISTINCT user_id) >= ?::int AND (gkey LIKE 'c%' OR COUNT(DISTINCT sid) >= 2)
 		),
-		members AS (
-			SELECT DISTINCT g.user_id, g.vote
+		cohort_keys AS (
+			SELECT DISTINCT g.gkey, g.vote, g.user_id, g.key_created
 			FROM grouped g JOIN cohorts c ON c.gkey = g.gkey AND c.vote = g.vote
+		),
+		clustered AS (
+			SELECT gkey, vote FROM (
+				SELECT gkey, vote, COUNT(*) OVER (
+					PARTITION BY gkey, vote ORDER BY key_created
+					RANGE BETWEEN CURRENT ROW AND ?::int FOLLOWING
+				) AS together
+				FROM cohort_keys
+			) w
+			GROUP BY gkey, vote
+			HAVING MAX(together) >= ?::int
+		),
+		members AS (
+			SELECT DISTINCT k.user_id, k.vote
+			FROM cohort_keys k JOIN clustered c ON c.gkey = k.gkey AND c.vote = k.vote
 		),
 		member_votes AS (
 			SELECT live.* FROM live WHERE user_id IN (SELECT user_id FROM members)
@@ -76,11 +106,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			ORDER BY user_id, vote, COUNT(*) DESC, sid
 		)
 		SELECT m.user_id, m.vote, u.key_id, u.created_at, ${exemptFromAutoAction("u")} AS exempt,
-			EXISTS (SELECT 1 FROM vote_strike_holds h JOIN vote_strikes s ON s.id = h.strike_id
-				WHERE h.user_id = m.user_id AND s.undone_at IS NULL AND s.detected_at >= ?::int
-			) AS recently_held,
-			t.votes, t.up, t.last_vote,
-			p.median_gap, ts.sid
+			t.votes, t.up, t.last_vote, p.median_gap, ts.sid
 		FROM members m
 		JOIN users u ON u.id = m.user_id
 		JOIN tallies t ON t.user_id = m.user_id
@@ -91,12 +117,14 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 		.bind(
 			now - windowSec,
 			now,
+			COMMUNITY_KEY_ID,
+			minVotesPerKey,
+			freshKeySec,
 			submitterWindowSec,
 			now - freshSubmitterSec,
-			COMMUNITY_KEY_ID,
-			now - freshKeySec,
 			minKeys,
-			now - windowSec
+			creationClusterSec,
+			minKeys
 		)
 		.all<{
 			user_id: number
@@ -104,7 +132,6 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			key_id: string
 			created_at: number
 			exempt: boolean
-			recently_held: boolean
 			votes: number | string
 			up: number | string
 			last_vote: number
@@ -120,7 +147,6 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			direction: r.vote === 1 ? "up" : "down",
 			keyCreatedAt: r.created_at,
 			exempt: r.exempt,
-			recentlyHeld: r.recently_held,
 			votes,
 			directionVotes: r.vote === 1 ? up : votes - up,
 			medianGapSec: r.median_gap === null ? null : Number(r.median_gap),
@@ -235,7 +261,9 @@ export async function findCliquePairs(env: Env, now: number): Promise<CliquePair
 			SELECT e.* FROM eligible e JOIN narrow n ON n.lyrics_id = e.lyrics_id
 		),
 		sizes AS (
-			SELECT user_id, COUNT(*) AS n FROM targets GROUP BY user_id HAVING COUNT(*) >= ?::int
+			SELECT user_id, COUNT(*) AS n FROM eligible
+			WHERE user_id IN (SELECT user_id FROM targets GROUP BY user_id HAVING COUNT(*) >= ?::int)
+			GROUP BY user_id
 		),
 		pairs AS (
 			SELECT a.user_id AS a, b.user_id AS b, COUNT(*) AS shared
@@ -262,14 +290,12 @@ export async function findCliquePairs(env: Env, now: number): Promise<CliquePair
 	}))
 }
 
-export async function heldInOpenClique(env: Env, userIds: number[]): Promise<Set<number>> {
+export async function cliqueCaseKeys(env: Env): Promise<Set<number>> {
 	const res = await env.DB.prepare(
 		`SELECT DISTINCT h.user_id FROM vote_strike_holds h
 		JOIN vote_strikes s ON s.id = h.strike_id
-		WHERE h.user_id = ANY(?::int[]) AND s.kind = 'clique' AND s.undone_at IS NULL`
-	)
-		.bind(userIds)
-		.all<{ user_id: number }>()
+		WHERE NOT h.acted AND s.kind = 'clique'`
+	).all<{ user_id: number }>()
 	return new Set(res.results.map((r) => r.user_id))
 }
 

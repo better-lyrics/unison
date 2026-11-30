@@ -79,6 +79,9 @@ function banChunk(env: Env, keyIds: string[], banned: boolean, cohortId: number 
 			)
 			.bind(keyIds)
 			.all<{ id: number; key_id: string }>()
+		if (banned && cohortId !== null && !(await cohortStillOpen(tx, cohortId))) {
+			return { users: [], lyricsIds: [] }
+		}
 		const users = found.results
 		const ids = users.map((u) => u.id)
 		if (banned) for (const user of users) await lockRevisionAuthor(tx, user.id)
@@ -110,6 +113,14 @@ function banChunk(env: Env, keyIds: string[], banned: boolean, cohortId: number 
 		if (banned) for (const user of users) await withdrawPendingSuggestionsBy(tx, user.id)
 		return { users, lyricsIds }
 	})
+}
+
+async function cohortStillOpen(tx: D1Compat, cohortId: number): Promise<boolean> {
+	const strike = await tx
+		.prepare("SELECT 1 AS open FROM vote_strikes WHERE id = ? AND undone_at IS NULL FOR SHARE")
+		.bind(cohortId)
+		.first<{ open: number }>()
+	return strike !== null
 }
 
 async function recheckReportCases(env: Env, userIds: number[], banned: boolean): Promise<void> {

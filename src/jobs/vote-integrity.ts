@@ -10,9 +10,9 @@ import {
 	type CohortMember,
 	cohortTargets,
 	findCliquePairs,
+	cliqueCaseKeys,
 	findCohortMembers,
 	freshKeyVotes,
-	heldInOpenClique,
 } from "@/db/vote-cohorts"
 import {
 	type SuspectKey,
@@ -28,6 +28,7 @@ import {
 	recordStrikes,
 	revokeStrikeXp,
 	claimHeldKeysForBan,
+	leftoverCohortBans,
 	recordCohortStrike,
 	staleLoyalLyrics,
 	undoStrike,
@@ -199,6 +200,13 @@ export async function undoVoteStrike(
 	now = Math.floor(Date.now() / 1000)
 ): Promise<UndoStrikeResult> {
 	const undone = await undoStrike(env, strikeId, actorId, now)
+	if (undone.result === "already_undone") {
+		const leftover = await leftoverCohortBans(env, strikeId)
+		if (leftover.length === 0) return undone.result
+		await setBannedMany(env, leftover, false)
+		log.info("vote strike undo finished", { strikeId, actorId, keys: leftover.length })
+		return "undone"
+	}
 	if (undone.result !== "undone" || undone.submitterId === null) return undone.result
 
 	if (undone.bannedKeyIds.length > 0) await setBannedMany(env, undone.bannedKeyIds, false)
@@ -238,28 +246,34 @@ export interface CohortRunAction {
 
 export interface CohortRun {
 	skipped: boolean
+	dryRun: boolean
 	freshVotes: number
 	actions: CohortRunAction[]
 }
 
 const VOLUME_ALERT_KEY = "vote-integrity:volume-alert"
+const DRY_RUN_ALERT_KEY = "vote-integrity:dry-run-alert"
 
 export async function runCohortDetector(
 	env: Env,
-	now = Math.floor(Date.now() / 1000)
+	now = Math.floor(Date.now() / 1000),
+	opts: { dryRun?: boolean } = {}
 ): Promise<CohortRun> {
-	const run = await withVoteIntegrityLock(env, false, () => detectCohorts(env, now))
-	return run ?? { skipped: true, freshVotes: 0, actions: [] }
+	const dryRun = opts.dryRun ?? config.voteIntegrity.cohort.dryRun
+	const run = await withVoteIntegrityLock(env, false, () => detectCohorts(env, now, dryRun))
+	return run ?? { skipped: true, dryRun, freshVotes: 0, actions: [] }
 }
 
-async function detectCohorts(env: Env, now: number): Promise<CohortRun> {
-	await settleLeftoverBans(env)
+async function detectCohorts(env: Env, now: number, dryRun: boolean): Promise<CohortRun> {
+	if (!dryRun) await settleLeftoverBans(env)
 	const freshVotes = await alertOnVolume(env, now)
 	const members = await findCohortMembers(env, now)
 	const actions: CohortRunAction[] = []
 	for (const group of planCohorts(members)) {
 		try {
-			actions.push(...(await actOnCohort(env, group, now)))
+			actions.push(
+				...(dryRun ? await previewCohort(env, group, now) : await actOnCohort(env, group, now))
+			)
 		} catch (err) {
 			log.error("cohort action failed", {
 				direction: group.direction,
@@ -268,14 +282,34 @@ async function detectCohorts(env: Env, now: number): Promise<CohortRun> {
 			})
 		}
 	}
+	const acted = actions.filter((a) => a.action !== "hold")
+	if (dryRun) {
+		if (acted.length > 0) await alertDryRun(env, acted)
+		return { skipped: false, dryRun, freshVotes, actions }
+	}
 	if (actions.length > 0) {
 		await settlePendingStrikes(env, now)
 		await evictFeedCaches(env)
 		await invalidateCuratorLeaderboardCache(env)
 		log.warn("vote cohorts acted", { actions: actions.length, freshVotes })
-		await notify(actions.map((a) => a.note).join("\n\n"), { title: "Unison vote cohort" })
 	}
-	return { skipped: false, freshVotes, actions }
+	if (acted.length > 0) {
+		await notify(acted.map((a) => a.note).join("\n\n"), { title: "Unison vote cohort" })
+	}
+	return { skipped: false, dryRun, freshVotes, actions }
+}
+
+async function alertDryRun(env: Env, actions: CohortRunAction[]): Promise<void> {
+	log.warn("vote cohort dry run", {
+		actions: actions.map((a) => ({ action: a.action, direction: a.direction, keys: a.keys })),
+	})
+	if ((await env.CACHE.get(DRY_RUN_ALERT_KEY)) !== null) return
+	await env.CACHE.put(DRY_RUN_ALERT_KEY, "1", {
+		expirationTtl: config.voteIntegrity.cohort.volumeAlert.quietSec,
+	})
+	await notify(actions.map((a) => `Would have: ${a.note}`).join("\n\n"), {
+		title: "Unison vote cohort (dry run)",
+	})
 }
 
 async function settleLeftoverBans(env: Env): Promise<void> {
@@ -342,7 +376,7 @@ function planCohorts(members: CohortMember[]): CohortPlan[] {
 		const plan = plans.find((p) => p.direction === member.direction) as CohortPlan
 		if (action === "ban") plan.acted.push(member)
 		else if (action === "discount") discount.acted.push(member)
-		else if (!member.recentlyHeld) plan.held.push(member)
+		else plan.held.push(member)
 	}
 	return [...plans, discount].filter((p) => p.acted.length + p.held.length > 0)
 }
@@ -394,6 +428,7 @@ async function actOnCohort(env: Env, plan: CohortPlan, now: number): Promise<Coh
 		keyCount: plan.acted.length,
 		voteCount: plan.acted.reduce((sum, m) => sum + m.directionVotes, 0),
 		heldIds: plan.held.map((m) => m.userId),
+		actedIds: plan.acted.map((m) => m.userId),
 		evidence,
 		now,
 	})
@@ -408,6 +443,22 @@ async function actOnCohort(env: Env, plan: CohortPlan, now: number): Promise<Coh
 	return [
 		{
 			strikeId,
+			action,
+			direction: plan.direction,
+			keys: plan.acted.length,
+			held: plan.held.length,
+			note: cohortNote(evidence),
+		},
+	]
+}
+
+async function previewCohort(env: Env, plan: CohortPlan, now: number): Promise<CohortRunAction[]> {
+	const action: CohortAction =
+		plan.kind === "discount" ? "discount" : plan.acted.length > 0 ? "ban" : "hold"
+	const evidence = await evidenceFor(env, plan, action, now)
+	return [
+		{
+			strikeId: 0,
 			action,
 			direction: plan.direction,
 			keys: plan.acted.length,
@@ -453,24 +504,29 @@ async function discountCohort(env: Env, plan: CohortPlan, now: number): Promise<
 
 export async function runCliquePass(
 	env: Env,
-	now = Math.floor(Date.now() / 1000)
+	now = Math.floor(Date.now() / 1000),
+	opts: { dryRun?: boolean } = {}
 ): Promise<{ cases: number; keys: number }> {
-	const result = await withVoteIntegrityLock(env, true, () => findCliques(env, now))
+	const dryRun = opts.dryRun ?? config.voteIntegrity.cohort.dryRun
+	const result = await withVoteIntegrityLock(env, true, () => findCliques(env, now, dryRun))
 	return result ?? { cases: 0, keys: 0 }
 }
 
-async function findCliques(env: Env, now: number): Promise<{ cases: number; keys: number }> {
+async function findCliques(
+	env: Env,
+	now: number,
+	dryRun: boolean
+): Promise<{ cases: number; keys: number }> {
 	const { windowSec, minKeys } = config.voteIntegrity.clique
-	const pairs = await findCliquePairs(env, now)
+	const known = await cliqueCaseKeys(env)
+	const pairs = (await findCliquePairs(env, now)).filter((p) => !known.has(p.a) && !known.has(p.b))
 	const groups = cliqueGroups(
 		pairs.map((p) => [p.a, p.b]),
 		minKeys
 	)
-	const held = await heldInOpenClique(env, groups.flat())
 	const notes: string[] = []
 	let keys = 0
 	for (const group of groups) {
-		if (group.every((k) => held.has(k))) continue
 		try {
 			const members = new Set(group)
 			const inside = pairs.filter((p) => members.has(p.a) && members.has(p.b))
@@ -499,15 +555,18 @@ async function findCliques(env: Env, now: number): Promise<{ cases: number; keys
 					minJaccard: Math.min(...inside.map((p) => p.jaccard)),
 				},
 			}
-			await recordCohortStrike(env, {
-				kind: "clique",
-				submitterId: targets.curators[0]?.userId ?? group[0],
-				keyCount: 0,
-				voteCount: inside.reduce((sum, p) => sum + p.shared, 0),
-				heldIds: group,
-				evidence,
-				now,
-			})
+			if (!dryRun) {
+				await recordCohortStrike(env, {
+					kind: "clique",
+					submitterId: targets.curators[0]?.userId ?? group[0],
+					keyCount: 0,
+					voteCount: inside.reduce((sum, p) => sum + p.shared, 0),
+					heldIds: group,
+					actedIds: [],
+					evidence,
+					now,
+				})
+			}
 			notes.push(cohortNote(evidence))
 			keys += group.length
 		} catch (err) {
@@ -515,8 +574,10 @@ async function findCliques(env: Env, now: number): Promise<{ cases: number; keys
 		}
 	}
 	if (notes.length > 0) {
-		log.warn("vote cliques found", { cases: notes.length, keys })
-		await notify(notes.join("\n\n"), { title: "Unison vote clique" })
+		log.warn("vote cliques found", { cases: notes.length, keys, dryRun })
+		await notify(notes.join("\n\n"), {
+			title: dryRun ? "Unison vote clique (dry run)" : "Unison vote clique",
+		})
 	}
 	return { cases: notes.length, keys }
 }

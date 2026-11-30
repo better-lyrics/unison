@@ -16,10 +16,6 @@ const rankedVotes = (
 const COUNCIL = "SELECT user_id FROM committee_members"
 const HAS_STANDING = `(u.standing_at IS NOT NULL OR u.id IN (${COUNCIL}))`
 
-export const inOpenClique = (userId: string) => `EXISTS (SELECT 1 FROM vote_strike_holds h
-	JOIN vote_strikes s ON s.id = h.strike_id
-	WHERE h.user_id = ${userId} AND s.kind = 'clique' AND s.undone_at IS NULL)`
-
 export const exemptFromAutoAction = (u: string) =>
 	`(${u}.standing_at IS NOT NULL OR ${u}.id IN (${COUNCIL}) OR ${u}.key_id = '${COMMUNITY_KEY_ID}')`
 
@@ -46,7 +42,6 @@ const earnedSql = `WITH early AS (${confirmedEarlyVotesSql({
 	confirmer: `(u.id = ANY(?::int[]) OR u.id IN (${COUNCIL}))`,
 })})
 	SELECT user_id FROM early
-	WHERE NOT ${inOpenClique("early.user_id")}
 	GROUP BY user_id
 	HAVING SUM(CASE WHEN vote = verdict THEN 1 ELSE -1 END) >= ${minNet}
 		AND COUNT(DISTINCT submitter_id) FILTER (WHERE vote = verdict) >= 2`
@@ -73,8 +68,7 @@ function writeStanding(env: Env, granted: number[]): Promise<number[]> {
 			.prepare(
 				`WITH target AS (
 					SELECT u.id, ((u.id = ANY(?::int[]) OR u.id IN (${COUNCIL}))
-						AND u.banned_at IS NULL AND u.votes_discounted_at IS NULL
-						AND NOT ${inOpenClique("u.id")}) AS has_standing
+						AND u.banned_at IS NULL AND u.votes_discounted_at IS NULL) AS has_standing
 					FROM users u
 				)
 				UPDATE users SET standing_at = CASE WHEN t.has_standing THEN ${NOW_EPOCH} END

@@ -1,3 +1,5 @@
+import { config } from "@/config"
+import { setBannedMany } from "@/db/bans"
 import { recordStrikes } from "@/db/vote-strikes"
 import { recalculateScore } from "@/jobs/score-updater"
 import {
@@ -103,7 +105,7 @@ async function strikes() {
 
 async function holds(strikeId: number): Promise<number[]> {
 	const { rows } = await db.pool.query<{ user_id: number }>(
-		"SELECT user_id FROM vote_strike_holds WHERE strike_id = $1 ORDER BY user_id",
+		"SELECT user_id FROM vote_strike_holds WHERE strike_id = $1 AND NOT acted ORDER BY user_id",
 		[strikeId]
 	)
 	return rows.map((r) => r.user_id)
@@ -122,6 +124,29 @@ async function councilKinds(): Promise<string[]> {
 		"SELECT kind FROM council_events ORDER BY id"
 	)
 	return rows.map((r) => r.kind)
+}
+
+const LIVE = { dryRun: false }
+const detect = (at = NOW) => runCohortDetector(db.env, at, LIVE)
+
+async function ntfyTitles(run: () => Promise<unknown>): Promise<string[]> {
+	const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null))
+	const previous = process.env.NTFY_TOPIC_URL
+	process.env.NTFY_TOPIC_URL = "https://ntfy.invalid/topic"
+	try {
+		await run()
+		return fetchSpy.mock.calls.map((c) => String((c[1]?.headers as Record<string, string>).Title))
+	} finally {
+		process.env.NTFY_TOPIC_URL = previous
+		fetchSpy.mockRestore()
+	}
+}
+
+async function expectNoAction(keys: number[], run = () => detect()) {
+	const result = (await run()) as { actions: unknown[] }
+	expect(result.actions).toEqual([])
+	expect(await strikes()).toEqual([])
+	expect((await userState(keys)).some((u) => u.banned || u.discounted)).toBe(false)
 }
 
 describeIntegration("vote cohort detector", () => {
@@ -155,7 +180,7 @@ describeIntegration("vote cohort detector", () => {
 			for (const id of lyrics) await recalculateScore(db.env, id)
 			expect(Math.min(...(await downvotes(lyrics)))).toBeGreaterThan(0)
 
-			const result = await runCohortDetector(db.env, NOW)
+			const result = await detect()
 
 			expect(result.skipped).toBe(false)
 			const [strike] = await strikes()
@@ -168,7 +193,19 @@ describeIntegration("vote cohort detector", () => {
 			expect(await councilKinds()).toContain("vote_cohort")
 		})
 
-		it("never bans keys with standing, council members or the community key, and holds them for the council", async () => {
+		it("regression: aged honest keys downvoting one lyric each of a big curator trigger nothing", async () => {
+			const { lyrics } = await curatorWith(12)
+			const critics: number[] = []
+			for (let k = 0; k < 10; k++) {
+				const key = await seedKey(NOW - 300 * DAY + k * DAY)
+				await vote(key, lyrics[k], -1, NOW - 50 * MINUTE + k * 4 * MINUTE)
+				critics.push(key)
+			}
+
+			await expectNoAction(critics)
+		})
+
+		it("never bans keys with standing or council members, and leaves aged ones out of the cohort", async () => {
 			const { lyrics } = await curatorWith(20)
 			const attackers = await burst(lyrics, {
 				keys: 12,
@@ -185,19 +222,42 @@ describeIntegration("vote cohort detector", () => {
 				await vote(member, id, -1, NOW - 19 * MINUTE + i * 300)
 			}
 
-			await runCohortDetector(db.env, NOW)
+			await detect()
 
 			const state = await userState([standing, member, ...attackers])
 			expect(state.filter((u) => u.banned).map((u) => u.id)).toEqual(attackers)
-			const [strike] = await strikes()
-			expect(await holds(strike.id)).toEqual([standing, member].sort((a, b) => a - b))
-			expect(strike.evidence[0].heldCount).toBe(2)
+		})
+
+		it("holds fresh council members for the council once, without paging anyone", async () => {
+			const { lyrics } = await curatorWith(12)
+			const members: number[] = []
+			for (let k = 0; k < 10; k++) {
+				const id = await seedKey(NOW - 2 * HOUR + k)
+				await db.pool.query(
+					"INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')",
+					[id]
+				)
+				for (let i = 0; i < 3; i++)
+					await vote(id, lyrics[(k + i) % 12], -1, NOW - 30 * MINUTE + k * 60 + i * 5)
+				members.push(id)
+			}
+
+			const titles = await ntfyTitles(async () => {
+				await detect()
+				await detect(NOW + 5 * MINUTE)
+			})
+
+			const all = await strikes()
+			expect(all).toHaveLength(1)
+			expect(await holds(all[0].id)).toEqual(members)
+			expect((await userState(members)).some((u) => u.banned || u.discounted)).toBe(false)
+			expect(titles.filter((t) => t.includes("cohort"))).toEqual([])
 		})
 
 		it("regression: a cohort aimed at a curator never makes the curator's own later strike a repeat", async () => {
 			const { curator, lyrics } = await curatorWith(12)
 			await burst(lyrics, { keys: 10, dir: -1, perKey: 6, gapSec: 5, start: NOW - 30 * MINUTE })
-			await runCohortDetector(db.env, NOW)
+			await detect()
 			const fan = await seedKey(NOW - DAY)
 			await vote(fan, lyrics[0], 1, NOW - MINUTE)
 
@@ -215,23 +275,6 @@ describeIntegration("vote cohort detector", () => {
 			expect(strike.repeat).toBe(false)
 		})
 
-		it("does not open a new case every run for the same held keys", async () => {
-			const { lyrics } = await curatorWith(12)
-			const keys: number[] = []
-			for (let k = 0; k < 10; k++) {
-				const key = await seedKey(NOW - 300 * DAY)
-				await db.pool.query("UPDATE users SET standing_at = $1 WHERE id = $2", [NOW - DAY, key])
-				await vote(key, lyrics[k], -1, NOW - 30 * MINUTE + k * 60)
-				keys.push(key)
-			}
-
-			await runCohortDetector(db.env, NOW)
-			await runCohortDetector(db.env, NOW + 5 * MINUTE)
-
-			expect(await strikes()).toHaveLength(1)
-			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
-		})
-
 		it("undo unbans exactly that cohort and counts its votes again", async () => {
 			const { lyrics } = await curatorWith(12)
 			const keys = await burst(lyrics, {
@@ -242,7 +285,7 @@ describeIntegration("vote cohort detector", () => {
 				start: NOW - 30 * MINUTE,
 			})
 			const manual = keys[0]
-			await runCohortDetector(db.env, NOW)
+			await detect()
 			await db.pool.query("UPDATE users SET ban_cohort_id = NULL WHERE id = $1", [manual])
 			const [strike] = await strikes()
 			const admin = await seedCouncilMember(db, `cohort-admin-${process.pid}`)
@@ -256,6 +299,49 @@ describeIntegration("vote cohort detector", () => {
 			expect(total).toBe(9 * 6)
 			expect(await councilKinds()).toContain("vote_strike_undo")
 		})
+
+		it("regression: the next run does not ban a cohort the council undid", async () => {
+			const { lyrics } = await curatorWith(12)
+			const keys = await burst(lyrics, {
+				keys: 10,
+				dir: -1,
+				perKey: 6,
+				gapSec: 5,
+				start: NOW - 30 * MINUTE,
+			})
+			await detect()
+			const [strike] = await strikes()
+			await undoVoteStrike(
+				db.env,
+				strike.id,
+				await seedCouncilMember(db, `undo-ban-${process.pid}`)
+			)
+
+			const rerun = await detect(NOW + 5 * MINUTE)
+
+			expect(rerun.actions).toEqual([])
+			expect(await strikes()).toHaveLength(1)
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+		})
+
+		it("regression: a retried undo unbans keys a failed first attempt left banned", async () => {
+			const { lyrics } = await curatorWith(12)
+			const keys = await burst(lyrics, {
+				keys: 10,
+				dir: -1,
+				perKey: 6,
+				gapSec: 5,
+				start: NOW - 30 * MINUTE,
+			})
+			await detect()
+			const [strike] = await strikes()
+			await db.pool.query("UPDATE vote_strikes SET undone_at = $1 WHERE id = $2", [NOW, strike.id])
+
+			expect(
+				await undoVoteStrike(db.env, strike.id, await seedCouncilMember(db, `retry-${process.pid}`))
+			).toBe("undone")
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+		})
 	})
 
 	describe("upvote cohorts", () => {
@@ -264,20 +350,40 @@ describeIntegration("vote cohort detector", () => {
 			const ring = await burst(lyrics, {
 				keys: 12,
 				dir: 1,
-				perKey: 2,
+				perKey: 3,
 				gapSec: 10 * MINUTE,
 				start: NOW - 50 * MINUTE,
 			})
 
-			await runCohortDetector(db.env, NOW)
+			await detect()
 
 			const [strike] = await strikes()
-			expect(strike).toMatchObject({ kind: "cohort", submitter_id: curator })
+			expect(strike).toMatchObject({ kind: "cohort", submitter_id: curator, repeat: false })
 			expect(strike.evidence[0]).toMatchObject({ action: "discount", direction: "up" })
 			const state = await userState(ring)
 			expect(state.every((u) => !u.banned && u.discounted && u.vote_strike_id === strike.id)).toBe(
 				true
 			)
+		})
+
+		it("regression: the next run does not discount a ring the council undid", async () => {
+			const { lyrics } = await curatorWith(4, NOW - 30 * DAY)
+			const ring = await burst(lyrics, {
+				keys: 12,
+				dir: 1,
+				perKey: 3,
+				gapSec: 10 * MINUTE,
+				start: NOW - 50 * MINUTE,
+			})
+			await detect()
+			const [strike] = await strikes()
+			await undoVoteStrike(db.env, strike.id, await seedCouncilMember(db, `undo-up-${process.pid}`))
+
+			const rerun = await detect(NOW + 5 * MINUTE)
+
+			expect(rerun.actions).toEqual([])
+			expect(await strikes()).toHaveLength(1)
+			expect((await userState(ring)).some((u) => u.discounted)).toBe(false)
 		})
 
 		it("bans a machine-paced ring", async () => {
@@ -290,7 +396,7 @@ describeIntegration("vote cohort detector", () => {
 				start: NOW - 30 * MINUTE,
 			})
 
-			await runCohortDetector(db.env, NOW)
+			await detect()
 
 			expect((await userState(ring)).every((u) => u.banned && !u.discounted)).toBe(true)
 		})
@@ -315,9 +421,37 @@ describeIntegration("vote cohort detector", () => {
 				ring.push(key)
 			}
 
-			await runCohortDetector(db.env, NOW)
+			await detect()
 
 			expect((await userState(ring)).every((u) => u.banned)).toBe(true)
+		})
+
+		it("regression: aged honest fans upvoting twice in quick succession trigger nothing", async () => {
+			const { lyrics } = await curatorWith(4)
+			const fans: number[] = []
+			for (let k = 0; k < 10; k++) {
+				const fan = await seedKey(NOW - 200 * DAY + k * DAY)
+				const at = NOW - 50 * MINUTE + k * 3 * MINUTE
+				await vote(fan, lyrics[0], 1, at)
+				await vote(fan, lyrics[1], 1, at + 20)
+				fans.push(fan)
+			}
+
+			await expectNoAction(fans)
+		})
+
+		it("regression: twelve honest fans of one curator who signed up over the day trigger nothing", async () => {
+			const { lyrics } = await curatorWith(6)
+			const fans: number[] = []
+			for (let k = 0; k < 12; k++) {
+				const fan = await seedKey(NOW - 23 * HOUR + k * 2 * HOUR - 10 * MINUTE)
+				for (let i = 0; i < 3; i++) {
+					await vote(fan, lyrics[(k + i) % 6], 1, NOW - 55 * MINUTE + k * 4 * MINUTE + i * 40)
+				}
+				fans.push(fan)
+			}
+
+			await expectNoAction(fans)
 		})
 	})
 
@@ -333,11 +467,29 @@ describeIntegration("vote cohort detector", () => {
 			fans.push(fan)
 		}
 
-		const result = await runCohortDetector(db.env, NOW)
+		await expectNoAction(fans)
+	})
 
-		expect(result.actions).toEqual([])
+	it("in dry run, reports what it would do and changes nothing", async () => {
+		const { lyrics } = await curatorWith(12)
+		const keys = await burst(lyrics, {
+			keys: 10,
+			dir: -1,
+			perKey: 6,
+			gapSec: 5,
+			start: NOW - 30 * MINUTE,
+		})
+		let result: Awaited<ReturnType<typeof runCohortDetector>> | null = null
+
+		const titles = await ntfyTitles(async () => {
+			result = await runCohortDetector(db.env, NOW, { dryRun: true })
+		})
+
+		expect(result).toMatchObject({ dryRun: true, actions: [{ action: "ban", keys: 10 }] })
+		expect(titles.filter((t) => t.includes("dry run"))).toHaveLength(1)
 		expect(await strikes()).toEqual([])
-		expect((await userState(fans)).some((u) => u.banned || u.discounted)).toBe(false)
+		expect(await councilKinds()).toEqual([])
+		expect((await userState(keys)).some((u) => u.banned)).toBe(false)
 	})
 
 	it("skips a run while the vote integrity job holds the lock", async () => {
@@ -347,7 +499,7 @@ describeIntegration("vote cohort detector", () => {
 		try {
 			await holder.query("BEGIN")
 			await holder.query("SELECT pg_advisory_xact_lock($1::int, $2::int)", VOTE_INTEGRITY_LOCK)
-			expect((await runCohortDetector(db.env, NOW)).skipped).toBe(true)
+			expect((await detect()).skipped).toBe(true)
 		} finally {
 			await holder.query("COMMIT")
 			holder.release()
@@ -358,20 +510,11 @@ describeIntegration("vote cohort detector", () => {
 	it("alerts on fresh-key volume once an hour and on every new cohort", async () => {
 		const { lyrics } = await curatorWith(20)
 		await burst(lyrics, { keys: 30, dir: -1, perKey: 15, gapSec: 4, start: NOW - 40 * MINUTE })
-		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null))
-		const previous = process.env.NTFY_TOPIC_URL
-		process.env.NTFY_TOPIC_URL = "https://ntfy.invalid/topic"
-		let titles: string[] = []
-		try {
-			await runCohortDetector(db.env, NOW)
-			await runCohortDetector(db.env, NOW + 5 * MINUTE)
-			titles = fetchSpy.mock.calls.map((c) =>
-				String((c[1]?.headers as Record<string, string>).Title)
-			)
-		} finally {
-			process.env.NTFY_TOPIC_URL = previous
-			fetchSpy.mockRestore()
-		}
+
+		const titles = await ntfyTitles(async () => {
+			await detect()
+			await detect(NOW + 5 * MINUTE)
+		})
 
 		expect(titles.filter((t) => t.includes("volume"))).toHaveLength(1)
 		expect(titles.filter((t) => t.includes("cohort"))).toHaveLength(1)
@@ -397,14 +540,40 @@ describeIntegration("vote cohort detector", () => {
 				honest.push(key)
 			}
 
-			const result = await runCliquePass(db.env, NOW)
+			const result = await runCliquePass(db.env, NOW, LIVE)
 
 			expect(result).toEqual({ cases: 1, keys: 4 })
 			const [strike] = await strikes()
 			expect(strike).toMatchObject({ kind: "clique", key_count: 0 })
 			expect(await holds(strike.id)).toEqual(farm)
 			expect(await councilKinds()).toEqual(["vote_clique"])
-			expect(await runCliquePass(db.env, NOW + DAY)).toEqual({ cases: 0, keys: 0 })
+			expect(await runCliquePass(db.env, NOW + DAY, LIVE)).toEqual({ cases: 0, keys: 0 })
+		})
+
+		it("regression: votes on crowded lyrics still count toward each key's overlap", async () => {
+			const shared = (await curatorWith(5)).lyrics
+			const crowded = (await curatorWith(8)).lyrics
+			const crowd = await db.pool.query<{ id: number }>(
+				`INSERT INTO users (key_id, created_at)
+				SELECT 'crowd-' || $1 || '-' || g, $2 FROM generate_series(1, $3) g RETURNING id`,
+				[process.pid, NOW - 300 * DAY, config.voteIntegrity.clique.fanOutCap + 1]
+			)
+			for (const id of crowded) {
+				await db.pool.query(
+					`INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at)
+					SELECT $1, unnest($2::int[]), 1, 0, $3, $3`,
+					[id, crowd.rows.map((r) => r.id), NOW - 5 * DAY]
+				)
+			}
+			const fans: number[] = []
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(NOW - 300 * DAY)
+				for (const [i, id] of shared.entries()) await vote(key, id, 1, NOW - 20 * DAY + i * DAY)
+				for (const [i, id] of crowded.entries()) await vote(key, id, -1, NOW - 10 * DAY + i * HOUR)
+				fans.push(key)
+			}
+
+			expect(await runCliquePass(db.env, NOW, LIVE)).toEqual({ cases: 0, keys: 0 })
 		})
 
 		it("an admin can ban the held keys and undo brings them back", async () => {
@@ -415,7 +584,7 @@ describeIntegration("vote cohort detector", () => {
 				for (const [i, id] of targets.entries()) await vote(key, id, -1, NOW - 15 * DAY + i * DAY)
 				farm.push(key)
 			}
-			await runCliquePass(db.env, NOW)
+			await runCliquePass(db.env, NOW, LIVE)
 			const [strike] = await strikes()
 			const admin = await seedCouncilMember(db, `clique-admin-${process.pid}`)
 
@@ -424,6 +593,29 @@ describeIntegration("vote cohort detector", () => {
 				true
 			)
 			expect(await undoVoteStrike(db.env, strike.id, admin)).toBe("undone")
+			expect((await userState(farm)).some((u) => u.banned)).toBe(false)
+		})
+
+		it("regression: banning held keys of a case undone in between bans nobody", async () => {
+			const targets = (await curatorWith(6)).lyrics
+			const farm: number[] = []
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(NOW - 300 * DAY)
+				for (const [i, id] of targets.entries()) await vote(key, id, -1, NOW - 15 * DAY + i * DAY)
+				farm.push(key)
+			}
+			await runCliquePass(db.env, NOW, LIVE)
+			const [strike] = await strikes()
+			const keyIds = (
+				await db.pool.query<{ key_id: string }>(
+					"SELECT key_id FROM users WHERE id = ANY($1::int[])",
+					[farm]
+				)
+			).rows.map((r) => r.key_id)
+			await db.pool.query("UPDATE vote_strikes SET undone_at = $1 WHERE id = $2", [NOW, strike.id])
+
+			await setBannedMany(db.env, keyIds, true, { cohortId: strike.id })
+
 			expect((await userState(farm)).some((u) => u.banned)).toBe(false)
 		})
 	})

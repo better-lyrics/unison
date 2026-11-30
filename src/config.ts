@@ -267,8 +267,11 @@ export const config = {
 		multiplier: { windowSec: 30 * 86400, one: 0.8, many: 0.6 },
 		cohort: {
 			schedule: "*/5 * * * *",
+			dryRun: true,
 			windowSec: 3600,
 			minKeys: 10,
+			minVotesPerKey: 3,
+			creationClusterSec: 3600,
 			machineGapSec: 27,
 			freshKeySec: 86400,
 			freshSubmitterSec: 7 * 86400,

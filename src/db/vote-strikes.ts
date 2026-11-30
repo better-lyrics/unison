@@ -10,6 +10,7 @@ import {
 	LOYAL_ONLY_EXPR_JOINED,
 	RIVAL_DOWNVOTE_EXPR,
 } from "@/db/predicates"
+import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
 import { type CohortEvidence, cohortNote } from "@/utils/vote-cohort"
@@ -285,8 +286,7 @@ interface StrikeWrite {
 const MERGE_CLASS = "CASE WHEN kind IN ('rival', 'cohort', 'clique') THEN kind ELSE 'ring' END"
 const mergeClass = (kind: StrikeKind) =>
 	kind === "rival" || kind === "cohort" || kind === "clique" ? kind : "ring"
-const COUNTS_TOWARD_REPEAT =
-	"(kind NOT IN ('cohort', 'clique') OR evidence -> 0 ->> 'action' = 'discount')"
+const COUNTS_TOWARD_REPEAT = "kind NOT IN ('cohort', 'clique')"
 const appendEvidence = "COALESCE(evidence, '[]'::jsonb) || jsonb_build_array(?::jsonb)"
 
 type WrittenStrike = Omit<RecordedStrike, "submitterId" | "keyIds">
@@ -331,7 +331,7 @@ async function writeStrike(txEnv: Env, w: StrikeWrite): Promise<WrittenStrike> {
 		)
 		.bind(w.submitterId)
 		.first()
-	const repeat = !w.backfill && earlier !== null
+	const repeat = !w.backfill && earlier !== null && w.kind !== "cohort"
 	const inserted = await tx
 		.prepare(
 			`INSERT INTO vote_strikes (submitter_id, kind, detected_at, key_count, vote_count, repeat, backfill,
@@ -405,6 +405,7 @@ async function recordSubmitterStrike(
 		)
 		.bind(now, strike.strikeId, keyIds)
 		.run()
+	if (evidence) await recordStrikeKeys(tx, strike.strikeId, keyIds, true)
 	return { ...strike, submitterId, keyIds }
 }
 
@@ -672,12 +673,29 @@ export async function hasRivalStrike(env: Env): Promise<boolean> {
 	)
 }
 
+async function recordStrikeKeys(
+	tx: D1Compat,
+	strikeId: number,
+	userIds: number[],
+	acted: boolean
+): Promise<void> {
+	if (userIds.length === 0) return
+	await tx
+		.prepare(
+			`INSERT INTO vote_strike_holds (strike_id, user_id, acted)
+			SELECT ?, unnest(?::int[]), ? ON CONFLICT DO NOTHING`
+		)
+		.bind(strikeId, userIds, acted)
+		.run()
+}
+
 export interface CohortStrikeWrite {
 	kind: "cohort" | "clique"
 	submitterId: number
 	keyCount: number
 	voteCount: number
 	heldIds: number[]
+	actedIds: number[]
 	evidence: CohortEvidence
 	now: number
 }
@@ -702,15 +720,8 @@ export async function recordCohortStrike(env: Env, w: CohortStrikeWrite): Promis
 			)
 			.first<{ id: number }>()
 		if (!inserted) throw new Error(`cohort strike insert returned no row for ${w.submitterId}`)
-		if (w.heldIds.length > 0) {
-			await tx
-				.prepare(
-					`INSERT INTO vote_strike_holds (strike_id, user_id)
-					SELECT ?, unnest(?::int[]) ON CONFLICT DO NOTHING`
-				)
-				.bind(inserted.id, w.heldIds)
-				.run()
-		}
+		await recordStrikeKeys(tx, inserted.id, w.heldIds, false)
+		await recordStrikeKeys(tx, inserted.id, w.actedIds, true)
 		await recordCouncilEvent(tx, {
 			actorId: null,
 			kind: w.kind === "clique" ? "vote_clique" : "vote_cohort",
@@ -745,7 +756,7 @@ export async function claimHeldKeysForBan(
 			.prepare(
 				`SELECT u.key_id FROM vote_strike_holds h
 				JOIN users u ON u.id = h.user_id
-				WHERE h.strike_id = ? AND u.banned_at IS NULL AND u.key_id <> ?
+				WHERE h.strike_id = ? AND NOT h.acted AND u.banned_at IS NULL AND u.key_id <> ?
 					AND u.id NOT IN (SELECT user_id FROM committee_members)
 				ORDER BY u.id`
 			)
@@ -763,4 +774,16 @@ export async function claimHeldKeysForBan(
 		})
 		return { result: "ban", keyIds: held.results.map((r) => r.key_id) }
 	})
+}
+
+export async function leftoverCohortBans(env: Env, strikeId: number): Promise<string[]> {
+	const res = await env.DB.prepare(
+		`SELECT u.key_id FROM users u
+		JOIN vote_strikes s ON s.id = u.ban_cohort_id
+		WHERE u.ban_cohort_id = ? AND u.banned_at IS NOT NULL AND s.undone_at IS NOT NULL
+		ORDER BY u.id`
+	)
+		.bind(strikeId)
+		.all<{ key_id: string }>()
+	return res.results.map((r) => r.key_id)
 }
