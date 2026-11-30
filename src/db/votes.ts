@@ -59,7 +59,10 @@ async function castVoteAttempt(
 				)
 				.bind(vote, lyricsId, userId)
 		)
-		if (!written && retryOnConflict) return castVoteAttempt(env, lyricsId, userId, vote, false)
+		if (!written) {
+			if (retryOnConflict) return castVoteAttempt(env, lyricsId, userId, vote, false)
+			return { success: false, message: "Already voted" }
+		}
 
 		await invalidateCacheForLyric(env, lyricsId)
 		await updateUserAvgVote(env, userId)
