@@ -1491,7 +1491,7 @@ describeIntegration("lyric revisions pipeline (integration)", () => {
 
 			const hideByVotes = (id: number) =>
 				db.pool.query(
-					"UPDATE lyrics SET vote_count = $2, downvotes = $2, effective_score = $3 WHERE id = $1",
+					"UPDATE lyrics SET vote_count = $2, downvotes = $2, effective_score = $3, vote_hidden_since = 1700000000 WHERE id = $1",
 					[
 						id,
 						config.moderation.autoHide.minVotes,

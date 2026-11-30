@@ -59,6 +59,7 @@ describeIntegration("rejections store (integration)", () => {
 		effectiveScore?: number
 		voteCount?: number
 		downvotes?: number
+		voteHidden?: boolean
 		score?: number
 		committeeApprovedAt?: number | null
 		deletedById?: number | null
@@ -73,8 +74,8 @@ describeIntegration("rejections store (integration)", () => {
 			`INSERT INTO lyrics
 				(video_id, song, artist, duration, song_norm, artist_norm, lyrics, format, sync_type,
 				 submitter_id, effective_score, vote_count, downvotes, score, committee_approved_at,
-				 deleted_at, deleted_by_user_id, deleted_by_role, created_at)
-			 VALUES ($1,'Song','Artist',180,'song','artist',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+				 deleted_at, deleted_by_user_id, deleted_by_role, created_at, vote_hidden_since)
+			 VALUES ($1,'Song','Artist',180,'song','artist',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 			 RETURNING id`,
 			[
 				opts.videoId,
@@ -91,6 +92,7 @@ describeIntegration("rejections store (integration)", () => {
 				opts.deletedById ?? null,
 				opts.deletedById != null ? "admin" : null,
 				opts.createdAt ?? NOW,
+				opts.voteHidden ? NOW : null,
 			]
 		)
 		return row.id
@@ -127,6 +129,7 @@ describeIntegration("rejections store (integration)", () => {
 				effectiveScore: 0.9,
 				voteCount: 2,
 				downvotes: 2,
+				voteHidden: true,
 				createdAt: NOW - 4 * 86400,
 			})
 			const council = await newUser()
@@ -200,12 +203,13 @@ describeIntegration("rejections store (integration)", () => {
 			expect(rows.map((r) => r.id)).toEqual([keep])
 		})
 
-		it("excludes an auto-hidden (decisively downvoted) lyric even with positive stored score", async () => {
+		it("excludes a vote-hidden lyric even with positive stored score", async () => {
 			await insertLyric({
 				videoId: "vHidden",
 				effectiveScore: 0.9,
 				voteCount: 2,
 				downvotes: 2,
+				voteHidden: true,
 				createdAt: NOW - 4 * 86400,
 			})
 			const rows = await getSealCandidates(env, { limit: 10, sort: "top-rated" })

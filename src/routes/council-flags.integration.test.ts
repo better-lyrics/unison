@@ -50,7 +50,7 @@ describeIntegration("council flag routes (integration)", () => {
 
 	const reporter = async (n: number): Promise<number> => {
 		const id = await seedUser(db, kid(n))
-		await db.pool.query("UPDATE users SET reputation = 1.0, vote_count = 5 WHERE id = $1", [id])
+		await db.pool.query("UPDATE users SET standing_at = 1700000000 WHERE id = $1", [id])
 		return id
 	}
 

@@ -57,6 +57,7 @@ describeIntegration("sealed feed (integration)", () => {
 		deleted?: boolean
 		voteCount?: number
 		downvotes?: number
+		voteHidden?: boolean
 		createdAt?: number
 	}
 
@@ -66,11 +67,11 @@ describeIntegration("sealed feed (integration)", () => {
 			`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format, sync_type,
 				submitter_id, effective_score, upvotes, downvotes, vote_count, created_at, deleted_at,
 				deleted_by_user_id, deleted_by_role,
-				committee_approved_at, committee_approved_by)
+				committee_approved_at, committee_approved_by, vote_hidden_since)
 			 VALUES ($1, 'Espresso', 'Sabrina Carpenter', 175, 'espresso', 'sabrina carpenter', 'gz', 'lrc', $2,
 				$3, $4, 0, $5, $6, $7, $8, CASE WHEN $8::integer IS NULL THEN NULL ELSE $3::integer END,
 				CASE WHEN $8::integer IS NULL THEN NULL ELSE 'submitter' END, $9::integer,
-				CASE WHEN $9::integer IS NULL THEN NULL ELSE $10::integer END)
+				CASE WHEN $9::integer IS NULL THEN NULL ELSE $10::integer END, $11::integer)
 			 RETURNING id`,
 			[
 				fixture.videoId ?? `vidSealed${String(videoSeq).padStart(2, "0")}`,
@@ -83,6 +84,7 @@ describeIntegration("sealed feed (integration)", () => {
 				fixture.deleted ? now() : null,
 				fixture.sealedAt ?? null,
 				sealerId,
+				fixture.voteHidden ? now() : null,
 			]
 		)
 		return rows[0].id
@@ -167,6 +169,7 @@ describeIntegration("sealed feed (integration)", () => {
 				effectiveScore: 0.1,
 				voteCount: 2,
 				downvotes: 2,
+				voteHidden: true,
 				createdAt: now() - 10 * DAY,
 			})
 			expect(await sealedFeed()).toEqual([])

@@ -70,7 +70,7 @@ describeIntegration("findByVideoId submitter self-serve (integration)", () => {
 	async function autoHide(id: number): Promise<void> {
 		const votes = config.moderation.autoHide.minVotes
 		await db.pool.query(
-			"UPDATE lyrics SET vote_count = $2, downvotes = $2, upvotes = 0, effective_score = -1 WHERE id = $1",
+			"UPDATE lyrics SET vote_count = $2, downvotes = $2, upvotes = 0, effective_score = -1, vote_hidden_since = 1700000000 WHERE id = $1",
 			[id, votes]
 		)
 	}

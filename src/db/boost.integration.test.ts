@@ -516,12 +516,16 @@ describeIntegration("boost store (integration)", () => {
 					"UPDATE lyrics SET deleted_at = $2, deleted_by_user_id = $3, deleted_by_role = 'submitter' WHERE id = $1",
 					[deleted, lastMonth, member]
 				)
-				await insertOwnLyric(member, "vidHidden", {
+				const hidden = await insertOwnLyric(member, "vidHidden", {
 					createdAt: lastMonth,
 					effectiveScore: -1,
 					voteCount: 2,
 					downvotes: 2,
 				})
+				await pool.query("UPDATE lyrics SET vote_hidden_since = $2 WHERE id = $1", [
+					hidden,
+					lastMonth,
+				])
 				const rejected = await insertOwnLyric(member, "vidRejected", {
 					createdAt: lastMonth,
 					effectiveScore: 1,

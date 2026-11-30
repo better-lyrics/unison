@@ -78,11 +78,13 @@ describeIntegration("backfill xp (integration)", () => {
 		effectiveScore: number,
 		voteCount: number
 	): Promise<void> {
-		await pool.query("UPDATE lyrics SET effective_score = $1, vote_count = $2 WHERE id = $3", [
-			effectiveScore,
-			voteCount,
-			lyricsId,
-		])
+		await pool.query(
+			`UPDATE lyrics SET effective_score = $1, vote_count = $2,
+				consensus_at = CASE WHEN ABS($1::float8) > 0.5 AND $2::int >= 3 THEN 2000000000 END,
+				consensus_sign = CASE WHEN ABS($1::float8) > 0.5 AND $2::int >= 3 THEN SIGN($1::float8)::int END
+			WHERE id = $3`,
+			[effectiveScore, voteCount, lyricsId]
+		)
 	}
 
 	async function insertFulfillment(
