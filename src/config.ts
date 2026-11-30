@@ -270,6 +270,7 @@ export const config = {
 			dryRun: true,
 			windowSec: 3600,
 			minKeys: 10,
+			banMinKeys: 20,
 			minTargetVotes: 10,
 			minDirectionShare: 0.8,
 			creationClusterSec: 3600,

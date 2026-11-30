@@ -131,6 +131,12 @@ export function isUniqueViolation(err: unknown): boolean {
 	return typeof err === "object" && err !== null && (err as { code?: unknown }).code === "23505"
 }
 
+export const LOCK_NAMESPACE = {
+	recalc: 5301,
+	voteBudget: 5302,
+	voteIntegrity: 5303,
+} as const
+
 export async function advisoryXactLock(tx: D1Compat, key: string): Promise<void> {
 	await tx.prepare("SELECT pg_advisory_xact_lock(hashtext(?))").bind(key).run()
 }

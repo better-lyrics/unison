@@ -9,6 +9,7 @@ export interface CohortMember {
 	direction: CohortDirection
 	keyCreatedAt: number
 	exempt: boolean
+	cohort: string
 	inCluster: boolean
 	votes: number
 	directionVotes: number
@@ -102,7 +103,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			ORDER BY g.gkey, g.vote, COUNT(*) DESC, g.sid
 		),
 		members AS (
-			SELECT DISTINCT ON (ck.user_id, ck.vote) ck.user_id, ck.vote, ck.in_cluster, tc.sid
+			SELECT DISTINCT ON (ck.user_id, ck.vote) ck.user_id, ck.vote, ck.gkey, ck.in_cluster, tc.sid
 			FROM cluster_keys ck
 			JOIN clustered c ON c.gkey = ck.gkey AND c.vote = ck.vote
 			JOIN target_curator tc ON tc.gkey = ck.gkey AND tc.vote = ck.vote
@@ -127,7 +128,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			FROM member_votes GROUP BY user_id
 		)
 		SELECT m.user_id, m.vote, u.key_id, u.created_at, ${exemptFromAutoAction("u")} AS exempt,
-			m.in_cluster, t.votes, t.up, t.last_vote, p.median_gap, m.sid
+			m.gkey, m.in_cluster, t.votes, t.up, t.last_vote, p.median_gap, m.sid
 		FROM members m
 		JOIN users u ON u.id = m.user_id
 		JOIN tallies t ON t.user_id = m.user_id
@@ -157,6 +158,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			key_id: string
 			created_at: number
 			exempt: boolean
+			gkey: string
 			in_cluster: boolean
 			votes: number | string
 			up: number | string
@@ -173,6 +175,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			direction: r.vote === 1 ? "up" : "down",
 			keyCreatedAt: r.created_at,
 			exempt: r.exempt,
+			cohort: `${r.gkey}:${r.vote}`,
 			inCluster: r.in_cluster,
 			votes,
 			directionVotes: r.vote === 1 ? up : votes - up,

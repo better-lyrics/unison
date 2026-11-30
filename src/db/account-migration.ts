@@ -600,8 +600,8 @@ export async function runMigration(
 			)
 			await tx
 				.prepare(
-					`INSERT INTO vote_strike_holds (strike_id, user_id)
-					SELECT strike_id, ? FROM vote_strike_holds WHERE user_id = ? AND NOT acted
+					`INSERT INTO vote_strike_holds (strike_id, user_id, acted, released)
+					SELECT strike_id, ?, acted, released FROM vote_strike_holds WHERE user_id = ? AND NOT acted
 					ON CONFLICT DO NOTHING`
 				)
 				.bind(oldId, newId)

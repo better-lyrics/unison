@@ -5,7 +5,7 @@ import { lapseUnqualifiedCases, reopenCasesReportedBy } from "@/db/flags"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
-import { releaseStrikeKeys } from "@/db/vote-strikes"
+import { releaseStrikeKeys, releasedFromStrike } from "@/db/vote-strikes"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
@@ -80,10 +80,16 @@ function banChunk(env: Env, keyIds: string[], banned: boolean, cohortId: number 
 			)
 			.bind(keyIds)
 			.all<{ id: number; key_id: string }>()
-		if (banned && cohortId !== null && !(await cohortStillOpen(tx, cohortId))) {
-			return { users: [], lyricsIds: [] }
+		let users = found.results
+		if (banned && cohortId !== null) {
+			if (!(await cohortStillOpen(tx, cohortId))) return { users: [], lyricsIds: [] }
+			const released = await releasedFromStrike(
+				tx,
+				cohortId,
+				users.map((u) => u.id)
+			)
+			users = users.filter((u) => !released.has(u.id))
 		}
-		const users = found.results
 		const ids = users.map((u) => u.id)
 		if (banned) for (const user of users) await lockRevisionAuthor(tx, user.id)
 		await tx

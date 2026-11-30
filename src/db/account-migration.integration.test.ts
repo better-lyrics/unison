@@ -843,23 +843,26 @@ describeIntegration("account migration (integration)", () => {
 				[oldId]
 			)
 			await pool.query(
-				"INSERT INTO vote_strike_holds (strike_id, user_id, acted) VALUES ($1, $3, TRUE), ($2, $3, FALSE)",
+				`INSERT INTO vote_strike_holds (strike_id, user_id, acted, released)
+				VALUES ($1, $3, TRUE, FALSE), ($2, $3, FALSE, TRUE)`,
 				[strike.id, clique.id, newId]
 			)
 			const holds = async () =>
 				(
 					await pool.query(
-						"SELECT strike_id, user_id, acted FROM vote_strike_holds ORDER BY strike_id, user_id"
+						"SELECT strike_id, user_id, acted, released FROM vote_strike_holds ORDER BY strike_id, user_id"
 					)
 				).rows
 
 			const auditId = await migrate("sess-holds")
-			expect(await holds()).toEqual([{ strike_id: clique.id, user_id: oldId, acted: false }])
+			expect(await holds()).toEqual([
+				{ strike_id: clique.id, user_id: oldId, acted: false, released: true },
+			])
 
 			expect(await restoreFromSnapshot(env, auditId)).toEqual({ restored: true })
 			expect(await holds()).toEqual([
-				{ strike_id: strike.id, user_id: newId, acted: true },
-				{ strike_id: clique.id, user_id: newId, acted: false },
+				{ strike_id: strike.id, user_id: newId, acted: true, released: false },
+				{ strike_id: clique.id, user_id: newId, acted: false, released: true },
 			])
 		})
 

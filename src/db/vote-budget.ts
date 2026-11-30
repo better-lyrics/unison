@@ -1,9 +1,7 @@
 import { config } from "@/config"
 import { NOW_EPOCH } from "@/db/predicates"
-import { type D1Compat, advisoryXactLockIds } from "@/infra/database"
+import { type D1Compat, LOCK_NAMESPACE, advisoryXactLockIds } from "@/infra/database"
 import type { Env } from "@/types"
-
-const VOTE_BUDGET_LOCK_NAMESPACE = 5302
 
 const { down, freshKeyHoldSec, windowSec } = config.voteBudget
 
@@ -14,7 +12,7 @@ export async function spendVoteBudget(
 	lyricsId: number,
 	vote: 1 | -1
 ): Promise<number | null> {
-	await advisoryXactLockIds(tx, VOTE_BUDGET_LOCK_NAMESPACE, userId)
+	await advisoryXactLockIds(tx, LOCK_NAMESPACE.voteBudget, userId)
 
 	const voter = await tx
 		.prepare(

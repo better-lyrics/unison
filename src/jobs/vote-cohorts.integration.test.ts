@@ -1,5 +1,6 @@
 import { config } from "@/config"
 import { setBannedMany } from "@/db/bans"
+import { LOCK_NAMESPACE } from "@/infra/database"
 import { recordStrikes } from "@/db/vote-strikes"
 import { recalculateScore } from "@/jobs/score-updater"
 import {
@@ -209,7 +210,7 @@ describeIntegration("vote cohort detector", () => {
 		it("never bans keys with standing or council members, and leaves aged ones out of the cohort", async () => {
 			const { lyrics } = await curatorWith(20)
 			const attackers = await burst(lyrics, {
-				keys: 12,
+				keys: 20,
 				dir: -1,
 				perKey: 10,
 				gapSec: 4,
@@ -279,7 +280,7 @@ describeIntegration("vote cohort detector", () => {
 		it("undo unbans exactly that cohort and counts its votes again", async () => {
 			const { lyrics } = await curatorWith(12)
 			const keys = await burst(lyrics, {
-				keys: 10,
+				keys: 20,
 				dir: -1,
 				perKey: 12,
 				gapSec: 5,
@@ -297,14 +298,14 @@ describeIntegration("vote cohort detector", () => {
 			expect(state.filter((u) => u.banned).map((u) => u.id)).toEqual([manual])
 			expect(state.every((u) => u.ban_cohort_id === null)).toBe(true)
 			const total = (await downvotes(lyrics)).reduce((a, b) => a + b, 0)
-			expect(total).toBe(9 * 12)
+			expect(total).toBe(19 * 12)
 			expect(await councilKinds()).toContain("vote_strike_undo")
 		})
 
 		it("regression: the next run does not ban a cohort the council undid", async () => {
 			const { lyrics } = await curatorWith(12)
 			const keys = await burst(lyrics, {
-				keys: 10,
+				keys: 20,
 				dir: -1,
 				perKey: 12,
 				gapSec: 5,
@@ -328,7 +329,7 @@ describeIntegration("vote cohort detector", () => {
 		it("regression: keys a failed ban left unbanned are banned by the next run", async () => {
 			const { lyrics } = await curatorWith(12)
 			const keys = await burst(lyrics, {
-				keys: 10,
+				keys: 20,
 				dir: -1,
 				perKey: 12,
 				gapSec: 5,
@@ -360,10 +361,28 @@ describeIntegration("vote cohort detector", () => {
 			)
 		})
 
+		it("regression: the next run unbans keys an interrupted undo left banned, even in dry run", async () => {
+			const { lyrics } = await curatorWith(12)
+			const keys = await burst(lyrics, {
+				keys: 20,
+				dir: -1,
+				perKey: 12,
+				gapSec: 5,
+				start: NOW - 30 * MINUTE,
+			})
+			await detect()
+			const [strike] = await strikes()
+			await db.pool.query("UPDATE vote_strikes SET undone_at = $1 WHERE id = $2", [NOW, strike.id])
+
+			await runCohortDetector(db.env, NOW + 5 * MINUTE, { dryRun: true })
+
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+		})
+
 		it("regression: a retried undo unbans keys a failed first attempt left banned", async () => {
 			const { lyrics } = await curatorWith(12)
 			const keys = await burst(lyrics, {
-				keys: 10,
+				keys: 20,
 				dir: -1,
 				perKey: 12,
 				gapSec: 5,
@@ -427,7 +446,7 @@ describeIntegration("vote cohort detector", () => {
 		it("acts only on keys created inside the cluster and holds the rest", async () => {
 			const { lyrics } = await curatorWith(12, NOW - 30 * DAY)
 			const cluster = await burst(lyrics, {
-				keys: 10,
+				keys: 20,
 				dir: 1,
 				perKey: 12,
 				gapSec: 5,
@@ -452,7 +471,7 @@ describeIntegration("vote cohort detector", () => {
 		it("regression: the six-hourly ring check does not discount a cohort the council undid", async () => {
 			const { lyrics } = await curatorWith(10, NOW - 2 * DAY)
 			const ring = await burst(lyrics, {
-				keys: 12,
+				keys: 20,
 				dir: 1,
 				perKey: 10,
 				gapSec: 5,
@@ -472,10 +491,69 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState(ring)).some((u) => u.banned || u.discounted)).toBe(false)
 		})
 
-		it("bans a machine-paced ring", async () => {
+		it("holds a machine-paced cohort smaller than the ban floor", async () => {
+			const { lyrics } = await curatorWith(12, NOW - 2 * DAY)
+			const ring = await burst(lyrics, {
+				keys: 12,
+				dir: 1,
+				perKey: 12,
+				gapSec: 5,
+				start: NOW - 30 * MINUTE,
+			})
+
+			await detect()
+
+			const [strike] = await strikes()
+			expect(strike.evidence[0].action).toBe("hold")
+			expect((await userState(ring)).some((u) => u.banned)).toBe(false)
+		})
+
+		it("regression: a slow fresh ring held by the cohort job is still discounted by the ring check", async () => {
 			const { lyrics } = await curatorWith(10, NOW - 2 * DAY)
 			const ring = await burst(lyrics, {
 				keys: 12,
+				dir: 1,
+				perKey: 10,
+				gapSec: 90,
+				start: NOW - 50 * MINUTE,
+			})
+			await detect()
+			expect((await strikes()).map((s) => s.evidence?.[0]?.action)).toEqual(["hold"])
+
+			await runVoteIntegrity(db.env, NOW + 5 * MINUTE)
+
+			expect((await userState(ring)).every((u) => u.discounted && !u.banned)).toBe(true)
+		})
+
+		it("opens one case per attacked curator", async () => {
+			const first = await curatorWith(12)
+			const second = await curatorWith(12)
+			await burst(first.lyrics, {
+				keys: 20,
+				dir: -1,
+				perKey: 12,
+				gapSec: 4,
+				start: NOW - 40 * MINUTE,
+			})
+			await burst(second.lyrics, {
+				keys: 20,
+				dir: -1,
+				perKey: 12,
+				gapSec: 4,
+				start: NOW - 30 * MINUTE,
+			})
+
+			await detect()
+
+			expect((await strikes()).map((s) => s.submitter_id).sort((a, b) => a - b)).toEqual(
+				[first.curator, second.curator].sort((a, b) => a - b)
+			)
+		})
+
+		it("bans a machine-paced ring", async () => {
+			const { lyrics } = await curatorWith(10, NOW - 2 * DAY)
+			const ring = await burst(lyrics, {
+				keys: 20,
 				dir: 1,
 				perKey: 10,
 				gapSec: 5,
@@ -494,7 +572,7 @@ describeIntegration("vote cohort detector", () => {
 				targets.push(await lyric(submitter))
 			}
 			const ring: number[] = []
-			for (let k = 0; k < 12; k++) {
+			for (let k = 0; k < 20; k++) {
 				const key = await seedKey(NOW - HOUR + k)
 				for (let i = 0; i < 12; i++) {
 					await vote(
@@ -606,7 +684,7 @@ describeIntegration("vote cohort detector", () => {
 	it("in dry run, reports what it would do and changes nothing", async () => {
 		const { lyrics } = await curatorWith(12)
 		const keys = await burst(lyrics, {
-			keys: 10,
+			keys: 20,
 			dir: -1,
 			perKey: 12,
 			gapSec: 5,
@@ -618,11 +696,23 @@ describeIntegration("vote cohort detector", () => {
 			result = await runCohortDetector(db.env, NOW, { dryRun: true })
 		})
 
-		expect(result).toMatchObject({ dryRun: true, actions: [{ action: "ban", keys: 10 }] })
+		expect(result).toMatchObject({ dryRun: true, actions: [{ action: "ban", keys: 20 }] })
 		expect(titles.filter((t) => t.includes("dry run"))).toHaveLength(1)
 		expect(await strikes()).toEqual([])
 		expect(await councilKinds()).toEqual([])
 		expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+	})
+
+	it("regression: a vote budget lock never blocks the cohort job", async () => {
+		const holder = await db.pool.connect()
+		try {
+			await holder.query("BEGIN")
+			await holder.query("SELECT pg_advisory_xact_lock($1::int, 1)", [LOCK_NAMESPACE.voteBudget])
+			expect((await detect()).skipped).toBe(false)
+		} finally {
+			await holder.query("COMMIT")
+			holder.release()
+		}
 	})
 
 	it("skips a run while the vote integrity job holds the lock", async () => {
@@ -650,6 +740,20 @@ describeIntegration("vote cohort detector", () => {
 		})
 
 		expect(titles.filter((t) => t.includes("volume"))).toHaveLength(1)
+		expect(titles.filter((t) => t.includes("cohort"))).toHaveLength(1)
+	})
+
+	it("pages at most once an hour for the same curator", async () => {
+		const { lyrics } = await curatorWith(12)
+		await burst(lyrics, { keys: 20, dir: -1, perKey: 12, gapSec: 4, start: NOW - 50 * MINUTE })
+
+		const titles = await ntfyTitles(async () => {
+			await detect()
+			await burst(lyrics, { keys: 20, dir: -1, perKey: 12, gapSec: 4, start: NOW - 20 * MINUTE })
+			await detect(NOW + 5 * MINUTE)
+		})
+
+		expect(await strikes()).toHaveLength(2)
 		expect(titles.filter((t) => t.includes("cohort"))).toHaveLength(1)
 	})
 
@@ -748,6 +852,28 @@ describeIntegration("vote cohort detector", () => {
 			await setBannedMany(db.env, [rows[0].key_id], false)
 
 			expect(await banHeldVoters(db.env, strike.id, admin)).toBe("nothing_held")
+			expect((await userState([farm[0]]))[0].banned).toBe(false)
+		})
+
+		it("regression: a cohort ban never re-bans a key an admin unbanned from that case", async () => {
+			const targets = (await curatorWith(6)).lyrics
+			const farm: number[] = []
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(NOW - 300 * DAY)
+				for (const [i, id] of targets.entries()) await vote(key, id, -1, NOW - 15 * DAY + i * DAY)
+				farm.push(key)
+			}
+			await runCliquePass(db.env, NOW, LIVE)
+			const [strike] = await strikes()
+			await banHeldVoters(db.env, strike.id, await seedCouncilMember(db, `released-${process.pid}`))
+			const { rows } = await db.pool.query<{ key_id: string }>(
+				"SELECT key_id FROM users WHERE id = $1",
+				[farm[0]]
+			)
+			await setBannedMany(db.env, [rows[0].key_id], false)
+
+			await setBannedMany(db.env, [rows[0].key_id], true, { cohortId: strike.id })
+
 			expect((await userState([farm[0]]))[0].banned).toBe(false)
 		})
 

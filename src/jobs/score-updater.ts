@@ -1,6 +1,6 @@
 import { config } from "@/config"
-import { type PendingSettlement, markSettled, pendingSettlements } from "@/db/ban-settlements"
 import { type AwardedBadge, evaluateAndAward } from "@/db/badges"
+import { type PendingSettlement, markSettled, pendingSettlements } from "@/db/ban-settlements"
 import {
 	awardConfidenceXp,
 	awardConsensusVotes,
@@ -22,7 +22,7 @@ import {
 import { updateReputations } from "@/db/reputation"
 import { refreshStanding } from "@/db/standing"
 import { syncVoteCase, syncVoteCases } from "@/db/vote-cases"
-import { advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
+import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
 
@@ -44,7 +44,6 @@ interface LyricsScoreUpdate {
 	confidence: Confidence
 }
 
-export const SCORE_LOCK_NAMESPACE = 5301
 export const MARK_SCORE_STALE = "score_gen = score_gen + 1"
 
 interface RecalcPass {
@@ -110,8 +109,8 @@ async function recalcPass(
 	lyricsId: number,
 	waitForLock: boolean
 ): Promise<RecalcPass | "locked" | null> {
-	if (waitForLock) await advisoryXactLockIds(env.DB, SCORE_LOCK_NAMESPACE, lyricsId)
-	else if (!(await tryAdvisoryXactLock(env.DB, SCORE_LOCK_NAMESPACE, lyricsId))) return "locked"
+	if (waitForLock) await advisoryXactLockIds(env.DB, LOCK_NAMESPACE.recalc, lyricsId)
+	else if (!(await tryAdvisoryXactLock(env.DB, LOCK_NAMESPACE.recalc, lyricsId))) return "locked"
 
 	const row = await env.DB.prepare(
 		`SELECT l.score_gen::text AS gen, l.video_id, l.submitter_id, ${LOYAL_ONLY_EXPR_JOINED} AS loyal_only

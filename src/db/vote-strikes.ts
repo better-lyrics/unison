@@ -48,7 +48,8 @@ export async function findSuspectKeys(
 			JOIN users u ON u.id = v.user_id
 			JOIN users s ON s.id = l.submitter_id
 			WHERE v.is_self_vote = 0 AND v.vote = 1 AND u.banned_at IS NULL AND s.key_id <> ?
-				AND NOT EXISTS (SELECT 1 FROM vote_strike_holds h WHERE h.user_id = v.user_id)
+				AND NOT EXISTS (SELECT 1 FROM vote_strike_holds h
+					WHERE h.user_id = v.user_id AND (h.acted OR h.released))
 		),
 		per_key AS (
 			SELECT user_id, COUNT(*) AS total, MIN(created_at) AS first_vote,
@@ -169,7 +170,8 @@ export async function findRivalVoters(
 			JOIN users u ON u.id = v.user_id
 			LEFT JOIN marks m ON m.submitter_id = v.user_id
 			WHERE u.banned_at IS NULL AND u.key_id <> ? AND v.created_at > COALESCE(m.at, -1)
-				AND NOT EXISTS (SELECT 1 FROM vote_strike_holds h WHERE h.user_id = v.user_id)
+				AND NOT EXISTS (SELECT 1 FROM vote_strike_holds h
+					WHERE h.user_id = v.user_id AND (h.acted OR h.released))
 		),
 		tallies AS (
 			SELECT user_id, COUNT(*) AS cast_count,
@@ -796,4 +798,28 @@ export async function unfinishedCohortBans(
 		ORDER BY s.id`
 	).all<{ id: number; key_ids: string[] }>()
 	return res.results.map((r) => ({ strikeId: r.id, keyIds: r.key_ids }))
+}
+
+export async function unfinishedCohortUnbans(env: Env): Promise<string[]> {
+	const res = await env.DB.prepare(
+		`SELECT u.key_id FROM users u
+		JOIN vote_strikes s ON s.id = u.ban_cohort_id
+		WHERE u.banned_at IS NOT NULL AND s.undone_at IS NOT NULL
+		ORDER BY u.id`
+	).all<{ key_id: string }>()
+	return res.results.map((r) => r.key_id)
+}
+
+export async function releasedFromStrike(
+	tx: D1Compat,
+	strikeId: number,
+	userIds: number[]
+): Promise<Set<number>> {
+	const res = await tx
+		.prepare(
+			"SELECT user_id FROM vote_strike_holds WHERE strike_id = ? AND released AND user_id = ANY(?::int[])"
+		)
+		.bind(strikeId, userIds)
+		.all<{ user_id: number }>()
+	return new Set(res.results.map((r) => r.user_id))
 }

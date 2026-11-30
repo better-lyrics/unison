@@ -32,11 +32,12 @@ import {
 	staleLoyalLyrics,
 	undoStrike,
 	unfinishedCohortBans,
+	unfinishedCohortUnbans,
 	unsettledStrikes,
 	votersOn,
 } from "@/db/vote-strikes"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
-import { advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
+import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { recalculateScore, settleBans } from "@/jobs/score-updater"
@@ -62,7 +63,7 @@ export async function backfillVoteIntegrity(
 	return runVoteIntegrity(env, now, { all: true })
 }
 
-export const VOTE_INTEGRITY_LOCK: [number, number] = [5302, 1]
+export const VOTE_INTEGRITY_LOCK: [number, number] = [LOCK_NAMESPACE.voteIntegrity, 1]
 
 async function withVoteIntegrityLock<T>(
 	env: Env,
@@ -237,6 +238,7 @@ export async function banHeldVoters(
 
 export interface CohortRunAction {
 	strikeId: number
+	target: number
 	action: CohortAction
 	direction: CohortDirection
 	keys: number
@@ -265,6 +267,7 @@ export async function runCohortDetector(
 }
 
 async function detectCohorts(env: Env, now: number, dryRun: boolean): Promise<CohortRun> {
+	await finishCohortUnbans(env)
 	if (!dryRun) {
 		await settleLeftoverBans(env)
 		await finishCohortBans(env)
@@ -292,10 +295,22 @@ async function detectCohorts(env: Env, now: number, dryRun: boolean): Promise<Co
 		await invalidateCuratorLeaderboardCache(env)
 		log.warn("vote cohorts acted", { actions: actions.length, freshVotes })
 	}
-	if (acted.length > 0) {
-		await notify(acted.map((a) => a.note).join("\n\n"), { title: "Unison vote cohort" })
-	}
+	await pageCohortActions(env, acted)
 	return { skipped: false, dryRun, freshVotes, actions }
+}
+
+async function pageCohortActions(env: Env, acted: CohortRunAction[]): Promise<void> {
+	const fresh: CohortRunAction[] = []
+	for (const action of acted) {
+		const key = `vote-integrity:cohort-alert:${action.target}`
+		if ((await env.CACHE.get(key)) !== null) continue
+		await env.CACHE.put(key, "1", {
+			expirationTtl: config.voteIntegrity.cohort.volumeAlert.quietSec,
+		})
+		fresh.push(action)
+	}
+	if (fresh.length === 0) return
+	await notify(fresh.map((a) => a.note).join("\n\n"), { title: "Unison vote cohort" })
 }
 
 async function alertDryRun(env: Env, actions: CohortRunAction[]): Promise<void> {
@@ -309,6 +324,17 @@ async function alertDryRun(env: Env, actions: CohortRunAction[]): Promise<void> 
 	await notify(actions.map((a) => `Would have: ${a.note}`).join("\n\n"), {
 		title: "Unison vote cohort (dry run)",
 	})
+}
+
+async function finishCohortUnbans(env: Env): Promise<void> {
+	try {
+		const keys = await unfinishedCohortUnbans(env)
+		if (keys.length === 0) return
+		await setBannedMany(env, keys, false)
+		log.warn("cohort undo finished", { keys: keys.length })
+	} catch (err) {
+		log.error("cohort undo retry failed", { error: String(err) })
+	}
 }
 
 async function finishCohortBans(env: Env): Promise<void> {
@@ -372,17 +398,19 @@ function planCohorts(members: CohortMember[]): CohortPlan[] {
 			(action === current.action && member.direction === "down")
 		if (better) chosen.set(member.userId, { member, action })
 	}
-	const plans: CohortPlan[] = (["down", "up"] as const).map((direction) => ({
-		direction,
-		acted: [],
-		held: [],
-	}))
+	const plans = new Map<string, CohortPlan>()
 	for (const { member, action } of chosen.values()) {
-		const plan = plans.find((p) => p.direction === member.direction) as CohortPlan
+		const plan = plans.get(member.cohort) ?? { direction: member.direction, acted: [], held: [] }
 		if (action === "ban") plan.acted.push(member)
 		else plan.held.push(member)
+		plans.set(member.cohort, plan)
 	}
-	return plans.filter((p) => p.acted.length + p.held.length > 0)
+	const { banMinKeys } = config.voteIntegrity.cohort
+	return [...plans.values()].map((plan) =>
+		plan.acted.length >= banMinKeys
+			? plan
+			: { ...plan, acted: [], held: [...plan.held, ...plan.acted] }
+	)
 }
 
 function cohortTarget(plan: CohortPlan): number {
@@ -465,6 +493,7 @@ const runAction = (
 	evidence: CohortEvidence
 ): CohortRunAction => ({
 	strikeId,
+	target: cohortTarget(plan),
 	action,
 	direction: plan.direction,
 	keys: plan.acted.length,

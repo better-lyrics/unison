@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs"
 import { config } from "@/config"
 import { awardConsensusVotes, getXp } from "@/db/contribution-events"
 import { castVote, removeVote } from "@/db/votes"
-import { D1Compat } from "@/infra/database"
-import { SCORE_LOCK_NAMESPACE, recalculateScore, updateScores } from "@/jobs/score-updater"
+import { D1Compat, LOCK_NAMESPACE } from "@/infra/database"
+import { recalculateScore, updateScores } from "@/jobs/score-updater"
 import { seedVerdictConfirmer, wipeCouncilTables } from "@/test/integration-harness"
 import type { Env } from "@/types"
 import pg from "pg"
@@ -818,7 +818,7 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			const holder = await pool.connect()
 			try {
 				await holder.query("BEGIN")
-				await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [SCORE_LOCK_NAMESPACE, lyricId])
+				await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [LOCK_NAMESPACE.recalc, lyricId])
 				await upvote(lyricId, 1.0, 0)
 
 				await recalculateScore(env, lyricId)
@@ -849,7 +849,7 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			const holder = await pool.connect()
 			try {
 				await holder.query("BEGIN")
-				await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [SCORE_LOCK_NAMESPACE, lyricId])
+				await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [LOCK_NAMESPACE.recalc, lyricId])
 				await holder.query("SELECT score_gen, video_id, submitter_id FROM lyrics WHERE id = $1", [
 					lyricId,
 				])
