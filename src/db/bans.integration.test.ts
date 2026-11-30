@@ -232,6 +232,77 @@ describeIntegration("shadowban (integration)", () => {
 			expect(await confidenceXp()).toBe(1)
 		})
 
+		it("regression: revokes only the confidence xp the ban lowered", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const harsh = await seedUser("voter-harsh")
+			const generous = await seedUser("voter-generous")
+			await db.pool.query("UPDATE users SET avg_vote = -0.5 WHERE id = $1", [harsh])
+			await db.pool.query("UPDATE users SET avg_vote = 0.5 WHERE id = ANY($1::int[])", [
+				[banned, generous],
+			])
+			const lyric = await submit(other)
+			for (const voter of [banned, harsh, generous]) {
+				await db.pool.query(
+					"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES ($1, $2, 1, 0)",
+					[lyric, voter]
+				)
+			}
+			await recalculateScore(db.env, lyric)
+			await db.pool.query("UPDATE users SET avg_vote = 0.5 WHERE id = $1", [harsh])
+			await recalculateScore(db.env, lyric)
+			const confidence = await db.pool.query("SELECT confidence FROM lyrics WHERE id = $1", [lyric])
+			expect(confidence.rows[0].confidence).toBe("medium")
+			const kinds = async () =>
+				(
+					await db.pool.query(
+						"SELECT kind FROM contribution_events WHERE user_id = $1 AND kind LIKE 'reached-%' ORDER BY kind",
+						[other]
+					)
+				).rows.map((r) => r.kind)
+			expect(await kinds()).toEqual(["reached-high", "reached-medium"])
+
+			await setBanned(db.env, BANNED_KEY, true)
+
+			expect(await kinds()).toEqual(["reached-high"])
+		})
+
+		it("regression: one failed recalculation does not stop the rest of a ban", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			const failing = await submit(other)
+			const healthy = await submit(other, { videoId: "VID00000002" })
+			await castVote(db.env, failing, banned, 1)
+			await castVote(db.env, healthy, banned, 1)
+			db.cache.store.set("v:VID00000002", "{}")
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION ban_recalc_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ${failing} AND NEW.score_done_gen <> OLD.score_done_gen THEN RAISE EXCEPTION 'blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER ban_recalc_fail BEFORE UPDATE ON lyrics FOR EACH ROW EXECUTE FUNCTION ban_recalc_fail()"
+			)
+			try {
+				expect(await setBanned(db.env, BANNED_KEY, true)).toBe(true)
+			} finally {
+				await db.pool.query("DROP TRIGGER IF EXISTS ban_recalc_fail ON lyrics")
+				await db.pool.query("DROP FUNCTION IF EXISTS ban_recalc_fail()")
+			}
+
+			const rows = await db.pool.query(
+				"SELECT id, vote_count, score_gen <> score_done_gen AS stale FROM lyrics WHERE id = ANY($1::int[]) ORDER BY id",
+				[[failing, healthy]]
+			)
+			expect(rows.rows).toEqual([
+				{ id: failing, vote_count: 1, stale: true },
+				{ id: healthy, vote_count: 0, stale: false },
+			])
+			expect(db.cache.store.has("v:VID00000002")).toBe(false)
+		})
+
 		it("regression: keeps confidence xp on a lyric that was already low before the ban", async () => {
 			const banned = await seedUser(BANNED_KEY)
 			const other = await seedUser(OTHER_KEY)
