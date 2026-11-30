@@ -5,7 +5,11 @@ import {
 	revokeStrikePenaltyXp,
 } from "@/db/contribution-events"
 import { recordCouncilEvent } from "@/db/council-events"
-import { LOYAL_ONLY_EXPR_JOINED, RIVAL_DOWNVOTE_EXPR } from "@/db/predicates"
+import {
+	COUNTED_VOTER_PREDICATE,
+	LOYAL_ONLY_EXPR_JOINED,
+	RIVAL_DOWNVOTE_EXPR,
+} from "@/db/predicates"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
 
@@ -51,7 +55,8 @@ export async function findSuspectKeys(
 		devoted AS (
 			SELECT c.user_id, c.sid, COUNT(*) AS n, MIN(c.created_at) AS first_on_sid,
 				MAX(c.created_at) AS last_vote, k.first_vote, k.candidate,
-				(k.first_vote - u.created_at) < ? AS fresh
+				(k.first_vote - u.created_at) < ? AS fresh,
+				bool_and(${COUNTED_VOTER_PREDICATE}) AS counted_voter
 			FROM counted c
 			JOIN per_key k ON k.user_id = c.user_id
 			JOIN users u ON u.id = c.user_id
@@ -61,7 +66,7 @@ export async function findSuspectKeys(
 		baseline AS (
 			SELECT sid, COUNT(*) AS fresh_keys
 			FROM devoted
-			WHERE fresh AND first_on_sid >= ?::int AND first_on_sid < ?::int
+			WHERE fresh AND counted_voter AND first_on_sid >= ?::int AND first_on_sid < ?::int
 			GROUP BY sid
 		),
 		rings AS (

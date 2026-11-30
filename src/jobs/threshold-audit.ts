@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { COUNTED_VOTER_PREDICATE } from "@/db/predicates"
 import type { Env } from "@/types"
 import { notify } from "@/utils/ntfy"
 import { type DriftResult, type Histogram, checkDrift } from "@/utils/threshold-derive"
@@ -36,7 +37,12 @@ async function reportsHistogram(env: Env): Promise<Histogram> {
 	const row = await env.DB.prepare(`
 		SELECT COUNT(*) AS total,
 			${atLeastSelect("c")}
-		FROM (SELECT COUNT(*) AS c FROM reports GROUP BY lyrics_id) g
+		FROM (
+			SELECT COUNT(*) AS c FROM reports r
+			JOIN users u ON u.id = r.user_id
+			WHERE ${COUNTED_VOTER_PREDICATE}
+			GROUP BY r.lyrics_id
+		) g
 	`).first<HistRow>()
 	return toHistogram(row)
 }
