@@ -13,8 +13,8 @@ const rankedVotes = (
 	JOIN users u ON u.id = v.user_id
 	WHERE v.is_self_vote = 0 AND ${COUNTED_VOTE_PREDICATE} AND ${lyricFilter}`
 
-const isConfirmer = (user: string) =>
-	`(${user}.standing_at IS NOT NULL OR ${user}.id IN (SELECT user_id FROM committee_members))`
+const COUNCIL = "SELECT user_id FROM committee_members"
+const HAS_STANDING = `(u.standing_at IS NOT NULL OR u.id IN (${COUNCIL}))`
 
 const verdict = `CASE
 	WHEN vl.committee_approved_at IS NOT NULL THEN 1
@@ -25,7 +25,12 @@ END`
 export const confirmedEarlyVotesSql = ({
 	lyricScope = "TRUE",
 	current = false,
-}: { lyricScope?: string; current?: boolean } = {}) => `SELECT r.user_id, r.lyrics_id, r.vote,
+	confirmer = HAS_STANDING,
+}: {
+	lyricScope?: string
+	current?: boolean
+	confirmer?: string
+} = {}) => `SELECT r.user_id, r.lyrics_id, r.vote,
 		vl.submitter_id, ${verdict} AS verdict
 	FROM (${rankedVotes(`v.lyrics_id IN (SELECT id FROM lyrics WHERE consensus_at IS NOT NULL OR committee_approved_at IS NOT NULL) AND ${lyricScope}`)}) r
 	JOIN lyrics vl ON vl.id = r.lyrics_id
@@ -35,7 +40,7 @@ export const confirmedEarlyVotesSql = ({
 			SELECT COUNT(*) FROM votes v
 			JOIN users u ON u.id = v.user_id
 			WHERE v.lyrics_id = r.lyrics_id AND v.user_id <> r.user_id AND v.is_self_vote = 0
-				AND v.vote = ${verdict} AND ${COUNTED_VOTE_PREDICATE} AND ${isConfirmer("u")}
+				AND v.vote = ${verdict} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
 		) >= ${minConfirmers})`
 
 const historicalConsensusAt = `COALESCE((
@@ -53,45 +58,45 @@ export async function syncConsensusAt(env: Env, lyricsId?: number): Promise<void
 		.run()
 }
 
+const earnedSql = `WITH early AS (${confirmedEarlyVotesSql({
+	confirmer: `(u.id = ANY(?::int[]) OR u.id IN (${COUNCIL}))`,
+})})
+	SELECT user_id FROM early
+	GROUP BY user_id
+	HAVING SUM(CASE WHEN vote = verdict THEN 1 ELSE -1 END) >= ${minNet}
+		AND COUNT(DISTINCT submitter_id) FILTER (WHERE vote = verdict) >= 2`
+
 export async function refreshStanding(env: Env): Promise<{ flipped: number[]; passes: number }> {
-	const flipped = new Set<number>()
+	const granted = new Set<number>()
 	let passes = 0
 	while (passes < maxRefreshPasses) {
 		passes++
-		const changed = await refreshPass(env)
-		for (const id of changed) flipped.add(id)
-		if (changed.length === 0) break
+		const earned = await env.DB.prepare(earnedSql)
+			.bind([...granted])
+			.all<{ user_id: number }>()
+		const before = granted.size
+		for (const r of earned.results) granted.add(Number(r.user_id))
+		if (granted.size === before) break
 	}
-	return { flipped: [...flipped], passes }
+	const flipped = await writeStanding(env, [...granted])
+	return { flipped, passes }
 }
 
-async function refreshPass(env: Env): Promise<number[]> {
+function writeStanding(env: Env, granted: number[]): Promise<number[]> {
 	return env.DB.transaction(async (tx) => {
 		const flipped = await tx
 			.prepare(
-				`WITH early AS (${confirmedEarlyVotesSql()}),
-		earned AS (
-			SELECT user_id FROM early
-			GROUP BY user_id
-			HAVING SUM(CASE WHEN vote = verdict THEN 1 ELSE -1 END) >= ${minNet}
-				AND COUNT(DISTINCT submitter_id) FILTER (WHERE vote = verdict) >= 2
-		),
-		qualified AS (
-			SELECT user_id FROM earned
-			UNION
-			SELECT user_id FROM committee_members
-		),
-		target AS (
-			SELECT u.id, (q.user_id IS NOT NULL AND u.banned_at IS NULL
-				AND u.votes_discounted_at IS NULL) AS has_standing
-			FROM users u
-			LEFT JOIN qualified q ON q.user_id = u.id
-		)
-		UPDATE users SET standing_at = CASE WHEN t.has_standing THEN ${NOW_EPOCH} END
-		FROM target t
-		WHERE users.id = t.id AND (users.standing_at IS NOT NULL) <> t.has_standing
-		RETURNING users.id`
+				`WITH target AS (
+					SELECT u.id, ((u.id = ANY(?::int[]) OR u.id IN (${COUNCIL}))
+						AND u.banned_at IS NULL AND u.votes_discounted_at IS NULL) AS has_standing
+					FROM users u
+				)
+				UPDATE users SET standing_at = CASE WHEN t.has_standing THEN ${NOW_EPOCH} END
+				FROM target t
+				WHERE users.id = t.id AND (users.standing_at IS NOT NULL) <> t.has_standing
+				RETURNING users.id`
 			)
+			.bind(granted)
 			.all<{ id: number }>()
 		const ids = flipped.results.map((r) => Number(r.id))
 		if (ids.length > 0) await markVotedLyricsStale(tx, ids)
