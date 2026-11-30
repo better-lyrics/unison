@@ -25,6 +25,20 @@ describe("clientIp", () => {
 		expect(clientIp({ "x-forwarded-for": "1.2.3.4", "x-real-ip": "9.9.9.9" })).toBe("9.9.9.9")
 	})
 
+	it("treats blank headers as absent and falls through to the next source", () => {
+		expect(
+			clientIp({ "cf-connecting-ip": "  ", "x-real-ip": "", "x-forwarded-for": "1.2.3.4" })
+		).toBe("1.2.3.4")
+	})
+
+	it("trims the header it picks", () => {
+		expect(clientIp({ "cf-connecting-ip": " 1.2.3.4 " })).toBe("1.2.3.4")
+	})
+
+	it("ignores empty X-Forwarded-For entries when picking the last hop", () => {
+		expect(clientIp({ "x-forwarded-for": "6.6.6.6, 1.2.3.4, , " })).toBe("1.2.3.4")
+	})
+
 	it("returns 'unknown' when no header is set", () => {
 		expect(clientIp({})).toBe("unknown")
 	})
