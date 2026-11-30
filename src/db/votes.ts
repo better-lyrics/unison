@@ -1,4 +1,5 @@
 import { invalidateCacheForLyric } from "@/db/lyrics"
+import { NOW_EPOCH } from "@/db/predicates"
 import { spendVoteBudget } from "@/db/vote-budget"
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
@@ -48,14 +49,15 @@ async function castVoteAttempt(
 	const isSelfVote = lyrics?.submitter_id === userId ? 1 : 0
 	const holdVote = async (tx: D1Compat): Promise<number | null> => {
 		if (isSelfVote) return null
-		const { countsAt, held } = await spendVoteBudget(tx, userId, lyricsId, vote)
-		if (countsAt !== null) {
-			await tx
-				.prepare("UPDATE votes SET counts_at = ? WHERE lyrics_id = ? AND user_id = ?")
-				.bind(countsAt, lyricsId, userId)
-				.run()
-		}
-		return held ? countsAt : null
+		const release = await spendVoteBudget(tx, userId, lyricsId, vote)
+		const row = await tx
+			.prepare(
+				`UPDATE votes SET counts_at = GREATEST(counts_at, ?::int) WHERE lyrics_id = ? AND user_id = ?
+				RETURNING CASE WHEN counts_at > ${NOW_EPOCH} THEN counts_at END AS held_until`
+			)
+			.bind(release, lyricsId, userId)
+			.first<{ held_until: number | null }>()
+		return row?.held_until == null ? null : Number(row.held_until)
 	}
 
 	const existing = await env.DB.prepare(
@@ -72,7 +74,7 @@ async function castVoteAttempt(
 		const { written, gen, countsAt } = await writeVote(env, lyricsId, async (tx) => {
 			const row = await tx
 				.prepare(
-					`UPDATE votes SET vote = ?, counts_at = NULL, created_at = EXTRACT(EPOCH FROM NOW())::INTEGER
+					`UPDATE votes SET vote = ?, created_at = EXTRACT(EPOCH FROM NOW())::INTEGER
 					WHERE lyrics_id = ? AND user_id = ? RETURNING 1 AS written`
 				)
 				.bind(vote, lyricsId, userId)

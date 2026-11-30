@@ -7,18 +7,13 @@ const VOTE_BUDGET_LOCK_NAMESPACE = 5302
 
 const { down, freshKeyHoldSec, windowSec } = config.voteBudget
 
-export interface VoteRelease {
-	countsAt: number | null
-	held: boolean
-}
-
 // Call inside the vote's transaction: the per-voter lock keeps concurrent votes from one key in budget.
 export async function spendVoteBudget(
 	tx: D1Compat,
 	userId: number,
 	lyricsId: number,
 	vote: 1 | -1
-): Promise<VoteRelease> {
+): Promise<number | null> {
 	await advisoryXactLockIds(tx, VOTE_BUDGET_LOCK_NAMESPACE, userId)
 
 	const voter = await tx
@@ -38,12 +33,9 @@ export async function spendVoteBudget(
 			spent: boolean
 			spent_counts_at: number | null
 		}>()
-	if (!voter) return { countsAt: null, held: false }
+	if (!voter) return null
 	const now = Number(voter.now)
-	if (voter.spent) {
-		const countsAt = voter.spent_counts_at === null ? null : Number(voter.spent_counts_at)
-		return { countsAt, held: countsAt !== null && countsAt > now }
-	}
+	if (voter.spent) return voter.spent_counts_at === null ? null : Number(voter.spent_counts_at)
 
 	const countsAt = voter.exempt ? null : await holdUntil(tx, userId, vote, now, voter.created_at)
 	await tx
@@ -53,7 +45,7 @@ export async function spendVoteBudget(
 		)
 		.bind(userId, lyricsId, vote, now, countsAt)
 		.run()
-	return { countsAt, held: countsAt !== null }
+	return countsAt
 }
 
 async function holdUntil(

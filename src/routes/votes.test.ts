@@ -244,6 +244,8 @@ describe("POST /lyrics/:id/vote bearer path", () => {
 			{ written: 1 },
 			null, // voter lock
 			{ now, created_at: createdAt, exempt: false, spent: false, spent_counts_at: null },
+			null, // ledger insert
+			{ held_until: createdAt + config.voteBudget.freshKeyHoldSec },
 		])
 		const app = voteRoutes(makeEnv(db, cache))
 

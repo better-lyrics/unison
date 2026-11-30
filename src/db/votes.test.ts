@@ -140,6 +140,7 @@ describe("castVote", () => {
 			null, // SELECT existing vote (none)
 			{ written: 1 },
 			VOTER,
+			null, // release time (not held)
 			{ gen: "1" },
 			[{ video_id: "vidABC" }], // invalidateCacheForLyric fan-out
 		])
@@ -159,6 +160,7 @@ describe("castVote", () => {
 			{ written: 1 },
 			VOTER,
 			null, // downvote budget slot (none used)
+			null, // release time (not held)
 			{ gen: "1" },
 			[{ video_id: "vidXYZ" }], // invalidateCacheForLyric fan-out
 		])
@@ -192,6 +194,7 @@ describe("castVote", () => {
 			null,
 			{ written: 1 },
 			VOTER,
+			null, // release time (not held)
 			{ gen: "1" },
 			[{ video_id: "vid" }], // invalidateCacheForLyric fan-out
 		])

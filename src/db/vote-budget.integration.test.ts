@@ -145,26 +145,70 @@ describeIntegration("vote budgets (integration)", () => {
 		expect(await counts(held)).toMatchObject({ downvotes: 0, standing_down: 0 })
 
 		await mature(held, voter)
-		await resyncVoteCounts(db.env)
+		await db.pool.query("UPDATE lyrics SET upvotes = 99 WHERE id = $1", [targets[0]])
+		expect(await resyncVoteCounts(db.env, { maturedOnly: true })).toEqual({ repaired: 1 })
 		expect(await counts(held)).toMatchObject({ downvotes: 1, standing_down: 1 })
+		expect(await counts(targets[0])).toMatchObject({ upvotes: 99 })
 	})
 
-	it("regression: a flip after a held vote matures keeps its release time", async () => {
+	const countedFrom = async (lyricsId: number, userId: number): Promise<number> =>
+		(
+			await db.pool.query<{ from: number }>(
+				`SELECT GREATEST(first_cast_at, COALESCE(counts_at, 0)) AS from
+				 FROM votes WHERE lyrics_id = $1 AND user_id = $2`,
+				[lyricsId, userId]
+			)
+		).rows[0].from
+
+	async function release(lyricsId: number, userId: number, at: number) {
+		await db.pool.query(
+			"UPDATE votes SET counts_at = $1, first_cast_at = $2, created_at = $2 WHERE lyrics_id = $3 AND user_id = $4",
+			[at, at - DAY, lyricsId, userId]
+		)
+		await db.pool.query(
+			"UPDATE vote_budget_ledger SET counts_at = $1 WHERE lyrics_id = $2 AND user_id = $3",
+			[at, lyricsId, userId]
+		)
+	}
+
+	it("regression: flipping a released downvote never moves its release time back", async () => {
 		const voter = await agedUser()
 		const targets = await lyrics(config.voteBudget.down + 1)
 		for (const id of targets) await castVote(db.env, id, voter, -1)
 		const held = targets[targets.length - 1]
 		const released = now() - 60
-		await db.pool.query(
-			"UPDATE vote_budget_ledger SET counts_at = $1 WHERE user_id = $2 AND lyrics_id = $3",
-			[released, voter, held]
-		)
+		await release(held, voter, released)
 
-		await castVote(db.env, held, voter, 1)
+		const up = await castVote(db.env, held, voter, 1)
+		expect(up.countsAt).toBeNull()
+		expect(await countedFrom(held, voter)).toBe(released)
+
 		const back = await castVote(db.env, held, voter, -1)
-
 		expect(back.countsAt).toBeNull()
-		expect(await countsAt(held, voter)).toBe(released)
+		expect(await countedFrom(held, voter)).toBe(released)
+	})
+
+	it("regression: flipping a fresh key's released upvote once the key is a day old keeps its release time", async () => {
+		const voter = await seedUser(db, `fresh-${++seq}`)
+		const [target] = await lyrics(1)
+		await castVote(db.env, target, voter, 1)
+		await db.pool.query("UPDATE users SET created_at = $1 WHERE id = $2", [AGED, voter])
+		const released = now() - 60
+		await release(target, voter, released)
+
+		const down = await castVote(db.env, target, voter, -1)
+		expect(down.countsAt).toBeNull()
+		expect(await countedFrom(target, voter)).toBe(released)
+	})
+
+	it("a flip of a vote that is still held reports it as held", async () => {
+		const voter = await seedUser(db, `fresh-${++seq}`)
+		const until = (await createdAt(voter)) + config.voteBudget.freshKeyHoldSec
+		const [target] = await lyrics(1)
+		await castVote(db.env, target, voter, 1)
+		await db.pool.query("UPDATE users SET created_at = $1 WHERE id = $2", [AGED, voter])
+
+		expect(await castVote(db.env, target, voter, -1)).toMatchObject({ countsAt: until })
 	})
 
 	it("removing or flipping votes does not give the budget back", async () => {
