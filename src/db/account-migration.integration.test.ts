@@ -843,26 +843,48 @@ describeIntegration("account migration (integration)", () => {
 				[oldId]
 			)
 			await pool.query(
-				`INSERT INTO vote_strike_holds (strike_id, user_id, acted, released)
-				VALUES ($1, $3, TRUE, FALSE), ($2, $3, FALSE, TRUE)`,
+				`INSERT INTO vote_strike_holds (strike_id, user_id, acted, released, acted_at, released_at)
+				VALUES ($1, $3, TRUE, FALSE, 1700000100, NULL), ($2, $3, FALSE, TRUE, NULL, 1700000200)`,
 				[strike.id, clique.id, newId]
 			)
 			const holds = async () =>
 				(
 					await pool.query(
-						"SELECT strike_id, user_id, acted, released FROM vote_strike_holds ORDER BY strike_id, user_id"
+						`SELECT strike_id, user_id, acted, released, acted_at, released_at
+						FROM vote_strike_holds ORDER BY strike_id, user_id`
 					)
 				).rows
 
 			const auditId = await migrate("sess-holds")
 			expect(await holds()).toEqual([
-				{ strike_id: clique.id, user_id: oldId, acted: false, released: true },
+				{
+					strike_id: clique.id,
+					user_id: oldId,
+					acted: false,
+					released: true,
+					acted_at: null,
+					released_at: 1700000200,
+				},
 			])
 
 			expect(await restoreFromSnapshot(env, auditId)).toEqual({ restored: true })
 			expect(await holds()).toEqual([
-				{ strike_id: strike.id, user_id: newId, acted: true, released: false },
-				{ strike_id: clique.id, user_id: newId, acted: false, released: true },
+				{
+					strike_id: strike.id,
+					user_id: newId,
+					acted: true,
+					released: false,
+					acted_at: 1700000100,
+					released_at: null,
+				},
+				{
+					strike_id: clique.id,
+					user_id: newId,
+					acted: false,
+					released: true,
+					acted_at: null,
+					released_at: 1700000200,
+				},
 			])
 		})
 

@@ -46,6 +46,7 @@ import { Logger } from "@/infra/logger"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { recalculateScore, settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
+import { sha256Hex } from "@/utils/hash"
 import { notify } from "@/utils/ntfy"
 import {
 	type CohortAction,
@@ -565,6 +566,13 @@ export async function runCliquePass(
 	return result ?? { cases: 0, keys: 0 }
 }
 
+async function firstDryRunSighting(env: Env, group: number[]): Promise<boolean> {
+	const key = `vote-integrity:clique-alert:${sha256Hex(group.join(","))}`
+	if ((await env.CACHE.get(key)) !== null) return false
+	await env.CACHE.put(key, "1", { expirationTtl: config.voteIntegrity.clique.dryRunQuietSec })
+	return true
+}
+
 async function recordCliques(
 	env: Env,
 	now: number,
@@ -621,7 +629,7 @@ async function recordCliques(
 					now,
 				})
 			}
-			notes.push(cohortNote(evidence))
+			if (!dryRun || (await firstDryRunSighting(env, group))) notes.push(cohortNote(evidence))
 			keys += group.length
 		} catch (err) {
 			log.error("clique case failed", { keys: group.length, error: String(err) })

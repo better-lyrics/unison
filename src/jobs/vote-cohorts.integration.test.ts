@@ -2,10 +2,11 @@ import { config } from "@/config"
 import { setBannedMany } from "@/db/bans"
 import { LOCK_NAMESPACE } from "@/infra/database"
 import { findCohortKeys } from "@/db/vote-cohorts"
-import { recordStrikes } from "@/db/vote-strikes"
+import { recordStrikes, unfinishedCohortBans } from "@/db/vote-strikes"
 import { recalculateScore } from "@/jobs/score-updater"
 import {
 	VOTE_INTEGRITY_LOCK,
+	backfillVoteIntegrity,
 	banHeldVoters,
 	runCliquePass,
 	runCohortDetector,
@@ -1260,6 +1261,66 @@ describeIntegration("vote cohort detector", () => {
 			await banHeldVoters(db.env, strike.id, await seedCouncilMember(db, `stand-${process.pid}`))
 
 			expect((await userState(farm)).map((u) => u.banned)).toEqual([false, true, true])
+		})
+
+		it("regression: a dry-run clique pass pages a clique once, not every day", async () => {
+			const targets = (await curatorWith(6)).lyrics
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(NOW - 300 * DAY)
+				for (const [i, id] of targets.entries()) await vote(key, id, -1, NOW - 15 * DAY + i * DAY)
+			}
+
+			const titles = await ntfyTitles(async () => {
+				await runCliquePass(db.env, NOW, { dryRun: true })
+				await runCliquePass(db.env, NOW + DAY, { dryRun: true })
+			})
+
+			expect(titles.filter((t) => t.includes("clique"))).toHaveLength(1)
+			expect(await strikes()).toEqual([])
+		})
+
+		it("regression: a cohort ban skipped for a released key is not retried forever", async () => {
+			const { lyrics } = await curatorWith(12)
+			const keys = await burst(lyrics, {
+				keys: 20,
+				dir: -1,
+				perKey: 12,
+				gapSec: 5,
+				start: NOW - 30 * MINUTE,
+			})
+			await detect()
+			const [strike] = await strikes()
+			const { rows } = await db.pool.query<{ key_id: string }>(
+				"SELECT key_id FROM users WHERE id = $1",
+				[keys[0]]
+			)
+			await setBannedMany(db.env, [rows[0].key_id], false)
+			await db.pool.query(
+				"UPDATE vote_strike_holds SET released = FALSE, released_at = NULL WHERE strike_id = $1 AND user_id = $2",
+				[strike.id, keys[0]]
+			)
+			const other = await db.pool.query<{ id: number }>(
+				`INSERT INTO vote_strikes (submitter_id, kind, key_count, vote_count, repeat, backfill)
+				VALUES ($1, 'clique', 0, 0, FALSE, FALSE) RETURNING id`,
+				[keys[1]]
+			)
+			await db.pool.query(
+				"INSERT INTO vote_strike_holds (strike_id, user_id, released, released_at) VALUES ($1, $2, TRUE, $3)",
+				[other.rows[0].id, keys[0], NOW]
+			)
+
+			expect(await unfinishedCohortBans(db.env)).toEqual([])
+		})
+
+		it("regression: cohort and clique cases do not stop the first ring backfill", async () => {
+			const targets = (await curatorWith(6)).lyrics
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(NOW - 300 * DAY)
+				for (const [i, id] of targets.entries()) await vote(key, id, -1, NOW - 15 * DAY + i * DAY)
+			}
+			await runCliquePass(db.env, NOW, LIVE)
+
+			expect(await backfillVoteIntegrity(db.env, NOW)).not.toBeNull()
 		})
 
 		it("regression: banning held keys of a case undone in between bans nobody", async () => {

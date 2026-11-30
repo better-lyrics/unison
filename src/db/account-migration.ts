@@ -595,13 +595,15 @@ export async function runMigration(
 
 			snapshot.vote_strike_holds = await all(
 				tx,
-				"SELECT strike_id, user_id, acted, released FROM vote_strike_holds WHERE user_id = ANY(?)",
+				`SELECT strike_id, user_id, acted, released, acted_at, released_at
+				FROM vote_strike_holds WHERE user_id = ANY(?)`,
 				[ids]
 			)
 			await tx
 				.prepare(
-					`INSERT INTO vote_strike_holds (strike_id, user_id, acted, released)
-					SELECT strike_id, ?, acted, released FROM vote_strike_holds WHERE user_id = ? AND NOT acted
+					`INSERT INTO vote_strike_holds (strike_id, user_id, acted, released, acted_at, released_at)
+					SELECT strike_id, ?, acted, released, acted_at, released_at
+					FROM vote_strike_holds WHERE user_id = ? AND NOT acted
 					ON CONFLICT DO NOTHING`
 				)
 				.bind(oldId, newId)
@@ -840,6 +842,8 @@ interface SnapStrikeHold {
 	user_id: number
 	acted: boolean
 	released: boolean
+	acted_at?: number | null
+	released_at?: number | null
 }
 
 interface SnapVoteStrike {
@@ -1188,9 +1192,17 @@ export async function restoreFromSnapshot(
 			for (const h of snapHolds) {
 				await tx
 					.prepare(
-						"INSERT INTO vote_strike_holds (strike_id, user_id, acted, released) VALUES (?, ?, ?, ?)"
+						`INSERT INTO vote_strike_holds (strike_id, user_id, acted, released, acted_at, released_at)
+						VALUES (?, ?, ?, ?, ?, ?)`
 					)
-					.bind(h.strike_id, h.user_id, h.acted, h.released)
+					.bind(
+						h.strike_id,
+						h.user_id,
+						h.acted,
+						h.released,
+						h.acted_at ?? null,
+						h.released_at ?? null
+					)
 					.run()
 			}
 		}

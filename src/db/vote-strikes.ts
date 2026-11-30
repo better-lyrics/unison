@@ -663,7 +663,11 @@ export function strikeNote(s: StrikeSummary): string {
 }
 
 export async function hasAnyStrike(env: Env): Promise<boolean> {
-	return (await env.DB.prepare("SELECT 1 FROM vote_strikes LIMIT 1").first()) !== null
+	return (
+		(await env.DB.prepare(
+			`SELECT 1 FROM vote_strikes WHERE ${COUNTS_TOWARD_REPEAT} LIMIT 1`
+		).first()) !== null
+	)
 }
 
 export async function hasRivalStrike(env: Env): Promise<boolean> {
@@ -746,6 +750,7 @@ export async function claimHeldKeysForBan(
 	now = Math.floor(Date.now() / 1000)
 ): Promise<HeldBanResult> {
 	return env.DB.transaction(async (tx) => {
+		await lockStrikeSubmitter(tx, strikeId)
 		const strike = await tx
 			.prepare("SELECT submitter_id, undone_at FROM vote_strikes WHERE id = ? FOR UPDATE")
 			.bind(strikeId)
@@ -817,6 +822,7 @@ export async function unfinishedCohortBans(
 		JOIN vote_strike_holds h ON h.strike_id = s.id AND h.acted AND NOT h.released
 		JOIN users u ON u.id = h.user_id
 		WHERE s.kind IN ('cohort', 'clique') AND s.undone_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)
 			AND u.banned_at IS NULL
 		GROUP BY s.id
 		ORDER BY s.id`
@@ -851,6 +857,7 @@ export async function addStrikeHolds(
 	now: number
 ): Promise<void> {
 	await env.DB.transaction(async (tx) => {
+		await lockStrikeSubmitter(tx, strikeId)
 		const strike = await tx
 			.prepare(
 				`SELECT submitter_id, evidence -> 0 AS evidence FROM vote_strikes
@@ -881,4 +888,13 @@ export async function addStrikeHolds(
 			at: now,
 		})
 	})
+}
+
+async function lockStrikeSubmitter(tx: D1Compat, strikeId: number): Promise<void> {
+	await tx
+		.prepare(
+			"SELECT u.id FROM vote_strikes s JOIN users u ON u.id = s.submitter_id WHERE s.id = ? FOR KEY SHARE OF u"
+		)
+		.bind(strikeId)
+		.run()
 }
