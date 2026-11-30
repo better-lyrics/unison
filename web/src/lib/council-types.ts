@@ -216,6 +216,7 @@ export interface CouncilEvent {
   actor: Person | null
   subject: Person | null
   lyric: { id: number; videoId: string; song: string; artist: string } | null
+  heldCount?: number
 }
 
 export type EventGroup = "seals" | "rejections" | "edits" | "membership" | "flags" | "strikes"

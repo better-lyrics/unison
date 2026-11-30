@@ -159,6 +159,69 @@ async function expectNoAction(keys: number[], run = () => detect()) {
 	expect((await userState(keys)).some((u) => u.banned || u.discounted)).toBe(false)
 }
 
+async function attackHour(opts: {
+	curators: number
+	lyricsPer: number
+	shuffle?: boolean
+	decoys?: boolean
+}): Promise<{ keys: number[]; start: number }> {
+	const start = NOW - HOUR
+	const targets: number[] = []
+	for (let c = 0; c < opts.curators; c++)
+		targets.push(...(await curatorWith(opts.lyricsPer)).lyrics)
+	const created = await db.pool.query<{ id: number }>(
+		`INSERT INTO users (key_id, created_at)
+		SELECT 'attack-' || $1 || '-' || g, $2 + g / 3 FROM generate_series(1, 150) g RETURNING id`,
+		[process.pid, start - 2 * MINUTE]
+	)
+	const keys = created.rows.map((r) => r.id)
+	await db.pool.query(
+		`INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at)
+		SELECT lyric, id, -1, 0, $3 + (i - 1) * 18 + n, $3 + (i - 1) * 18 + n
+		FROM (
+			SELECT t.lyric, k.id, k.n, ROW_NUMBER() OVER (
+				PARTITION BY k.id ORDER BY CASE WHEN $4 THEN md5(k.id || ':' || t.lyric) END, t.i
+			) AS i
+			FROM unnest($1::int[]) WITH ORDINALITY AS k(id, n)
+			CROSS JOIN unnest($2::int[]) WITH ORDINALITY AS t(lyric, i)
+		) ordered`,
+		[keys, targets, start, opts.shuffle === true]
+	)
+	if (opts.decoys) {
+		const decoys = (await curatorWith(70)).lyrics
+		await db.pool.query(
+			`INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at)
+			SELECT d.lyric, k.id, 1, 0, $3 + (3 * d.j - 1) * 18 + k.n + 9, $3 + (3 * d.j - 1) * 18 + k.n + 9
+			FROM unnest($1::int[]) WITH ORDINALITY AS k(id, n)
+			CROSS JOIN unnest($2::int[]) WITH ORDINALITY AS d(lyric, j)
+			WHERE d.j <= 66`,
+			[keys, decoys, start]
+		)
+	}
+	await db.pool.query("ANALYZE votes")
+	return { keys, start }
+}
+
+async function expectAttackBanned(
+	attack: { keys: number[]; start: number },
+	timeRead = false
+): Promise<void> {
+	const began = Date.now()
+	if (timeRead) await findCohortKeys(db.env, NOW)
+	const readMs = Date.now() - began
+	for (let tick = 1; tick <= 12; tick++) await detect(attack.start + tick * 5 * MINUTE)
+
+	expect(readMs).toBeLessThan(3000)
+	const state = await userState(attack.keys)
+	expect(state.filter((u) => u.banned).length).toBeGreaterThanOrEqual(130)
+	const held = await db.pool.query<{ user_id: number }>(
+		"SELECT DISTINCT user_id FROM vote_strike_holds WHERE NOT acted AND user_id = ANY($1::int[])",
+		[attack.keys]
+	)
+	const heldIds = new Set(held.rows.map((r) => r.user_id))
+	expect(state.filter((u) => !u.banned).every((u) => heldIds.has(u.id))).toBe(true)
+}
+
 describeIntegration("vote cohort detector", () => {
 	beforeAll(async () => {
 		db = await openIntegrationDb()
@@ -236,6 +299,33 @@ describeIntegration("vote cohort detector", () => {
 
 			const state = await userState([standing, member, ...attackers])
 			expect(state.filter((u) => u.banned).map((u) => u.id)).toEqual(attackers)
+		})
+
+		it("records keys that join an existing hold on the case and in the council log", async () => {
+			const { lyrics } = await curatorWith(12, NOW - 30 * DAY)
+			await burst(lyrics, {
+				keys: 12,
+				dir: 1,
+				perKey: 10,
+				gapSec: 3 * MINUTE,
+				start: NOW - 55 * MINUTE,
+			})
+			await detect(NOW - 20 * MINUTE)
+			const late = await burst(lyrics, {
+				keys: 3,
+				dir: 1,
+				perKey: 10,
+				gapSec: 3 * MINUTE,
+				start: NOW - 40 * MINUTE,
+				createdAt: NOW - 59 * MINUTE,
+			})
+
+			await detect()
+
+			const [strike] = await strikes()
+			expect(await holds(strike.id)).toEqual(expect.arrayContaining(late))
+			expect(strike.evidence[0].heldCount).toBe(15)
+			expect(await councilKinds()).toEqual(["vote_cohort", "vote_cohort"])
 		})
 
 		it("holds fresh council members for the council once, without paging anyone", async () => {
@@ -670,38 +760,21 @@ describeIntegration("vote cohort detector", () => {
 		})
 
 		it("bans the whole attack across the hour: 150 keys, 200 downvotes each over 10 curators", async () => {
-			const start = NOW - HOUR
-			const targets: number[] = []
-			for (let c = 0; c < 10; c++) targets.push(...(await curatorWith(20)).lyrics)
-			const created = await db.pool.query<{ id: number }>(
-				`INSERT INTO users (key_id, created_at)
-				SELECT 'attack-' || $1 || '-' || g, $2 + g / 3 FROM generate_series(1, 150) g RETURNING id`,
-				[process.pid, start - 2 * MINUTE]
-			)
-			const keys = created.rows.map((r) => r.id)
-			await db.pool.query(
-				`INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at)
-				SELECT t.lyric, k.id, -1, 0, $3 + (t.i - 1) * 18 + k.n, $3 + (t.i - 1) * 18 + k.n
-				FROM unnest($1::int[]) WITH ORDINALITY AS k(id, n)
-				CROSS JOIN unnest($2::int[]) WITH ORDINALITY AS t(lyric, i)`,
-				[keys, targets, start]
-			)
-			await db.pool.query("ANALYZE votes")
+			await expectAttackBanned(await attackHour({ curators: 10, lyricsPer: 20 }), true)
+		}, 120_000)
 
-			const began = Date.now()
-			await findCohortKeys(db.env, NOW)
-			const readMs = Date.now() - began
-			for (let tick = 1; tick <= 12; tick++) await detect(start + tick * 5 * MINUTE)
+		it("bans an attack that visits 12 curators in random order", async () => {
+			await expectAttackBanned(await attackHour({ curators: 12, lyricsPer: 17, shuffle: true }))
+		}, 120_000)
 
-			expect(readMs).toBeLessThan(3000)
-			const state = await userState(keys)
-			expect(state.filter((u) => u.banned).length).toBeGreaterThanOrEqual(130)
-			const held = await db.pool.query<{ user_id: number }>(
-				"SELECT DISTINCT user_id FROM vote_strike_holds WHERE NOT acted AND user_id = ANY($1::int[])",
-				[keys]
+		it("bans an attack that visits 20 curators in random order", async () => {
+			await expectAttackBanned(await attackHour({ curators: 20, lyricsPer: 10, shuffle: true }))
+		}, 120_000)
+
+		it("regression: an attack hiding behind 25% decoy upvotes is still banned", async () => {
+			await expectAttackBanned(
+				await attackHour({ curators: 10, lyricsPer: 20, shuffle: true, decoys: true })
 			)
-			const heldIds = new Set(held.rows.map((r) => r.user_id))
-			expect(state.filter((u) => !u.banned).every((u) => heldIds.has(u.id))).toBe(true)
 		}, 120_000)
 
 		it("bans a machine-paced ring", async () => {
@@ -1142,6 +1215,49 @@ describeIntegration("vote cohort detector", () => {
 			)
 
 			await banHeldVoters(db.env, strike.id, await seedCouncilMember(db, `rel-${process.pid}`))
+
+			expect((await userState(farm)).map((u) => u.banned)).toEqual([false, true, true])
+		})
+
+		it("regression: a key cleared from a clique case is still struck for a later serial farm", async () => {
+			const { curator, lyrics } = await curatorWith(12, NOW - 100 * DAY)
+			const created = NOW - 3 * DAY
+			const farm: number[] = []
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(created + k)
+				for (let i = 0; i < 6; i++) await vote(key, lyrics[i], 1, created + 60 + i * HOUR + k)
+				farm.push(key)
+			}
+			await runCliquePass(db.env, NOW - 2 * DAY, LIVE)
+			const [clique] = await strikes()
+			await undoVoteStrike(
+				db.env,
+				clique.id,
+				await seedCouncilMember(db, `clear-${process.pid}`),
+				NOW - 2 * DAY
+			)
+			for (let i = 6; i < 12; i++) await vote(farm[0], lyrics[i], 1, NOW - HOUR + (i - 6) * 30)
+
+			await runVoteIntegrity(db.env, NOW)
+
+			const struck = (await strikes()).filter((s) => s.kind !== "clique")
+			expect(struck.map((s) => s.submitter_id)).toEqual([curator])
+			expect((await userState([farm[0]]))[0].discounted).toBe(true)
+		})
+
+		it("regression: banning held keys skips keys with standing", async () => {
+			const targets = (await curatorWith(6)).lyrics
+			const farm: number[] = []
+			for (let k = 0; k < 3; k++) {
+				const key = await seedKey(NOW - 300 * DAY)
+				for (const [i, id] of targets.entries()) await vote(key, id, -1, NOW - 15 * DAY + i * DAY)
+				farm.push(key)
+			}
+			await runCliquePass(db.env, NOW, LIVE)
+			const [strike] = await strikes()
+			await db.pool.query("UPDATE users SET standing_at = $1 WHERE id = $2", [NOW, farm[0]])
+
+			await banHeldVoters(db.env, strike.id, await seedCouncilMember(db, `stand-${process.pid}`))
 
 			expect((await userState(farm)).map((u) => u.banned)).toEqual([false, true, true])
 		})

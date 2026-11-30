@@ -14,7 +14,7 @@ import { useBanHeldVoters, useUndoDecision } from "@/hooks/useCouncilMutations"
 import { cn } from "@/lib/cn"
 import { canBanHeld, canUndo, groupByDay } from "@/lib/council-activity"
 import type { CouncilEvent, CouncilSource, EventGroup, RosterMember } from "@/lib/council-types"
-import { formatElapsed } from "@/lib/format"
+import { formatElapsed, plural } from "@/lib/format"
 import { IconArrowBackUp, IconHistory } from "@tabler/icons-react"
 import { useState } from "react"
 import { useSearchParams } from "react-router-dom"
@@ -174,6 +174,7 @@ function LogItem({
   onBan: () => void
 }) {
   const source = SOURCE[event.source]
+  const [confirmingBan, setConfirmingBan] = useState(false)
   return (
     <li className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-start gap-3.5 rounded-lg bg-white/[0.02] px-4 py-3.5 transition-colors hover:bg-unison-bg-hover">
       {event.actor ? (
@@ -199,8 +200,30 @@ function LogItem({
         {event.note ? <div className="mt-1 text-xs leading-normal text-unison-text-muted">{event.note}</div> : null}
       </div>
       <div className="flex items-center gap-2">
-        {bannable ? (
-          <button type="button" disabled={banning} className={buttonClass("ghost", "sm")} onClick={onBan}>
+        {bannable && confirmingBan ? (
+          <>
+            <button type="button" className={buttonClass("ghost", "sm")} onClick={() => setConfirmingBan(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={banning}
+              className={buttonClass("danger", "sm")}
+              onClick={() => {
+                setConfirmingBan(false)
+                onBan()
+              }}
+            >
+              Ban {plural(event.heldCount ?? 0, "key", "keys")}
+            </button>
+          </>
+        ) : bannable ? (
+          <button
+            type="button"
+            disabled={banning}
+            className={buttonClass("ghost", "sm")}
+            onClick={() => setConfirmingBan(true)}
+          >
             Ban keys
           </button>
         ) : null}

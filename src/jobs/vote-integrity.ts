@@ -52,11 +52,11 @@ import {
 	type CohortDirection,
 	type CohortEvidence,
 	cliqueGroups,
+	coTargetingKeys,
 	cohortNote,
 	creationClusters,
 	machinePaced,
 	median,
-	sharedTargetKeys,
 } from "@/utils/vote-cohort"
 
 const log = new Logger("cron")
@@ -420,7 +420,7 @@ async function sharingKeys(
 	direction: CohortDirection,
 	now: number
 ): Promise<Set<number>> {
-	const { windowSec, banTopCurators, banTargetShare, freshSubmitterSec } =
+	const { windowSec, coTargetShare, banTargetShare, freshSubmitterSec } =
 		config.voteIntegrity.cohort
 	const rows = await keyTargetVotes(
 		env,
@@ -432,7 +432,7 @@ async function sharingKeys(
 			freshSubmitterSince: now - freshSubmitterSec,
 		}
 	)
-	return sharedTargetKeys(rows, banTopCurators, banTargetShare)
+	return coTargetingKeys(rows, cluster.length, coTargetShare, banTargetShare)
 }
 
 async function evidenceFor(env: Env, plan: CohortPlan, now: number): Promise<CohortEvidence> {
@@ -514,7 +514,8 @@ async function holdCohort(
 		await addStrikeHolds(
 			env,
 			existing,
-			fresh.map((k) => k.userId)
+			fresh.map((k) => k.userId),
+			now
 		)
 		return null
 	}

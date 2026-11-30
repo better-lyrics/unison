@@ -1,3 +1,4 @@
+import { CLAIMABLE_HOLD } from "@/db/predicates"
 import { type Person, resolvePeople } from "@/db/users"
 import type { D1Compat } from "@/infra/database"
 import type { Env } from "@/types"
@@ -112,6 +113,7 @@ export interface CouncilEvent {
 	actor: Person | null
 	subject: Person | null
 	lyric: CouncilEventLyric | null
+	heldCount?: number
 }
 
 export interface ListCouncilEventsOptions {
@@ -168,6 +170,7 @@ interface EventRow {
 	artist: string | null
 	undone: boolean
 	active: boolean
+	held_count: number | string | null
 }
 
 export async function listCouncilEvents(
@@ -196,7 +199,11 @@ export async function listCouncilEvents(
 	const rows = await env.DB.prepare(
 		`SELECT e.id, e.kind, e.source, e.created_at, e.note, e.ref_id, e.actor_id, e.subject_user_id,
 			l.id AS lyric_id, l.video_id, l.song, l.artist,
-			${UNDONE_EXPR} AS undone, ${ACTIVE_EXPR} AS active
+			${UNDONE_EXPR} AS undone, ${ACTIVE_EXPR} AS active,
+			CASE WHEN e.kind IN ('vote_cohort', 'vote_clique') THEN (
+				SELECT COUNT(*) FROM vote_strike_holds h JOIN users u ON u.id = h.user_id
+				WHERE h.strike_id = e.ref_id AND ${CLAIMABLE_HOLD}
+			) END AS held_count
 		 FROM council_events e
 		 LEFT JOIN lyrics l ON l.id = e.lyrics_id
 		 ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
@@ -225,6 +232,7 @@ export async function listCouncilEvents(
 		undone: r.undone,
 		active: r.active,
 		refId: r.ref_id === null ? null : Number(r.ref_id),
+		...(r.held_count === null ? {} : { heldCount: Number(r.held_count) }),
 		actor: person(r.actor_id),
 		subject: person(r.subject_user_id),
 		lyric:
