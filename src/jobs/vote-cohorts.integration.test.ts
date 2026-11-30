@@ -237,7 +237,7 @@ describeIntegration("vote cohort detector", () => {
 					"INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')",
 					[id]
 				)
-				for (let i = 0; i < 3; i++)
+				for (let i = 0; i < 12; i++)
 					await vote(id, lyrics[(k + i) % 12], -1, NOW - 30 * MINUTE + k * 60 + i * 5)
 				members.push(id)
 			}
@@ -256,7 +256,7 @@ describeIntegration("vote cohort detector", () => {
 
 		it("regression: a cohort aimed at a curator never makes the curator's own later strike a repeat", async () => {
 			const { curator, lyrics } = await curatorWith(12)
-			await burst(lyrics, { keys: 10, dir: -1, perKey: 6, gapSec: 5, start: NOW - 30 * MINUTE })
+			await burst(lyrics, { keys: 10, dir: -1, perKey: 12, gapSec: 5, start: NOW - 30 * MINUTE })
 			await detect()
 			const fan = await seedKey(NOW - DAY)
 			await vote(fan, lyrics[0], 1, NOW - MINUTE)
@@ -280,7 +280,7 @@ describeIntegration("vote cohort detector", () => {
 			const keys = await burst(lyrics, {
 				keys: 10,
 				dir: -1,
-				perKey: 6,
+				perKey: 12,
 				gapSec: 5,
 				start: NOW - 30 * MINUTE,
 			})
@@ -296,7 +296,7 @@ describeIntegration("vote cohort detector", () => {
 			expect(state.filter((u) => u.banned).map((u) => u.id)).toEqual([manual])
 			expect(state.every((u) => u.ban_cohort_id === null)).toBe(true)
 			const total = (await downvotes(lyrics)).reduce((a, b) => a + b, 0)
-			expect(total).toBe(9 * 6)
+			expect(total).toBe(9 * 12)
 			expect(await councilKinds()).toContain("vote_strike_undo")
 		})
 
@@ -305,7 +305,7 @@ describeIntegration("vote cohort detector", () => {
 			const keys = await burst(lyrics, {
 				keys: 10,
 				dir: -1,
-				perKey: 6,
+				perKey: 12,
 				gapSec: 5,
 				start: NOW - 30 * MINUTE,
 			})
@@ -324,12 +324,47 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
 		})
 
+		it("regression: keys a failed ban left unbanned are banned by the next run", async () => {
+			const { lyrics } = await curatorWith(12)
+			const keys = await burst(lyrics, {
+				keys: 10,
+				dir: -1,
+				perKey: 12,
+				gapSec: 5,
+				start: NOW - 30 * MINUTE,
+			})
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION cohort_ban_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ${keys[9]} AND NEW.banned_at IS NOT NULL THEN RAISE EXCEPTION 'blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER cohort_ban_fail BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION cohort_ban_fail()"
+			)
+			try {
+				await detect()
+			} finally {
+				await db.pool.query("DROP TRIGGER IF EXISTS cohort_ban_fail ON users")
+				await db.pool.query("DROP FUNCTION IF EXISTS cohort_ban_fail()")
+			}
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+
+			await detect(NOW + 5 * MINUTE)
+
+			const [strike] = await strikes()
+			expect((await userState(keys)).every((u) => u.banned && u.ban_cohort_id === strike.id)).toBe(
+				true
+			)
+		})
+
 		it("regression: a retried undo unbans keys a failed first attempt left banned", async () => {
 			const { lyrics } = await curatorWith(12)
 			const keys = await burst(lyrics, {
 				keys: 10,
 				dir: -1,
-				perKey: 6,
+				perKey: 12,
 				gapSec: 5,
 				start: NOW - 30 * MINUTE,
 			})
@@ -346,12 +381,12 @@ describeIntegration("vote cohort detector", () => {
 
 	describe("upvote cohorts", () => {
 		it("discounts a human-paced ring through a strike on the submitter it lifted", async () => {
-			const { curator, lyrics } = await curatorWith(4, NOW - 30 * DAY)
+			const { curator, lyrics } = await curatorWith(10, NOW - 30 * DAY)
 			const ring = await burst(lyrics, {
 				keys: 12,
 				dir: 1,
-				perKey: 3,
-				gapSec: 10 * MINUTE,
+				perKey: 10,
+				gapSec: 4 * MINUTE,
 				start: NOW - 50 * MINUTE,
 			})
 
@@ -367,12 +402,12 @@ describeIntegration("vote cohort detector", () => {
 		})
 
 		it("regression: the next run does not discount a ring the council undid", async () => {
-			const { lyrics } = await curatorWith(4, NOW - 30 * DAY)
+			const { lyrics } = await curatorWith(10, NOW - 30 * DAY)
 			const ring = await burst(lyrics, {
 				keys: 12,
 				dir: 1,
-				perKey: 3,
-				gapSec: 10 * MINUTE,
+				perKey: 10,
+				gapSec: 4 * MINUTE,
 				start: NOW - 50 * MINUTE,
 			})
 			await detect()
@@ -386,12 +421,32 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState(ring)).some((u) => u.discounted)).toBe(false)
 		})
 
+		it("regression: a discount never merges into a ban cohort on the same curator", async () => {
+			const { curator, lyrics } = await curatorWith(12, NOW - 30 * DAY)
+			await burst(lyrics, { keys: 10, dir: 1, perKey: 12, gapSec: 5, start: NOW - 50 * MINUTE })
+			await detect()
+			const ring = await burst(lyrics, {
+				keys: 12,
+				dir: 1,
+				perKey: 10,
+				gapSec: 3 * MINUTE,
+				start: NOW - 35 * MINUTE,
+			})
+
+			await detect(NOW + 5 * MINUTE)
+
+			const all = await strikes()
+			expect(all.map((s) => s.evidence[0].action)).toEqual(["ban", "discount"])
+			expect(all.every((s) => s.submitter_id === curator)).toBe(true)
+			expect((await userState(ring)).every((u) => u.vote_strike_id === all[1].id)).toBe(true)
+		})
+
 		it("bans a machine-paced ring", async () => {
 			const { lyrics } = await curatorWith(10, NOW - 2 * DAY)
 			const ring = await burst(lyrics, {
 				keys: 12,
 				dir: 1,
-				perKey: 8,
+				perKey: 10,
 				gapSec: 5,
 				start: NOW - 30 * MINUTE,
 			})
@@ -410,7 +465,7 @@ describeIntegration("vote cohort detector", () => {
 			const ring: number[] = []
 			for (let k = 0; k < 12; k++) {
 				const key = await seedKey(NOW - HOUR + k)
-				for (let i = 0; i < 5; i++) {
+				for (let i = 0; i < 12; i++) {
 					await vote(
 						key,
 						targets[(k * 5 + i) % targets.length],
@@ -434,6 +489,53 @@ describeIntegration("vote cohort detector", () => {
 				const at = NOW - 50 * MINUTE + k * 3 * MINUTE
 				await vote(fan, lyrics[0], 1, at)
 				await vote(fan, lyrics[1], 1, at + 20)
+				fans.push(fan)
+			}
+
+			await expectNoAction(fans)
+		})
+
+		it("regression: new users with three upvotes each, one on a big curator, trigger nothing", async () => {
+			const big = await curatorWith(12)
+			const others: number[] = []
+			for (let i = 0; i < 24; i++) others.push(...(await curatorWith(1)).lyrics)
+			const fans: number[] = []
+			for (let k = 0; k < 12; k++) {
+				const fan = await seedKey(NOW - 50 * MINUTE + k * 4 * MINUTE)
+				const at = NOW - 48 * MINUTE + k * 4 * MINUTE
+				await vote(fan, big.lyrics[k], 1, at)
+				await vote(fan, others[2 * k], 1, at + 3 * MINUTE)
+				await vote(fan, others[2 * k + 1], 1, at + 7 * MINUTE)
+				fans.push(fan)
+			}
+
+			await expectNoAction(fans)
+		})
+
+		it("regression: new users whose one vote on a big curator is a downvote trigger nothing", async () => {
+			const big = await curatorWith(12)
+			const others: number[] = []
+			for (let i = 0; i < 24; i++) others.push(...(await curatorWith(1)).lyrics)
+			const fans: number[] = []
+			for (let k = 0; k < 12; k++) {
+				const fan = await seedKey(NOW - 50 * MINUTE + k * 4 * MINUTE)
+				const at = NOW - 48 * MINUTE + k * 4 * MINUTE
+				await vote(fan, big.lyrics[k], -1, at)
+				await vote(fan, others[2 * k], 1, at + 3 * MINUTE)
+				await vote(fan, others[2 * k + 1], 1, at + 7 * MINUTE)
+				fans.push(fan)
+			}
+
+			await expectNoAction(fans)
+		})
+
+		it("regression: new users upvoting three lyrics of one curator seconds apart trigger nothing", async () => {
+			const { lyrics } = await curatorWith(3)
+			const fans: number[] = []
+			for (let k = 0; k < 10; k++) {
+				const fan = await seedKey(NOW - 40 * MINUTE + k * MINUTE)
+				for (let i = 0; i < 3; i++)
+					await vote(fan, lyrics[i], 1, NOW - 35 * MINUTE + k * MINUTE + i * 15)
 				fans.push(fan)
 			}
 
@@ -475,7 +577,7 @@ describeIntegration("vote cohort detector", () => {
 		const keys = await burst(lyrics, {
 			keys: 10,
 			dir: -1,
-			perKey: 6,
+			perKey: 12,
 			gapSec: 5,
 			start: NOW - 30 * MINUTE,
 		})
@@ -494,7 +596,7 @@ describeIntegration("vote cohort detector", () => {
 
 	it("skips a run while the vote integrity job holds the lock", async () => {
 		const { lyrics } = await curatorWith(12)
-		await burst(lyrics, { keys: 10, dir: -1, perKey: 6, gapSec: 4, start: NOW - 20 * MINUTE })
+		await burst(lyrics, { keys: 10, dir: -1, perKey: 12, gapSec: 4, start: NOW - 20 * MINUTE })
 		const holder = await db.pool.connect()
 		try {
 			await holder.query("BEGIN")

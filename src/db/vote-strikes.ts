@@ -294,15 +294,18 @@ type WrittenStrike = Omit<RecordedStrike, "submitterId" | "keyIds">
 async function writeStrike(txEnv: Env, w: StrikeWrite): Promise<WrittenStrike> {
 	const tx = txEnv.DB
 	const evidence = w.evidence ? JSON.stringify(w.evidence) : null
-	const mergeable = await tx
-		.prepare(
-			`SELECT id, kind, repeat FROM vote_strikes
+	const mergeable =
+		w.kind === "cohort"
+			? null
+			: await tx
+					.prepare(
+						`SELECT id, kind, repeat FROM vote_strikes
 			WHERE submitter_id = ? AND undone_at IS NULL AND NOT backfill AND ${MERGE_CLASS} = ?
 				AND detected_at >= ?::int
 			ORDER BY detected_at DESC, id DESC LIMIT 1`
-		)
-		.bind(w.submitterId, mergeClass(w.kind), w.now - config.voteIntegrity.mergeWindowSec)
-		.first<{ id: number; kind: StrikeKind; repeat: boolean }>()
+					)
+					.bind(w.submitterId, mergeClass(w.kind), w.now - config.voteIntegrity.mergeWindowSec)
+					.first<{ id: number; kind: StrikeKind; repeat: boolean }>()
 	if (mergeable) {
 		await tx
 			.prepare(
@@ -786,4 +789,30 @@ export async function leftoverCohortBans(env: Env, strikeId: number): Promise<st
 		.bind(strikeId)
 		.all<{ key_id: string }>()
 	return res.results.map((r) => r.key_id)
+}
+
+export async function releaseStrikeKeys(tx: D1Compat, userIds: number[]): Promise<void> {
+	if (userIds.length === 0) return
+	await tx
+		.prepare(
+			"UPDATE vote_strike_holds SET released = TRUE WHERE user_id = ANY(?::int[]) AND acted AND NOT released"
+		)
+		.bind(userIds)
+		.run()
+}
+
+export async function unfinishedCohortBans(
+	env: Env
+): Promise<{ strikeId: number; keyIds: string[] }[]> {
+	const res = await env.DB.prepare(
+		`SELECT s.id, array_agg(u.key_id ORDER BY u.id) AS key_ids
+		FROM vote_strikes s
+		JOIN vote_strike_holds h ON h.strike_id = s.id AND h.acted AND NOT h.released
+		JOIN users u ON u.id = h.user_id
+		WHERE s.kind = 'cohort' AND s.undone_at IS NULL AND s.evidence -> 0 ->> 'action' = 'ban'
+			AND u.banned_at IS NULL
+		GROUP BY s.id
+		ORDER BY s.id`
+	).all<{ id: number; key_ids: string[] }>()
+	return res.results.map((r) => ({ strikeId: r.id, keyIds: r.key_ids }))
 }

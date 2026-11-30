@@ -245,6 +245,7 @@ describe("runMigration (merge case)", () => {
 				"request_fulfillments",
 				"users",
 				"vote_budget_ledger",
+				"vote_strike_holds",
 				"vote_strikes",
 				"votes",
 				"withdrawn_suggestions",

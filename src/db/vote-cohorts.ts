@@ -20,7 +20,8 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 	const {
 		windowSec,
 		minKeys,
-		minVotesPerKey,
+		minTargetVotes,
+		minDirectionShare,
 		creationClusterSec,
 		freshKeySec,
 		freshSubmitterSec,
@@ -38,51 +39,68 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 				AND u.banned_at IS NULL AND u.votes_discounted_at IS NULL
 				AND NOT EXISTS (SELECT 1 FROM vote_strike_holds h WHERE h.user_id = v.user_id)
 		),
-		fresh_keys AS (
-			SELECT r.user_id, u.created_at AS key_created
+		keys AS (
+			SELECT r.user_id, u.created_at AS key_created, COUNT(*) AS votes,
+				COUNT(*) FILTER (WHERE r.vote = 1) AS up
 			FROM raw r JOIN users u ON u.id = r.user_id
 			GROUP BY r.user_id, u.created_at
-			HAVING COUNT(*) >= ?::int AND u.created_at >= MIN(r.created_at) - ?::int
-		),
-		live AS (
-			SELECT raw.*, k.key_created FROM raw JOIN fresh_keys k ON k.user_id = raw.user_id
+			HAVING u.created_at >= MIN(r.created_at) - ?::int
 		),
 		fresh_submitters AS (
-			SELECT id, created_at / ?::int AS bucket FROM users
-			WHERE id IN (SELECT sid FROM live) AND created_at >= ?::int
+			SELECT id, 'w' || (created_at / ?::int) AS bucket FROM users
+			WHERE id IN (SELECT sid FROM raw) AND created_at >= ?::int
+			UNION ALL
+			SELECT id, 'x' || ((created_at + ?::int / 2) / ?::int) FROM users
+			WHERE id IN (SELECT sid FROM raw) AND created_at >= ?::int
 		),
 		grouped AS (
-			SELECT 'c' || live.sid AS gkey, live.vote, live.user_id, live.sid, live.key_created FROM live
+			SELECT 'c' || r.sid AS gkey, r.vote, r.user_id, r.sid FROM raw r
 			UNION ALL
-			SELECT 'w' || f.bucket, live.vote, live.user_id, live.sid, live.key_created
-			FROM live JOIN fresh_submitters f ON f.id = live.sid
-			WHERE live.vote = 1
+			SELECT f.bucket, r.vote, r.user_id, r.sid
+			FROM raw r JOIN fresh_submitters f ON f.id = r.sid
+			WHERE r.vote = 1
+		),
+		key_targets AS (
+			SELECT g.gkey, g.vote, g.user_id, k.key_created, COUNT(*) AS target_votes
+			FROM grouped g JOIN keys k ON k.user_id = g.user_id
+			WHERE (CASE WHEN g.vote = 1 THEN k.up ELSE k.votes - k.up END) >= ?::float8 * k.votes
+			GROUP BY g.gkey, g.vote, g.user_id, k.key_created
+			HAVING COUNT(*) >= ?::int
 		),
 		cohorts AS (
-			SELECT gkey, vote FROM grouped GROUP BY gkey, vote
-			HAVING COUNT(DISTINCT user_id) >= ?::int AND (gkey LIKE 'c%' OR COUNT(DISTINCT sid) >= 2)
-		),
-		cohort_keys AS (
-			SELECT DISTINCT g.gkey, g.vote, g.user_id, g.key_created
-			FROM grouped g JOIN cohorts c ON c.gkey = g.gkey AND c.vote = g.vote
+			SELECT kt.gkey, kt.vote FROM key_targets kt
+			JOIN grouped g ON g.gkey = kt.gkey AND g.vote = kt.vote AND g.user_id = kt.user_id
+			GROUP BY kt.gkey, kt.vote
+			HAVING COUNT(DISTINCT kt.user_id) >= ?::int
+				AND (kt.gkey LIKE 'c%' OR COUNT(DISTINCT g.sid) >= 2)
 		),
 		clustered AS (
 			SELECT gkey, vote FROM (
-				SELECT gkey, vote, COUNT(*) OVER (
-					PARTITION BY gkey, vote ORDER BY key_created
+				SELECT kt.gkey, kt.vote, COUNT(*) OVER (
+					PARTITION BY kt.gkey, kt.vote ORDER BY kt.key_created
 					RANGE BETWEEN CURRENT ROW AND ?::int FOLLOWING
 				) AS together
-				FROM cohort_keys
+				FROM key_targets kt JOIN cohorts c ON c.gkey = kt.gkey AND c.vote = kt.vote
 			) w
 			GROUP BY gkey, vote
 			HAVING MAX(together) >= ?::int
 		),
+		target_curator AS (
+			SELECT DISTINCT ON (g.gkey, g.vote) g.gkey, g.vote, g.sid
+			FROM grouped g JOIN clustered c ON c.gkey = g.gkey AND c.vote = g.vote
+			JOIN key_targets kt ON kt.gkey = g.gkey AND kt.vote = g.vote AND kt.user_id = g.user_id
+			GROUP BY g.gkey, g.vote, g.sid
+			ORDER BY g.gkey, g.vote, COUNT(*) DESC, g.sid
+		),
 		members AS (
-			SELECT DISTINCT k.user_id, k.vote
-			FROM cohort_keys k JOIN clustered c ON c.gkey = k.gkey AND c.vote = k.vote
+			SELECT DISTINCT ON (kt.user_id, kt.vote) kt.user_id, kt.vote, tc.sid
+			FROM key_targets kt
+			JOIN clustered c ON c.gkey = kt.gkey AND c.vote = kt.vote
+			JOIN target_curator tc ON tc.gkey = kt.gkey AND tc.vote = kt.vote
+			ORDER BY kt.user_id, kt.vote, kt.target_votes DESC, kt.gkey
 		),
 		member_votes AS (
-			SELECT live.* FROM live WHERE user_id IN (SELECT user_id FROM members)
+			SELECT raw.* FROM raw WHERE user_id IN (SELECT user_id FROM members)
 		),
 		pace AS (
 			SELECT user_id, percentile_cont(0.5) WITHIN GROUP (ORDER BY gap) AS median_gap
@@ -98,19 +116,12 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			SELECT user_id, COUNT(*) AS votes, COUNT(*) FILTER (WHERE vote = 1) AS up,
 				MAX(created_at) AS last_vote
 			FROM member_votes GROUP BY user_id
-		),
-		top_submitter AS (
-			SELECT DISTINCT ON (user_id, vote) user_id, vote, sid
-			FROM member_votes
-			GROUP BY user_id, vote, sid
-			ORDER BY user_id, vote, COUNT(*) DESC, sid
 		)
 		SELECT m.user_id, m.vote, u.key_id, u.created_at, ${exemptFromAutoAction("u")} AS exempt,
-			t.votes, t.up, t.last_vote, p.median_gap, ts.sid
+			t.votes, t.up, t.last_vote, p.median_gap, m.sid
 		FROM members m
 		JOIN users u ON u.id = m.user_id
 		JOIN tallies t ON t.user_id = m.user_id
-		JOIN top_submitter ts ON ts.user_id = m.user_id AND ts.vote = m.vote
 		LEFT JOIN pace p ON p.user_id = m.user_id
 		ORDER BY m.user_id, m.vote
 	`)
@@ -118,10 +129,14 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			now - windowSec,
 			now,
 			COMMUNITY_KEY_ID,
-			minVotesPerKey,
 			freshKeySec,
 			submitterWindowSec,
 			now - freshSubmitterSec,
+			submitterWindowSec,
+			submitterWindowSec,
+			now - freshSubmitterSec,
+			minDirectionShare,
+			minTargetVotes,
 			minKeys,
 			creationClusterSec,
 			minKeys

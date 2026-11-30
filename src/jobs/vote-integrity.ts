@@ -32,6 +32,7 @@ import {
 	recordCohortStrike,
 	staleLoyalLyrics,
 	undoStrike,
+	unfinishedCohortBans,
 	unsettledStrikes,
 	votersOn,
 } from "@/db/vote-strikes"
@@ -265,7 +266,10 @@ export async function runCohortDetector(
 }
 
 async function detectCohorts(env: Env, now: number, dryRun: boolean): Promise<CohortRun> {
-	if (!dryRun) await settleLeftoverBans(env)
+	if (!dryRun) {
+		await settleLeftoverBans(env)
+		await finishCohortBans(env)
+	}
 	const freshVotes = await alertOnVolume(env, now)
 	const members = await findCohortMembers(env, now)
 	const actions: CohortRunAction[] = []
@@ -310,6 +314,17 @@ async function alertDryRun(env: Env, actions: CohortRunAction[]): Promise<void> 
 	await notify(actions.map((a) => `Would have: ${a.note}`).join("\n\n"), {
 		title: "Unison vote cohort (dry run)",
 	})
+}
+
+async function finishCohortBans(env: Env): Promise<void> {
+	for (const { strikeId, keyIds } of await unfinishedCohortBans(env)) {
+		try {
+			await setBannedMany(env, keyIds, true, { cohortId: strikeId })
+			log.warn("cohort ban finished", { strikeId, keys: keyIds.length })
+		} catch (err) {
+			log.error("cohort ban retry failed", { strikeId, error: String(err) })
+		}
+	}
 }
 
 async function settleLeftoverBans(env: Env): Promise<void> {

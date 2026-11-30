@@ -969,3 +969,4 @@ CREATE TABLE IF NOT EXISTS vote_strike_holds (
 );
 CREATE INDEX IF NOT EXISTS idx_vote_strike_holds_user ON vote_strike_holds(user_id);
 ALTER TABLE vote_strike_holds ADD COLUMN IF NOT EXISTS acted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE vote_strike_holds ADD COLUMN IF NOT EXISTS released BOOLEAN NOT NULL DEFAULT FALSE;

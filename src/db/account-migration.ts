@@ -48,6 +48,7 @@ export interface MigrationSnapshot {
 	committee_approvals?: unknown[]
 	vote_strikes?: unknown[]
 	vote_budget_ledger?: unknown[]
+	vote_strike_holds?: unknown[]
 }
 
 export interface MigrationResult {
@@ -592,10 +593,15 @@ export async function runMigration(
 					.run()
 			}
 
+			snapshot.vote_strike_holds = await all(
+				tx,
+				"SELECT strike_id, user_id, acted, released FROM vote_strike_holds WHERE user_id = ANY(?)",
+				[ids]
+			)
 			await tx
 				.prepare(
 					`INSERT INTO vote_strike_holds (strike_id, user_id)
-					SELECT strike_id, ? FROM vote_strike_holds WHERE user_id = ?
+					SELECT strike_id, ? FROM vote_strike_holds WHERE user_id = ? AND NOT acted
 					ON CONFLICT DO NOTHING`
 				)
 				.bind(oldId, newId)
@@ -827,6 +833,13 @@ function survivingStrikeMark(survivor: StrikeMark, merged: StrikeMark): StrikeMa
 		)
 	}
 	return survivor.vote_strike_id !== null ? survivor : merged
+}
+
+interface SnapStrikeHold {
+	strike_id: number
+	user_id: number
+	acted: boolean
+	released: boolean
 }
 
 interface SnapVoteStrike {
@@ -1165,6 +1178,19 @@ export async function restoreFromSnapshot(
 				await tx
 					.prepare("UPDATE vote_strikes SET submitter_id = ?, undone_by = ? WHERE id = ?")
 					.bind(s.submitter_id, s.undone_by, s.id)
+					.run()
+			}
+		}
+
+		const snapHolds = snap.vote_strike_holds as SnapStrikeHold[] | undefined
+		if (snapHolds) {
+			await tx.prepare("DELETE FROM vote_strike_holds WHERE user_id = ANY(?)").bind(ids).run()
+			for (const h of snapHolds) {
+				await tx
+					.prepare(
+						"INSERT INTO vote_strike_holds (strike_id, user_id, acted, released) VALUES (?, ?, ?, ?)"
+					)
+					.bind(h.strike_id, h.user_id, h.acted, h.released)
 					.run()
 			}
 		}
