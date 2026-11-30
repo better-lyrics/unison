@@ -1,3 +1,4 @@
+import { recordStrikes } from "@/db/vote-strikes"
 import { recalculateScore } from "@/jobs/score-updater"
 import {
 	VOTE_INTEGRITY_LOCK,
@@ -191,6 +192,44 @@ describeIntegration("vote cohort detector", () => {
 			const [strike] = await strikes()
 			expect(await holds(strike.id)).toEqual([standing, member].sort((a, b) => a - b))
 			expect(strike.evidence[0].heldCount).toBe(2)
+		})
+
+		it("regression: a cohort aimed at a curator never makes the curator's own later strike a repeat", async () => {
+			const { curator, lyrics } = await curatorWith(12)
+			await burst(lyrics, { keys: 10, dir: -1, perKey: 6, gapSec: 5, start: NOW - 30 * MINUTE })
+			await runCohortDetector(db.env, NOW)
+			const fan = await seedKey(NOW - DAY)
+			await vote(fan, lyrics[0], 1, NOW - MINUTE)
+
+			const [strike] = await recordStrikes(db.env, [
+				{
+					userId: fan,
+					submitterId: curator,
+					votes: 1,
+					ring: true,
+					serial: false,
+					lastVoteAt: NOW - MINUTE,
+				},
+			])
+
+			expect(strike.repeat).toBe(false)
+		})
+
+		it("does not open a new case every run for the same held keys", async () => {
+			const { lyrics } = await curatorWith(12)
+			const keys: number[] = []
+			for (let k = 0; k < 10; k++) {
+				const key = await seedKey(NOW - 300 * DAY)
+				await db.pool.query("UPDATE users SET standing_at = $1 WHERE id = $2", [NOW - DAY, key])
+				await vote(key, lyrics[k], -1, NOW - 30 * MINUTE + k * 60)
+				keys.push(key)
+			}
+
+			await runCohortDetector(db.env, NOW)
+			await runCohortDetector(db.env, NOW + 5 * MINUTE)
+
+			expect(await strikes()).toHaveLength(1)
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
 		})
 
 		it("undo unbans exactly that cohort and counts its votes again", async () => {

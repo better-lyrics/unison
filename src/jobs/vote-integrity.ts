@@ -340,9 +340,9 @@ function planCohorts(members: CohortMember[]): CohortPlan[] {
 	const discount: CohortPlan = { direction: "up", kind: "discount", acted: [], held: [] }
 	for (const { member, action } of chosen.values()) {
 		const plan = plans.find((p) => p.direction === member.direction) as CohortPlan
-		if (action === "hold") plan.held.push(member)
-		else if (action === "ban") plan.acted.push(member)
-		else if (!member.discounted) discount.acted.push(member)
+		if (action === "ban") plan.acted.push(member)
+		else if (action === "discount") discount.acted.push(member)
+		else if (!member.recentlyHeld) plan.held.push(member)
 	}
 	return [...plans, discount].filter((p) => p.acted.length + p.held.length > 0)
 }

@@ -285,6 +285,8 @@ interface StrikeWrite {
 const MERGE_CLASS = "CASE WHEN kind IN ('rival', 'cohort', 'clique') THEN kind ELSE 'ring' END"
 const mergeClass = (kind: StrikeKind) =>
 	kind === "rival" || kind === "cohort" || kind === "clique" ? kind : "ring"
+const COUNTS_TOWARD_REPEAT =
+	"(kind NOT IN ('cohort', 'clique') OR evidence -> 0 ->> 'action' = 'discount')"
 const appendEvidence = "COALESCE(evidence, '[]'::jsonb) || jsonb_build_array(?::jsonb)"
 
 type WrittenStrike = Omit<RecordedStrike, "submitterId" | "keyIds">
@@ -324,7 +326,8 @@ async function writeStrike(txEnv: Env, w: StrikeWrite): Promise<WrittenStrike> {
 
 	const earlier = await tx
 		.prepare(
-			"SELECT 1 FROM vote_strikes WHERE submitter_id = ? AND undone_at IS NULL AND NOT backfill LIMIT 1"
+			`SELECT 1 FROM vote_strikes
+			WHERE submitter_id = ? AND undone_at IS NULL AND NOT backfill AND ${COUNTS_TOWARD_REPEAT} LIMIT 1`
 		)
 		.bind(w.submitterId)
 		.first()
@@ -572,12 +575,13 @@ async function liftLaterRepeats(
 	undoneAt: number
 ): Promise<number> {
 	const live = await txEnv.DB.prepare(
-		`SELECT id, detected_at, repeat, backfill FROM vote_strikes
+		`SELECT id, detected_at, repeat, (NOT backfill AND ${COUNTS_TOWARD_REPEAT}) AS counts
+		FROM vote_strikes
 		WHERE submitter_id = ? AND undone_at IS NULL
 		ORDER BY detected_at, id FOR UPDATE`
 	)
 		.bind(submitterId)
-		.all<{ id: number; detected_at: number; repeat: boolean; backfill: boolean }>()
+		.all<{ id: number; detected_at: number; repeat: boolean; counts: boolean }>()
 	let earlierLive = false
 	let lifted = 0
 	for (const s of live.results) {
@@ -587,7 +591,7 @@ async function liftLaterRepeats(
 			await revokeStrikePenaltyXp(txEnv, s.id)
 			lifted++
 		}
-		if (!s.backfill) earlierLive = true
+		if (s.counts) earlierLive = true
 	}
 	return lifted
 }

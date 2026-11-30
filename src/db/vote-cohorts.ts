@@ -9,7 +9,7 @@ export interface CohortMember {
 	direction: CohortDirection
 	keyCreatedAt: number
 	exempt: boolean
-	discounted: boolean
+	recentlyHeld: boolean
 	votes: number
 	directionVotes: number
 	medianGapSec: number | null
@@ -28,6 +28,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			JOIN users u ON u.id = v.user_id
 			WHERE v.created_at >= ?::int AND v.created_at <= ?::int AND v.is_self_vote = 0
 				AND l.submitter_id IS NOT NULL AND l.deleted_at IS NULL AND u.banned_at IS NULL
+				AND u.votes_discounted_at IS NULL
 		),
 		fresh_submitters AS (
 			SELECT id, created_at / ?::int AS bucket FROM users
@@ -75,7 +76,10 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			ORDER BY user_id, vote, COUNT(*) DESC, sid
 		)
 		SELECT m.user_id, m.vote, u.key_id, u.created_at, ${exemptFromAutoAction("u")} AS exempt,
-			u.votes_discounted_at IS NOT NULL AS discounted, t.votes, t.up, t.last_vote,
+			EXISTS (SELECT 1 FROM vote_strike_holds h JOIN vote_strikes s ON s.id = h.strike_id
+				WHERE h.user_id = m.user_id AND s.undone_at IS NULL AND s.detected_at >= ?::int
+			) AS recently_held,
+			t.votes, t.up, t.last_vote,
 			p.median_gap, ts.sid
 		FROM members m
 		JOIN users u ON u.id = m.user_id
@@ -91,7 +95,8 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			now - freshSubmitterSec,
 			COMMUNITY_KEY_ID,
 			now - freshKeySec,
-			minKeys
+			minKeys,
+			now - windowSec
 		)
 		.all<{
 			user_id: number
@@ -99,7 +104,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			key_id: string
 			created_at: number
 			exempt: boolean
-			discounted: boolean
+			recently_held: boolean
 			votes: number | string
 			up: number | string
 			last_vote: number
@@ -115,7 +120,7 @@ export async function findCohortMembers(env: Env, now: number): Promise<CohortMe
 			direction: r.vote === 1 ? "up" : "down",
 			keyCreatedAt: r.created_at,
 			exempt: r.exempt,
-			discounted: r.discounted,
+			recentlyHeld: r.recently_held,
 			votes,
 			directionVotes: r.vote === 1 ? up : votes - up,
 			medianGapSec: r.median_gap === null ? null : Number(r.median_gap),
