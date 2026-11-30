@@ -18,6 +18,7 @@ import {
 } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
 import { refreshStanding, syncConsensusAt } from "@/db/standing"
+import { syncVoteCase, syncVoteCases } from "@/db/vote-cases"
 import { advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
@@ -81,6 +82,8 @@ export async function recalculateScore(
 	}
 	if (!last) return
 
+	// Outside the pass: the case lock is taken before the lyric row everywhere else.
+	await syncVoteCase(env, lyricsId)
 	await invalidateCacheForLyric(env, lyricsId)
 
 	log.debug("recalculated score", { lyricsId, effective_score: last.update.effective_score })
@@ -230,6 +233,9 @@ export async function updateScores(
 	log.debug("safety-net recalculated stale scores", { count: updated })
 
 	await syncVoteHiddenSince(env)
+
+	const voteCases = await syncVoteCases(env)
+	if (voteCases.opened + voteCases.lapsed > 0) log.info("synced vote cases", voteCases)
 
 	await applyAutoHidePenalty(env)
 

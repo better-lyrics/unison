@@ -720,8 +720,11 @@ CREATE TABLE IF NOT EXISTS report_cases (
     opened_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
     decided_at INTEGER
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_report_cases_one_open
-    ON report_cases(lyrics_id) WHERE status = 'open';
+ALTER TABLE report_cases ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'reports'
+    CHECK (source IN ('reports', 'votes'));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_report_cases_one_open_source
+    ON report_cases(lyrics_id, source) WHERE status = 'open';
+DROP INDEX IF EXISTS idx_report_cases_one_open;
 CREATE INDEX IF NOT EXISTS idx_report_cases_kept
     ON report_cases(lyrics_id, decided_at DESC) WHERE status = 'kept';
 
@@ -830,5 +833,34 @@ BEGIN
         ALTER TABLE report_cases DROP CONSTRAINT IF EXISTS report_cases_status_check;
         ALTER TABLE report_cases ADD CONSTRAINT report_cases_status_check
             CHECK (status IN ('open', 'removed', 'kept', 'lapsed'));
+    END IF;
+END $$;
+
+-- ---- vote cases ----
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'report_cases_status_check'
+            AND pg_get_constraintdef(oid) LIKE '%hidden%'
+    ) THEN
+        ALTER TABLE report_cases DROP CONSTRAINT IF EXISTS report_cases_status_check;
+        ALTER TABLE report_cases ADD CONSTRAINT report_cases_status_check
+            CHECK (status IN ('open', 'removed', 'kept', 'lapsed', 'hidden'));
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'council_events_kind_check'
+            AND pg_get_constraintdef(oid) LIKE '%vote_case_hide%'
+    ) THEN
+        ALTER TABLE council_events DROP CONSTRAINT IF EXISTS council_events_kind_check;
+        ALTER TABLE council_events ADD CONSTRAINT council_events_kind_check CHECK (kind IN (
+            'seal', 'unseal', 'reject', 'unreject', 'edit_approve', 'edit_reject',
+            'bookmark', 'release', 'member_add', 'member_remove',
+            'applicant_approve', 'applicant_reject',
+            'metadata_propose', 'metadata_approve', 'metadata_reject',
+            'flag_remove', 'flag_keep', 'vote_strike', 'vote_strike_undo',
+            'vote_case_hide', 'vote_case_keep'));
     END IF;
 END $$;

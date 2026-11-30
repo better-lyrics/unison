@@ -125,7 +125,7 @@ export const BANNED_SUBMITTER_PREDICATE = buildBannedSubmitterPredicate("")
 export const BANNED_SUBMITTER_PREDICATE_JOINED = buildBannedSubmitterPredicate("l.")
 
 const buildReportHidePredicate = (prefix: string) =>
-	`${prefix}id IN (SELECT lyrics_id FROM report_cases WHERE status = 'open')`
+	`${prefix}id IN (SELECT lyrics_id FROM report_cases WHERE status = 'open' AND source = 'reports')`
 
 export const REPORT_HIDE_PREDICATE = buildReportHidePredicate("")
 

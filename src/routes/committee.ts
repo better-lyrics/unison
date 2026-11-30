@@ -124,7 +124,9 @@ export const committeeBotRoutes = (env: Env) =>
 				if (!user) return status(403, buildError(ErrorCode.NOT_COMMITTEE))
 				const note = parseCouncilNote(body)
 				if (!note.ok) return status(400, buildError(ErrorCode.INVALID_PAYLOAD))
-				const result = await castFlagVote(env, id, user.id, body.remove, note.note, "discord")
+				const result = await castFlagVote(env, id, user.id, body.remove, note.note, "discord", {
+					reportsOnly: true,
+				})
 				if (!result.ok) {
 					const failure = flagVoteError(result.reason)
 					return status(failure.status, failure.body)

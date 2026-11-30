@@ -495,6 +495,7 @@ export const config = {
 		flagsCacheTtlSec: 7 * 24 * 60 * 60,
 		metadataApprovals: 3,
 		reportFlags: { removals: 3, historySec: 24 * 60 * 60 },
+		voteCases: { downvoterLimit: 50 },
 	},
 
 	exam: {

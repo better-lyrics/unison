@@ -766,6 +766,7 @@ describeIntegration("council flags (integration)", () => {
 				expect(flags).toEqual([
 					{
 						id,
+						source: "reports",
 						lyricsId,
 						videoId: VIDEO,
 						song: "Amazing Grace",

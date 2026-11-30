@@ -15,7 +15,7 @@ import {
 	fuzzyMatch,
 	videoServesExpr,
 } from "@/db/predicates"
-import { closeOpenCaseForLyric, lockLyricCases } from "@/db/report-cases"
+import { closeOpenCasesForDeletedLyric, lockLyricCases } from "@/db/report-cases"
 import { updateReputations } from "@/db/reputation"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import { Logger } from "@/infra/logger"
@@ -638,7 +638,7 @@ export async function softDeleteLyrics(
 
 	await env.DB.transaction(async (tx) => {
 		await lockLyricCases(tx, lyricsId)
-		const flagged = await closeOpenCaseForLyric(tx, lyricsId)
+		const flagged = (await closeOpenCasesForDeletedLyric(tx, lyricsId)).includes("reports")
 		const shouldPenalise =
 			!row.reputation_penalized &&
 			(role === "admin" ||

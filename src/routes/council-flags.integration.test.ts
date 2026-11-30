@@ -1,5 +1,6 @@
 import type { CouncilFlagItem } from "@/db/council-flags"
 import { submitReport } from "@/db/reports"
+import { recalculateScore } from "@/jobs/score-updater"
 import {
 	BOT_SECRET,
 	type IntegrationDb,
@@ -63,6 +64,21 @@ describeIntegration("council flag routes (integration)", () => {
 		}
 		const { rows } = await db.pool.query<{ id: number }>(
 			"SELECT id FROM report_cases WHERE lyrics_id = $1 AND status = 'open'",
+			[target]
+		)
+		return Number(rows[0].id)
+	}
+
+	const openVoteCase = async (target: number, from: number): Promise<number> => {
+		for (let i = 0; i < 3; i++) {
+			await db.pool.query(
+				"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES ($1, $2, -1, 0)",
+				[target, await seedUser(db, kid(from + i))]
+			)
+		}
+		await recalculateScore(db.env, target, { waitForLock: true })
+		const { rows } = await db.pool.query<{ id: number }>(
+			"SELECT id FROM report_cases WHERE lyrics_id = $1 AND source = 'votes' AND status = 'open'",
 			[target]
 		)
 		return Number(rows[0].id)
@@ -183,6 +199,36 @@ describeIntegration("council flag routes (integration)", () => {
 					token: "submitter",
 				})
 				expect(res.json.data.items[0].conflict).toBe("submitter")
+			})
+
+			it("lists a vote case with its vote counts and downvoters", async () => {
+				const voteCase = await openVoteCase(
+					await seedLyric(db, submitter, { lyrics: LRC, format: "lrc", videoId: "dQw4w9WgXcQ" }),
+					60
+				)
+				const res = await call<{ items: CouncilFlagItem[]; needed: number }>(
+					"GET",
+					"/committee/flags",
+					{ token: "kai" }
+				)
+				const item = res.json.data.items.find((i) => i.id === voteCase)
+				expect(item).toMatchObject({
+					source: "votes",
+					reports: [],
+					votes: { up: 0, down: 3, standingUp: 0, standingDown: 0, effectiveScore: -1 },
+				})
+				expect(item?.votes?.downvoters).toEqual(
+					Array(3).fill({
+						voter: expect.objectContaining({ keyId: expect.any(String) }),
+						keyAgeDays: 0,
+						standing: false,
+						votedAt: expect.any(Number),
+					})
+				)
+				expect(res.json.data.items.find((i) => i.id === caseId)).toMatchObject({
+					source: "reports",
+				})
+				expect(res.json.data.items.find((i) => i.id === caseId)).not.toHaveProperty("votes")
 			})
 
 			it("returns an empty list when nothing is flagged", async () => {
@@ -422,6 +468,17 @@ describeIntegration("council flag routes (integration)", () => {
 		})
 
 		describe("invariants", () => {
+			it("leaves vote cases out of the list and refuses bot votes on them", async () => {
+				const voteCase = await openVoteCase(
+					await seedLyric(db, submitter, { lyrics: LRC, format: "lrc", videoId: "dQw4w9WgXcQ" }),
+					60
+				)
+				const res = await botList(BOT_SECRET)
+				expect(res.json.data.cases.map((c) => c.id)).toEqual([caseId])
+				expect((await botVote(voteCase, { keyId: KAI, remove: true })).status).toBe(404)
+				expect(await caseStatus(voteCase)).toBe("open")
+			})
+
 			it("is not shadowed by the member gated list", async () => {
 				const res = await botList(BOT_SECRET)
 				expect(res.status).toBe(200)

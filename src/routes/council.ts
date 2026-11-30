@@ -9,7 +9,12 @@ import {
 	toBookmarkView,
 } from "@/db/council-bookmarks"
 import { listCouncilEdits } from "@/db/council-edits"
-import { type CouncilEventKind, listCouncilEvents, parseEventsCursor } from "@/db/council-events"
+import {
+	type CouncilEventKind,
+	FLAG_DECISION_KINDS,
+	listCouncilEvents,
+	parseEventsCursor,
+} from "@/db/council-events"
 import { listCouncilFlags } from "@/db/council-flags"
 import { listCouncilMetadata } from "@/db/council-metadata"
 import { loadPersonDecor } from "@/db/council-person"
@@ -50,7 +55,7 @@ const EVENT_GROUPS: Record<string, CouncilEventKind[]> = {
 	rejections: ["reject", "unreject"],
 	edits: ["edit_approve", "edit_reject", "metadata_propose", "metadata_approve", "metadata_reject"],
 	membership: ["member_add", "member_remove", "applicant_approve", "applicant_reject"],
-	flags: ["flag_remove", "flag_keep"],
+	flags: FLAG_DECISION_KINDS,
 	strikes: ["vote_strike", "vote_strike_undo"],
 }
 
