@@ -699,6 +699,31 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			expect(rows.rows).toEqual([{ vote: 1 }])
 		})
 
+		it("regression: a vote change racing the same user's removal still stores the vote", async () => {
+			const submitter = await insertUser()
+			const lyricId = await insertLyric(submitter, "vidChangeRace")
+			const voter = await insertUser()
+			await castVote(env, lyricId, voter, 1)
+			const removal = await pool.connect()
+			let change: Promise<{ success: boolean; message: string }>
+			try {
+				await removal.query("BEGIN")
+				await removal.query("DELETE FROM votes WHERE lyrics_id = $1 AND user_id = $2", [
+					lyricId,
+					voter,
+				])
+				change = castVote(env, lyricId, voter, -1)
+				await new Promise((r) => setTimeout(r, 200))
+				await removal.query("COMMIT")
+			} finally {
+				removal.release()
+			}
+
+			expect(await change).toEqual({ success: true, message: "Vote recorded" })
+			const rows = await pool.query("SELECT vote FROM votes WHERE lyrics_id = $1", [lyricId])
+			expect(rows.rows).toEqual([{ vote: -1 }])
+		})
+
 		const isStale = async (lyricsId: number): Promise<boolean> =>
 			(
 				await one<{ stale: boolean }>(
