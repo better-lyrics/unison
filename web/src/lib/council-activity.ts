@@ -34,15 +34,23 @@ export const EVENT_WORDS: Record<CouncilEventKind, EventWords> = {
   vote_cohort: { verb: "stopped coordinated votes on" },
   vote_clique: { verb: "found a voting clique around" },
   vote_held_ban: { verb: "banned the held keys around" },
+  upload_cohort: { verb: "stopped coordinated uploads from" },
 }
 
-const STRIKE_KINDS: CouncilEventKind[] = ["vote_strike", "vote_cohort", "vote_clique"]
+const CASE_KINDS: CouncilEventKind[] = ["vote_cohort", "vote_clique", "upload_cohort"]
+const STRIKE_KINDS: CouncilEventKind[] = ["vote_strike", ...CASE_KINDS]
 
 export const isStrikeEvent = (event: CouncilEvent): boolean => STRIKE_KINDS.includes(event.kind)
 
 export function canBanHeld(event: CouncilEvent, isAdmin: boolean): boolean {
-  const caseKind = event.kind === "vote_clique" || event.kind === "vote_cohort"
-  return isAdmin && caseKind && (event.heldCount ?? 0) > 0 && !event.undone && event.active && event.refId !== null
+  return (
+    isAdmin &&
+    CASE_KINDS.includes(event.kind) &&
+    (event.heldCount ?? 0) > 0 &&
+    !event.undone &&
+    event.active &&
+    event.refId !== null
+  )
 }
 
 const DAY_MS = 86_400_000

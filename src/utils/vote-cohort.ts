@@ -2,6 +2,10 @@ import { config } from "@/config"
 
 export type CohortDirection = "up" | "down"
 export type CohortAction = "ban" | "hold"
+export type CohortStrikeKind = "cohort" | "clique" | "upload_cohort"
+
+const COHORT_STRIKE_KINDS: CohortStrikeKind[] = ["cohort", "clique", "upload_cohort"]
+export const COHORT_STRIKE_KINDS_SQL = COHORT_STRIKE_KINDS.map((k) => `'${k}'`).join(", ")
 
 export function machinePaced(medianGapSec: number | null): boolean {
 	return medianGapSec !== null && medianGapSec < config.voteIntegrity.cohort.machineGapSec
@@ -63,6 +67,76 @@ export function creationClusters<T extends { createdAt: number }>(
 	return clusters
 }
 
+export interface UploadCohortKey {
+	userId: number
+	keyId: string
+	createdAt: number
+	exempt: boolean
+	videoIds: string[]
+	lyricsCount: number
+	ipHash: string | null
+}
+
+export interface UploadCohortPlan<K extends UploadCohortKey = UploadCohortKey> {
+	action: CohortAction
+	keys: K[]
+}
+
+function linkedUploaders(keys: UploadCohortKey[], minShared: number): Set<number> {
+	const groups = new Map<string, Set<number>>()
+	const join = (tag: string, userId: number) => {
+		const group = groups.get(tag) ?? new Set<number>()
+		group.add(userId)
+		groups.set(tag, group)
+	}
+	for (const key of keys) {
+		for (const videoId of key.videoIds) join(`v:${videoId}`, key.userId)
+		if (key.ipHash) join(`ip:${key.ipHash}`, key.userId)
+	}
+	const linked = new Set<number>()
+	for (const group of groups.values()) {
+		if (group.size >= minShared) for (const userId of group) linked.add(userId)
+	}
+	return linked
+}
+
+export function uploadSpread(keys: UploadCohortKey[]): {
+	songs: number
+	sameSongKeys: number
+	sameIpKeys: number
+} {
+	const largest = (tags: Map<string, number>) => Math.max(0, ...tags.values())
+	const bump = (tags: Map<string, number>, tag: string) => tags.set(tag, (tags.get(tag) ?? 0) + 1)
+	const songs = new Map<string, number>()
+	const ips = new Map<string, number>()
+	for (const key of keys) {
+		for (const videoId of new Set(key.videoIds)) bump(songs, videoId)
+		if (key.ipHash) bump(ips, key.ipHash)
+	}
+	return { songs: songs.size, sameSongKeys: largest(songs), sameIpKeys: largest(ips) }
+}
+
+export function planUploadCohorts<K extends UploadCohortKey>(keys: K[]): UploadCohortPlan<K>[] {
+	const { clusterSec, minKeys, banClusterSec, banMinKeys, minSharedKeys } =
+		config.voteIntegrity.uploadCohort
+	const plans: UploadCohortPlan<K>[] = []
+	const banned = new Set<number>()
+	const eligible = keys.filter((k) => !k.exempt)
+	for (const cluster of creationClusters(eligible, banClusterSec, banMinKeys)) {
+		const linked = linkedUploaders(cluster, minSharedKeys)
+		const passing = cluster.filter((k) => linked.has(k.userId))
+		for (const ban of creationClusters(passing, banClusterSec, banMinKeys)) {
+			plans.push({ action: "ban", keys: ban })
+			for (const k of ban) banned.add(k.userId)
+		}
+	}
+	const rest = keys.filter((k) => !banned.has(k.userId))
+	for (const hold of creationClusters(rest, clusterSec, minKeys)) {
+		plans.push({ action: "hold", keys: hold })
+	}
+	return plans
+}
+
 export function median(values: number[]): number | null {
 	if (values.length === 0) return null
 	const sorted = [...values].sort((a, b) => a - b)
@@ -95,6 +169,7 @@ export interface CohortEvidence {
 	pairs?: { count: number; minShared: number; minJaccard: number }
 	topAsn?: { asn: number; keys: number; share: number }
 	noEdgeKeys?: number
+	uploads?: { songs: number; sameSongKeys: number; sameIpKeys: number }
 }
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`
@@ -123,22 +198,36 @@ export function cohortNote(e: CohortEvidence): string {
 		return lines.join(" ")
 	}
 	const acted = { ban: "Banned", hold: "Held" }[e.action]
+	const activity = e.uploads
+		? `uploaded ${count(e.lyricCount, "lyric")} to ${count(e.uploads.songs, "song")}`
+		: `${verb} ${reach}`
 	if (e.keyCount > 0) {
-		lines.push(`${acted} ${count(e.keyCount, "key")} that ${verb} ${reach} within an hour.`)
+		lines.push(`${acted} ${count(e.keyCount, "key")} that ${activity} within an hour.`)
 	} else {
-		lines.push(`${count(e.heldCount, "key")} ${verb} ${reach} within an hour. The council decides.`)
+		lines.push(`${count(e.heldCount, "key")} ${activity} within an hour. The council decides.`)
 	}
 	if (e.keyCreatedFrom !== null && e.keyCreatedTo !== null) {
 		lines.push(`The keys were created within ${span(e.keyCreatedTo - e.keyCreatedFrom)}.`)
 	}
-	lines.push(`Votes per key: median ${e.votesPerKey.median ?? 0}, most ${e.votesPerKey.max}.`)
-	if (e.medianGapSec !== null) {
-		lines.push(`Median time between a key's votes: ${span(e.medianGapSec)}.`)
-	}
-	if (e.directionShare !== null) {
-		lines.push(
-			`${Math.round(e.directionShare * 100)}% of their votes in the hour were ${verb.slice(0, -1)}s.`
-		)
+	if (e.uploads) {
+		if (e.uploads.sameSongKeys > 1) {
+			lines.push(`Up to ${e.uploads.sameSongKeys} of the keys uploaded to the same song.`)
+		}
+		if (e.uploads.sameIpKeys > 1) {
+			lines.push(
+				`${e.uploads.sameIpKeys} of the ${e.keyCount + e.heldCount} keys registered from the same IP address.`
+			)
+		}
+	} else {
+		lines.push(`Votes per key: median ${e.votesPerKey.median ?? 0}, most ${e.votesPerKey.max}.`)
+		if (e.medianGapSec !== null) {
+			lines.push(`Median time between a key's votes: ${span(e.medianGapSec)}.`)
+		}
+		if (e.directionShare !== null) {
+			lines.push(
+				`${Math.round(e.directionShare * 100)}% of their votes in the hour were ${verb.slice(0, -1)}s.`
+			)
+		}
 	}
 	if (e.topAsn) {
 		lines.push(

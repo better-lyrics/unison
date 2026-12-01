@@ -4,7 +4,7 @@ import {
 	revokeConfidenceXp,
 	revokeStrikePenaltyXp,
 } from "@/db/contribution-events"
-import { recordCouncilEvent } from "@/db/council-events"
+import { type CouncilEventKind, recordCouncilEvent } from "@/db/council-events"
 import {
 	CLAIMABLE_HOLD,
 	COUNTED_VOTER_PREDICATE,
@@ -15,7 +15,12 @@ import {
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
-import { type CohortEvidence, cohortNote } from "@/utils/vote-cohort"
+import {
+	COHORT_STRIKE_KINDS_SQL,
+	type CohortEvidence,
+	type CohortStrikeKind,
+	cohortNote,
+} from "@/utils/vote-cohort"
 
 const log = new Logger("db")
 
@@ -232,7 +237,7 @@ export async function recordRivalStrikes(
 	return recorded
 }
 
-type StrikeKind = "ring" | "serial" | "both" | "rival" | "cohort" | "clique"
+type StrikeKind = "ring" | "serial" | "both" | "rival" | CohortStrikeKind
 
 export interface RecordedStrike {
 	strikeId: number
@@ -286,8 +291,14 @@ interface StrikeWrite {
 	now: number
 }
 
-const MERGE_CLASS = "CASE WHEN kind IN ('rival', 'cohort', 'clique') THEN kind ELSE 'ring' END"
-const COUNTS_TOWARD_REPEAT = "kind NOT IN ('cohort', 'clique')"
+const MERGE_CLASS = `CASE WHEN kind IN ('rival', ${COHORT_STRIKE_KINDS_SQL}) THEN kind ELSE 'ring' END`
+const COUNTS_TOWARD_REPEAT = `kind NOT IN (${COHORT_STRIKE_KINDS_SQL})`
+
+const CASE_EVENT: Record<CohortStrikeKind, CouncilEventKind> = {
+	cohort: "vote_cohort",
+	clique: "vote_clique",
+	upload_cohort: "upload_cohort",
+}
 
 type WrittenStrike = Omit<RecordedStrike, "submitterId" | "keyIds">
 
@@ -694,7 +705,7 @@ async function recordStrikeKeys(
 }
 
 export interface CohortStrikeWrite {
-	kind: "cohort" | "clique"
+	kind: CohortStrikeKind
 	submitterId: number
 	keyCount: number
 	voteCount: number
@@ -728,7 +739,7 @@ export async function recordCohortStrike(env: Env, w: CohortStrikeWrite): Promis
 		await recordStrikeKeys(tx, inserted.id, w.actedIds, true)
 		await recordCouncilEvent(tx, {
 			actorId: null,
-			kind: w.kind === "clique" ? "vote_clique" : "vote_cohort",
+			kind: CASE_EVENT[w.kind],
 			source: "system",
 			subjectUserId: w.submitterId,
 			refId: inserted.id,
@@ -825,7 +836,7 @@ export async function unfinishedCohortBans(
 		FROM vote_strikes s
 		JOIN vote_strike_holds h ON h.strike_id = s.id AND h.acted AND NOT h.released ${claimed}
 		JOIN users u ON u.id = h.user_id
-		WHERE s.kind IN ('cohort', 'clique') AND s.undone_at IS NULL
+		WHERE s.kind IN (${COHORT_STRIKE_KINDS_SQL}) AND s.undone_at IS NULL
 			AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)
 			AND u.banned_at IS NULL
 		GROUP BY s.id
@@ -864,11 +875,11 @@ export async function addStrikeHolds(
 		await lockStrikeSubmitter(tx, strikeId)
 		const strike = await tx
 			.prepare(
-				`SELECT submitter_id, evidence -> 0 AS evidence FROM vote_strikes
+				`SELECT submitter_id, kind, evidence -> 0 AS evidence FROM vote_strikes
 				WHERE id = ? AND undone_at IS NULL FOR UPDATE`
 			)
 			.bind(strikeId)
-			.first<{ submitter_id: number; evidence: CohortEvidence | null }>()
+			.first<{ submitter_id: number; kind: CohortStrikeKind; evidence: CohortEvidence | null }>()
 		if (!strike?.evidence) return
 		await recordStrikeKeys(tx, strikeId, userIds, false)
 		const held = await tx
@@ -884,7 +895,7 @@ export async function addStrikeHolds(
 			.run()
 		await recordCouncilEvent(tx, {
 			actorId: null,
-			kind: "vote_cohort",
+			kind: CASE_EVENT[strike.kind],
 			source: "system",
 			subjectUserId: strike.submitter_id,
 			refId: strikeId,

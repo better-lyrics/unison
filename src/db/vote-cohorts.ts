@@ -1,7 +1,14 @@
 import { COMMUNITY_KEY_ID, config } from "@/config"
+import { STRIKE_EVENT_KINDS_SQL } from "@/db/council-events"
 import { exemptFromAutoAction } from "@/db/standing"
 import type { Env } from "@/types"
-import type { CohortDirection, EvidenceCurator } from "@/utils/vote-cohort"
+import {
+	COHORT_STRIKE_KINDS_SQL,
+	type CohortDirection,
+	type CohortStrikeKind,
+	type EvidenceCurator,
+	type UploadCohortKey,
+} from "@/utils/vote-cohort"
 
 export interface CohortKey {
 	userId: number
@@ -77,6 +84,57 @@ export async function findCohortKeys(env: Env, now: number): Promise<CohortKey[]
 	})
 }
 
+export type UploadCohortCandidate = UploadCohortKey & { lyricsIds: number[] }
+
+export async function findUploadCohortKeys(
+	env: Env,
+	now: number
+): Promise<UploadCohortCandidate[]> {
+	const { windowSec, freshKeySec, readTimeoutMs } = config.voteIntegrity.cohort
+	return env.DB.transaction(async (tx) => {
+		await tx.prepare(`SET LOCAL statement_timeout = ${Math.floor(readTimeoutMs)}`).run()
+		const res = await tx
+			.prepare(`
+				WITH per_key AS (
+					SELECT submitter_id AS user_id, MIN(created_at) AS first_upload,
+						array_agg(id ORDER BY id) AS lyrics_ids, array_agg(DISTINCT video_id) AS video_ids
+					FROM lyrics
+					WHERE created_at >= ?::int AND created_at <= ?::int AND submitter_id IS NOT NULL
+					GROUP BY submitter_id
+				)
+				SELECT k.user_id, u.key_id, u.created_at, k.lyrics_ids, k.video_ids, o.ip_hash,
+					${exemptFromAutoAction("u")} AS exempt
+				FROM per_key k
+				JOIN users u ON u.id = k.user_id
+				LEFT JOIN key_origins o ON o.key_id = u.key_id
+				WHERE u.banned_at IS NULL AND u.created_at >= k.first_upload - ?::int
+					AND NOT EXISTS (SELECT 1 FROM vote_strike_holds h
+						WHERE h.user_id = k.user_id AND (h.acted OR h.released))
+				ORDER BY k.user_id
+			`)
+			.bind(now - windowSec, now, freshKeySec)
+			.all<{
+				user_id: number
+				key_id: string
+				created_at: number
+				lyrics_ids: number[]
+				video_ids: string[]
+				ip_hash: string | null
+				exempt: boolean
+			}>()
+		return res.results.map((r) => ({
+			userId: r.user_id,
+			keyId: r.key_id,
+			createdAt: r.created_at,
+			exempt: r.exempt,
+			videoIds: r.video_ids,
+			lyricsCount: r.lyrics_ids.length,
+			lyricsIds: r.lyrics_ids,
+			ipHash: r.ip_hash,
+		}))
+	})
+}
+
 export interface KeyTargetVotes {
 	userId: number
 	target: number
@@ -110,15 +168,17 @@ export async function keyTargetVotes(
 export async function openHolds(
 	env: Env,
 	userIds: number[],
-	targetId: number
+	scope: { kind: "cohort"; targetId: number } | { kind: "upload_cohort" }
 ): Promise<Map<number, number>> {
+	const targetId = scope.kind === "cohort" ? scope.targetId : null
 	const res = await env.DB.prepare(
 		`SELECT DISTINCT ON (h.user_id) h.user_id, h.strike_id FROM vote_strike_holds h
 		JOIN vote_strikes s ON s.id = h.strike_id
-		WHERE h.user_id = ANY(?::int[]) AND s.kind = 'cohort' AND s.submitter_id = ? AND NOT h.acted
+		WHERE h.user_id = ANY(?::int[]) AND s.kind = ? AND (?::int IS NULL OR s.submitter_id = ?::int)
+			AND NOT h.acted
 		ORDER BY h.user_id, s.undone_at IS NULL DESC, h.strike_id DESC`
 	)
-		.bind(userIds, targetId)
+		.bind(userIds, scope.kind, targetId, targetId)
 		.all<{ user_id: number; strike_id: number }>()
 	return new Map(res.results.map((r) => [r.user_id, r.strike_id]))
 }
@@ -276,7 +336,7 @@ export async function cliqueCaseKeys(env: Env): Promise<Set<number>> {
 
 export interface CohortAlert {
 	id: number
-	kind: "cohort" | "clique"
+	kind: CohortStrikeKind
 	submitterKeyId: string
 	detectedAt: number
 	keyCount: number
@@ -293,17 +353,17 @@ export async function listCohortAlerts(env: Env, since: number): Promise<CohortA
 		JOIN users u ON u.id = s.submitter_id
 		LEFT JOIN LATERAL (
 			SELECT note FROM council_events ce
-			WHERE ce.ref_id = s.id AND ce.kind IN ('vote_strike', 'vote_cohort', 'vote_clique')
+			WHERE ce.ref_id = s.id AND ce.kind IN (${STRIKE_EVENT_KINDS_SQL})
 			ORDER BY ce.id LIMIT 1
 		) e ON TRUE
-		WHERE s.kind IN ('cohort', 'clique') AND s.detected_at >= ?::int
+		WHERE s.kind IN (${COHORT_STRIKE_KINDS_SQL}) AND s.detected_at >= ?::int
 		ORDER BY s.detected_at DESC, s.id DESC
 		LIMIT 100`
 	)
 		.bind(since)
 		.all<{
 			id: number
-			kind: "cohort" | "clique"
+			kind: CohortStrikeKind
 			key_id: string
 			detected_at: number
 			key_count: number

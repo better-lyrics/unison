@@ -958,6 +958,34 @@ BEGIN
     END IF;
 END $$;
 
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'vote_strikes_kind_check'
+            AND pg_get_constraintdef(oid) LIKE '%upload_cohort%'
+    ) THEN
+        ALTER TABLE vote_strikes DROP CONSTRAINT IF EXISTS vote_strikes_kind_check;
+        ALTER TABLE vote_strikes ADD CONSTRAINT vote_strikes_kind_check
+            CHECK (kind IN ('ring', 'serial', 'both', 'rival', 'cohort', 'clique', 'upload_cohort'));
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'council_events_kind_check'
+            AND pg_get_constraintdef(oid) LIKE '%upload_cohort%'
+    ) THEN
+        ALTER TABLE council_events DROP CONSTRAINT IF EXISTS council_events_kind_check;
+        ALTER TABLE council_events ADD CONSTRAINT council_events_kind_check CHECK (kind IN (
+            'seal', 'unseal', 'reject', 'unreject', 'edit_approve', 'edit_reject',
+            'bookmark', 'release', 'member_add', 'member_remove',
+            'applicant_approve', 'applicant_reject',
+            'metadata_propose', 'metadata_approve', 'metadata_reject',
+            'flag_remove', 'flag_keep', 'vote_strike', 'vote_strike_undo',
+            'vote_case_hide', 'vote_case_keep',
+            'vote_cohort', 'vote_clique', 'vote_held_ban', 'upload_cohort'));
+    END IF;
+END $$;
+
 ALTER TABLE vote_strikes ADD COLUMN IF NOT EXISTS evidence JSONB;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_cohort_id INTEGER REFERENCES vote_strikes(id);
 CREATE INDEX IF NOT EXISTS idx_users_ban_cohort ON users(ban_cohort_id) WHERE ban_cohort_id IS NOT NULL;

@@ -1,5 +1,80 @@
-import { cliqueGroups, creationClusters } from "@/utils/vote-cohort"
+import {
+	type UploadCohortKey,
+	cliqueGroups,
+	creationClusters,
+	planUploadCohorts,
+} from "@/utils/vote-cohort"
 import { describe, expect, it } from "vitest"
+
+const T0 = 1_796_000_000
+const video = (n: number) => `Kq${n.toString(36).padStart(9, "0")}`
+
+function uploader(
+	userId: number,
+	createdAt: number,
+	videos: number[],
+	ipHash: string | null = null
+): UploadCohortKey {
+	return {
+		userId,
+		keyId: `key-${userId}`,
+		createdAt,
+		exempt: false,
+		videoIds: videos.map(video),
+		lyricsCount: videos.length,
+		ipHash,
+	}
+}
+
+const summary = (keys: UploadCohortKey[]) =>
+	planUploadCohorts(keys).map((p) => ({ action: p.action, keys: p.keys.length }))
+
+describe("planUploadCohorts", () => {
+	it("bans keys created in one minute that flood the same songs", () => {
+		const keys = Array.from({ length: 31 }, (_, i) =>
+			uploader(
+				i + 1,
+				T0 + i * 2,
+				Array.from({ length: 30 + (i % 17) }, (_, j) => (i * 3 + j) % 60)
+			)
+		)
+		expect(summary(keys)).toEqual([{ action: "ban", keys: 31 }])
+	})
+
+	it("bans ten keys created in one minute that upload the same songs three or four at a time", () => {
+		const keys = Array.from({ length: 10 }, (_, i) =>
+			uploader(i + 1, T0 + i * 5, [i < 4 ? 1 : i < 7 ? 2 : 3])
+		)
+		expect(summary(keys)).toEqual([{ action: "ban", keys: 10 }])
+	})
+
+	it("holds keys created in one minute that each take a different song, and bans them from one address", () => {
+		const keys = Array.from({ length: 27 }, (_, i) => uploader(i + 1, T0 + i * 2, [100 + i]))
+		expect(summary(keys)).toEqual([{ action: "hold", keys: 27 }])
+		const sameAddress = keys.map((k) => ({ ...k, ipHash: "a1b2c3" }))
+		expect(summary(sameAddress)).toEqual([{ action: "ban", keys: 27 }])
+	})
+
+	it("never bans exempt keys and holds the rest of their cluster", () => {
+		const keys = Array.from({ length: 10 }, (_, i) => ({
+			...uploader(i + 1, T0 + i * 5, [7]),
+			exempt: i < 3,
+		}))
+		expect(summary(keys)).toEqual([{ action: "hold", keys: 10 }])
+	})
+
+	it("leaves an ordinary day of new uploaders alone", () => {
+		const keys = [
+			uploader(1, T0, [1]),
+			uploader(2, T0 + 900, [2, 3]),
+			uploader(3, T0 + 1500, [1]),
+			uploader(4, T0 + 3000, [4]),
+			uploader(5, T0 + 7200, [1]),
+			uploader(6, T0 + 7300, [5]),
+		]
+		expect(planUploadCohorts(keys)).toEqual([])
+	})
+})
 
 describe("cliqueGroups", () => {
 	it("needs every pair inside a group to qualify, so a chain is never a clique", () => {

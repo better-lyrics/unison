@@ -110,7 +110,7 @@ describe("canUndo on a vote strike", () => {
   })
 
   it("treats cohort and clique cases like strikes", () => {
-    for (const kind of ["vote_cohort", "vote_clique"] as const) {
+    for (const kind of ["vote_cohort", "vote_clique", "upload_cohort"] as const) {
       expect(canUndo(strike({ kind }), ME.keyId, NOW, true)).toBe(true)
       expect(canUndo(strike({ kind }), ME.keyId, NOW, false)).toBe(false)
     }
@@ -119,6 +119,7 @@ describe("canUndo on a vote strike", () => {
   it("offers the held-key ban only on an open clique or cohort case with held keys, to admins", () => {
     expect(canBanHeld(strike({ kind: "vote_clique", heldCount: 3 }), true)).toBe(true)
     expect(canBanHeld(strike({ kind: "vote_cohort", heldCount: 12 }), true)).toBe(true)
+    expect(canBanHeld(strike({ kind: "upload_cohort", heldCount: 27 }), true)).toBe(true)
     expect(canBanHeld(strike({ kind: "vote_cohort", heldCount: 0 }), true)).toBe(false)
     expect(canBanHeld(strike({ kind: "vote_cohort" }), true)).toBe(false)
     expect(canBanHeld(strike({ kind: "vote_clique", heldCount: 3 }), false)).toBe(false)

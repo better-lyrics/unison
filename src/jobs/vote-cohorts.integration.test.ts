@@ -1377,4 +1377,102 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState(farm)).some((u) => u.banned)).toBe(false)
 		})
 	})
+
+	describe("upload cohorts", () => {
+		const songVideo = (n: number) => `upVid${String(n).padStart(6, "0")}`
+
+		const upload = (userId: number, videoId: string, at: number) =>
+			db.pool.query(
+				`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format,
+					sync_type, submitter_id, created_at)
+				VALUES ($1, 'Song', 'Artist', 180, 'song', 'artist', 'gz', 'lrc', 'linesync', $2, $3)`,
+				[videoId, userId, at]
+			)
+
+		async function uploadRing(keys: number, videosFor: (k: number) => number[]): Promise<number[]> {
+			const start = NOW - 20 * MINUTE
+			const ids: number[] = []
+			for (let k = 0; k < keys; k++) {
+				const key = await seedKey(start + k * 5)
+				for (const [i, n] of videosFor(k).entries()) {
+					await upload(key, songVideo(n), start + 2 * MINUTE + i * 10 + k)
+				}
+				ids.push(key)
+			}
+			return ids
+		}
+
+		it("bans keys created together that upload the same songs, and undo brings them back", async () => {
+			const keys = await uploadRing(10, (k) => [k < 4 ? 1 : k < 7 ? 2 : 3])
+
+			const result = await detect()
+
+			expect(result.actions).toMatchObject([{ kind: "upload_cohort", action: "ban", keys: 10 }])
+			const [strike] = await strikes()
+			expect(strike).toMatchObject({ kind: "upload_cohort", submitter_id: keys[0], repeat: false })
+			expect(strike.evidence[0]).toMatchObject({
+				action: "ban",
+				keyCount: 10,
+				lyricCount: 10,
+				uploads: { songs: 3, sameSongKeys: 4 },
+			})
+			expect((await userState(keys)).every((u) => u.banned && u.ban_cohort_id === strike.id)).toBe(
+				true
+			)
+			expect(await councilKinds()).toContain("upload_cohort")
+
+			const admin = await seedCouncilMember(db, `upload-admin-${process.pid}`)
+			expect(await undoVoteStrike(db.env, strike.id, admin)).toBe("undone")
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+			expect((await detect(NOW + 5 * MINUTE)).actions).toEqual([])
+		})
+
+		it("opens a council case for keys created together that each take a different song", async () => {
+			const keys = await uploadRing(6, (k) => [100 + k])
+
+			await detect()
+
+			const [strike] = await strikes()
+			expect(strike).toMatchObject({ kind: "upload_cohort", key_count: 0 })
+			expect(strike.evidence[0]).toMatchObject({ action: "hold", heldCount: 6 })
+			expect(await holds(strike.id)).toEqual(keys)
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+			expect((await detect(NOW + 5 * MINUTE)).actions).toEqual([])
+			expect(await strikes()).toHaveLength(1)
+
+			const admin = await seedCouncilMember(db, `upload-held-${process.pid}`)
+			expect(await banHeldVoters(db.env, strike.id, admin)).toBe("banned")
+			expect((await userState(keys)).every((u) => u.banned && u.ban_cohort_id === strike.id)).toBe(
+				true
+			)
+		})
+
+		it("in dry run, reports an upload cohort and changes nothing", async () => {
+			const keys = await uploadRing(10, (k) => [k < 5 ? 1 : 2])
+
+			const result = await runCohortDetector(db.env, NOW, { dryRun: true })
+
+			expect(result.actions).toMatchObject([{ kind: "upload_cohort", action: "ban", keys: 10 }])
+			expect(await strikes()).toEqual([])
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+		})
+
+		it("regression: new users uploading through an ordinary hour and busy curators trigger nothing", async () => {
+			const fresh: number[] = []
+			for (let k = 0; k < 4; k++) {
+				const key = await seedKey(NOW - 50 * MINUTE + k * 12 * MINUTE)
+				await upload(key, songVideo(k === 3 ? 1 : 200 + k), NOW - 45 * MINUTE + k * 12 * MINUTE)
+				fresh.push(key)
+			}
+			const regulars: number[] = []
+			for (let k = 0; k < 10; k++) {
+				const key = await seedKey(NOW - 200 * DAY + k)
+				for (let i = 0; i < 5; i++)
+					await upload(key, songVideo(1 + i), NOW - 30 * MINUTE + k * 10 + i)
+				regulars.push(key)
+			}
+
+			await expectNoAction([...fresh, ...regulars])
+		})
+	})
 })
