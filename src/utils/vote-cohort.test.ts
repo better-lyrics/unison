@@ -80,6 +80,7 @@ describe("planUploadCohorts", () => {
 			uploads: [
 				{ videoIds: [video(300 + i)], title: "nova lights|paper harbour" },
 				{ videoIds: [video(400 + i)], title: "nova lights|glass orchard" },
+				{ videoIds: [video(500 + i)], title: "nova lights|tin lanterns" },
 			],
 		}))
 		expect(summary(keys)).toEqual([{ action: "ban", keys: 10 }])
@@ -165,6 +166,27 @@ describe("planUploadCohorts", () => {
 			)
 		)
 		keys.push(uploader(999, T0 + 45, [3, 500, 501, 502, 503], "cgnat-exit"))
+		const banned = planUploadCohorts(keys)
+			.filter((p) => p.action === "ban")
+			.flatMap((p) => p.keys.map((k) => k.userId))
+		expect(banned).toHaveLength(10)
+		expect(banned).not.toContain(999)
+	})
+
+	it("regression: newcomers who all sync the same two new singles get a case, not a ban", () => {
+		const keys = Array.from({ length: 8 }, (_, i) => uploader(i + 1, T0 + i * 7, [1, 2]))
+		expect(summary(keys)).toEqual([{ action: "hold", keys: 8 }])
+	})
+
+	it("regression: a new user whose two uploads are both songs the cohort flooded is never banned", () => {
+		const keys = Array.from({ length: 10 }, (_, i) =>
+			uploader(
+				i + 1,
+				T0 + i * 5,
+				Array.from({ length: 6 }, (_, j) => (i + j) % 8)
+			)
+		)
+		keys.push(uploader(999, T0 + 45, [3, 4]))
 		const banned = planUploadCohorts(keys)
 			.filter((p) => p.action === "ban")
 			.flatMap((p) => p.keys.map((k) => k.userId))

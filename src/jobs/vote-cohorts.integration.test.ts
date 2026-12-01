@@ -1441,7 +1441,11 @@ describeIntegration("vote cohort detector", () => {
 		}
 
 		it("bans keys created together that upload the same songs, and undo brings them back", async () => {
-			const keys = await uploadRing(10, (k) => [k < 4 ? 1 : k < 7 ? 2 : 3, 10 + (k % 3)])
+			const keys = await uploadRing(10, (k) => [
+				k < 4 ? 1 : k < 7 ? 2 : 3,
+				10 + (k % 3),
+				20 + (k % 2),
+			])
 
 			const result = await detect()
 
@@ -1451,8 +1455,8 @@ describeIntegration("vote cohort detector", () => {
 			expect(strike.evidence[0]).toMatchObject({
 				action: "ban",
 				keyCount: 10,
-				lyricCount: 20,
-				uploads: { songs: 6, sameSongKeys: 4 },
+				lyricCount: 30,
+				uploads: { songs: 8, sameSongKeys: 5 },
 			})
 			expect((await userState(keys)).every((u) => u.banned && u.ban_cohort_id === strike.id)).toBe(
 				true
@@ -1486,7 +1490,7 @@ describeIntegration("vote cohort detector", () => {
 		})
 
 		it("in dry run, reports an upload cohort and changes nothing", async () => {
-			const keys = await uploadRing(10, (k) => [k < 5 ? 1 : 2, 3])
+			const keys = await uploadRing(10, (k) => [k < 5 ? 1 : 2, 3, 4])
 
 			const result = await runCohortDetector(db.env, NOW, { dryRun: true })
 
@@ -1496,7 +1500,7 @@ describeIntegration("vote cohort detector", () => {
 		})
 
 		it("pages upload cohorts under their own title, live and in dry run", async () => {
-			await uploadRing(10, (k) => [k < 5 ? 1 : 2, 3])
+			await uploadRing(10, (k) => [k < 5 ? 1 : 2, 3, 4])
 
 			const dry = await ntfyTitles(() => runCohortDetector(db.env, NOW, { dryRun: true }))
 			const live = await ntfyTitles(() => detect())
@@ -1535,6 +1539,10 @@ describeIntegration("vote cohort detector", () => {
 					title: "glass orchard",
 					artist: "nova lights",
 				})
+				await upload(key, songVideo(700 + k), start + 4 * MINUTE + k, {
+					title: "tin lanterns",
+					artist: "nova lights",
+				})
 				keys.push(key)
 			}
 
@@ -1542,7 +1550,24 @@ describeIntegration("vote cohort detector", () => {
 
 			expect(result.actions).toMatchObject([{ kind: "upload_cohort", action: "ban", keys: 10 }])
 			const [strike] = await strikes()
-			expect(strike.evidence[0]).toMatchObject({ uploads: { songs: 2, sameSongKeys: 10 } })
+			expect(strike.evidence[0]).toMatchObject({ uploads: { songs: 3, sameSongKeys: 10 } })
+		})
+
+		it("regression: titles of artists whose names normalise to nothing never link songs", async () => {
+			const start = NOW - 20 * MINUTE
+			const keys: number[] = []
+			for (let k = 0; k < 10; k++) {
+				const key = await seedKey(start + k * 5)
+				for (let i = 0; i < 3; i++) {
+					await upload(key, songVideo(800 + k * 3 + i), start + 2 * MINUTE + k * 3 + i, {
+						title: "feat",
+						artist: "",
+					})
+				}
+				keys.push(key)
+			}
+
+			await expectNoAction(keys)
 		})
 
 		it("regression: new users uploading through an ordinary hour and busy curators trigger nothing", async () => {

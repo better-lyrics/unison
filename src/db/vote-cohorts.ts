@@ -1,6 +1,6 @@
 import { COMMUNITY_KEY_ID, config } from "@/config"
 import { STRIKE_EVENT_KINDS_SQL } from "@/db/council-events"
-import { songTitleKey } from "@/db/predicates"
+import { songIdentity } from "@/db/predicates"
 import { exemptFromAutoAction } from "@/db/standing"
 import type { Env } from "@/types"
 import { COHORT_STRIKE_KINDS_SQL, type CohortStrikeKind } from "@/utils/strike-kinds"
@@ -92,7 +92,6 @@ export async function findUploadCohortKeys(
 	now: number
 ): Promise<UploadCohortCandidate[]> {
 	const { windowSec, freshKeySec, readTimeoutMs } = config.voteIntegrity.cohort
-	const title = songTitleKey("l")
 	return env.DB.transaction(async (tx) => {
 		await tx.prepare(`SET LOCAL statement_timeout = ${Math.floor(readTimeoutMs)}`).run()
 		const res = await tx
@@ -101,7 +100,7 @@ export async function findUploadCohortKeys(
 					SELECT l.id, l.submitter_id, l.created_at,
 						ARRAY(SELECT l.video_id UNION
 							SELECT lv.video_id FROM lyrics_video_ids lv WHERE lv.lyrics_id = l.id) AS video_ids,
-						CASE WHEN ${title} <> '' THEN l.artist_norm || '|' || ${title} END AS title
+						${songIdentity("l")} AS title
 					FROM lyrics l
 					WHERE l.created_at >= ?::int AND l.created_at <= ?::int AND l.submitter_id IS NOT NULL
 				),

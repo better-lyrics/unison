@@ -127,14 +127,16 @@ function cohortSongs(keys: UploadCohortKey[]) {
 }
 
 function banEligible(cluster: UploadCohortKey[]): Set<number> {
-	const { banMinSharedSongs, banSongShare, minSharedKeys } = config.voteIntegrity.uploadCohort
+	const { banMinSharedSongs, banMinSharedSongsWithIp, banSongShare, minSharedKeys } =
+		config.voteIntegrity.uploadCohort
 	const songs = cohortSongs(cluster)
 	const eligible = new Set<number>()
 	for (const key of cluster) {
 		const shared = songs.sharedSongs(key)
-		if (shared < banMinSharedSongs) continue
-		const flooding = shared >= banSongShare * songs.songsOfKey(key).size
-		if (flooding || songs.othersOnIp(key) >= minSharedKeys) eligible.add(key.userId)
+		const flooding =
+			shared >= banMinSharedSongs && shared >= banSongShare * songs.songsOfKey(key).size
+		const sameAddress = shared >= banMinSharedSongsWithIp && songs.othersOnIp(key) >= minSharedKeys
+		if (flooding || sameAddress) eligible.add(key.userId)
 	}
 	return eligible
 }
