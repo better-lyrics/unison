@@ -45,6 +45,6 @@ describeIntegration("getOrCreateUser (integration)", () => {
 		expect(rows).toHaveLength(1)
 		expect(rows[0].ip_hash).toMatch(/^[0-9a-f]{64}$/)
 		expect(JSON.stringify(rows[0])).not.toMatch(/203\.0\.113|198\.51\.100|192\.0\.2/)
-		expect([64500, 64501]).toContain(rows[0].asn)
+		expect([64500, 64501]).toContain(Number(rows[0].asn))
 	})
 })
