@@ -1,10 +1,11 @@
+import { config } from "@/config"
 import { recordFulfillment } from "@/db/fulfillments"
 import { invalidateCacheForVideos } from "@/db/lyrics"
 import {
 	AUTO_HIDE_PREDICATE_JOINED,
 	NOW_EPOCH,
 	freshKeyEndsAt,
-	recentlyReleased,
+	releasedWithin,
 } from "@/db/predicates"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
@@ -14,7 +15,12 @@ const log = new Logger("cron")
 const HELD_UPLOADS = `FROM lyrics l JOIN users u ON u.id = l.submitter_id
 	WHERE l.deleted_at IS NULL AND l.created_at < ${freshKeyEndsAt("u")}`
 
-const RECENTLY_RELEASED = `${HELD_UPLOADS} AND ${recentlyReleased("l.", "u")}`
+const { releaseIntervalSec, releaseLookbackSec } = config.freshKey
+
+const UNCREDITED_WITH_DEMAND = `NOT EXISTS (SELECT 1 FROM request_fulfillments f WHERE f.lyrics_id = l.id)
+	AND EXISTS (SELECT 1 FROM lyrics_requests r WHERE r.video_id = l.video_id)`
+
+const releasedMarker = (lyricsId: number) => `fresh-release:${lyricsId}`
 
 async function recordReleasedFills(env: Env, scope: string, binds: unknown[]): Promise<number> {
 	const fillers = await env.DB.prepare(
@@ -50,24 +56,47 @@ export function recordReleasedFillsFor(env: Env, userIds: number[]): Promise<num
 	return recordReleasedFills(
 		env,
 		`${HELD_UPLOADS} AND u.id = ANY(?::int[]) AND ${freshKeyEndsAt("u")} <= ${NOW_EPOCH}
-			AND EXISTS (SELECT 1 FROM lyrics_requests r WHERE r.video_id = l.video_id)`,
+			AND ${UNCREDITED_WITH_DEMAND}`,
 		[userIds]
 	)
 }
 
+export const RELEASE_CRON = `*/${releaseIntervalSec / 60} * * * *`
+
 export async function releaseFreshUploads(
-	env: Env
+	env: Env,
+	windowSec = 2 * releaseIntervalSec
 ): Promise<{ evicted: number; fulfilled: number }> {
-	const released = `SELECT l.id ${RECENTLY_RELEASED}`
-	const videos = await env.DB.prepare(
-		`SELECT video_id FROM lyrics WHERE id IN (${released})
-		UNION
-		SELECT video_id FROM lyrics_video_ids WHERE lyrics_id IN (${released})`
-	).all<{ video_id: string }>()
-	await invalidateCacheForVideos(
-		env,
-		videos.results.map((r) => r.video_id)
-	)
-	const fulfilled = await recordReleasedFills(env, RECENTLY_RELEASED, [])
-	return { evicted: videos.results.length, fulfilled }
+	const scope = `${HELD_UPLOADS} AND ${releasedWithin("l.", "u", windowSec)}`
+	const found = await env.DB.prepare(`SELECT l.id ${scope}`).all<{ id: number }>()
+	const unseen: number[] = []
+	for (const { id } of found.results) {
+		if ((await env.CACHE.get(releasedMarker(id))) === null) unseen.push(id)
+	}
+
+	let evicted = 0
+	if (unseen.length > 0) {
+		const videos = await env.DB.prepare(
+			`SELECT video_id FROM lyrics WHERE id = ANY(?::int[])
+			UNION
+			SELECT video_id FROM lyrics_video_ids WHERE lyrics_id = ANY(?::int[])`
+		)
+			.bind(unseen, unseen)
+			.all<{ video_id: string }>()
+		await invalidateCacheForVideos(
+			env,
+			videos.results.map((r) => r.video_id)
+		)
+		for (const id of unseen) {
+			await env.CACHE.put(releasedMarker(id), "1", { expirationTtl: releaseLookbackSec })
+		}
+		evicted = videos.results.length
+	}
+
+	const fulfilled = await recordReleasedFills(env, `${scope} AND ${UNCREDITED_WITH_DEMAND}`, [])
+	return { evicted, fulfilled }
+}
+
+export function releaseMissedUploads(env: Env): Promise<{ evicted: number; fulfilled: number }> {
+	return releaseFreshUploads(env, releaseLookbackSec)
 }

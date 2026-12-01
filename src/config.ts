@@ -63,6 +63,7 @@ export const config = {
 		holdSec: 24 * 3600,
 		dailyUploads: 5,
 		releaseLookbackSec: 6 * 3600,
+		releaseIntervalSec: 300,
 	},
 
 	typesafe: {

@@ -28,7 +28,7 @@ import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
 import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
 import { runDumpJob } from "@/jobs/dump"
 import { pruneNotifications, queueOwnerReminders } from "@/jobs/notifications"
-import { releaseFreshUploads } from "@/jobs/release-fresh-uploads"
+import { RELEASE_CRON, releaseFreshUploads } from "@/jobs/release-fresh-uploads"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { prepareStanding, settleBans, updateScores } from "@/jobs/score-updater"
 import { auditThresholds } from "@/jobs/threshold-audit"
@@ -237,12 +237,14 @@ const app = new Elysia({ adapter: node() })
 	.use(
 		cron({
 			name: "fresh-upload-release",
-			pattern: "*/5 * * * *",
+			pattern: RELEASE_CRON,
 			timezone: "UTC",
 			async run() {
 				try {
 					const released = await releaseFreshUploads(env)
-					if (released.evicted > 0) cronLog.info("fresh uploads released", released)
+					if (released.evicted + released.fulfilled > 0) {
+						cronLog.info("fresh uploads released", released)
+					}
 				} catch (err) {
 					cronLog.error("fresh upload release failed", { error: (err as Error).message })
 				}
