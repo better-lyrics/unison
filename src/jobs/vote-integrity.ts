@@ -50,6 +50,7 @@ import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { recalculateScore, settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 import { sha256Hex } from "@/utils/hash"
+import type { CohortStrikeKind } from "@/utils/strike-kinds"
 import { notify } from "@/utils/ntfy"
 import {
 	type CohortAction,
@@ -275,10 +276,10 @@ const DRY_RUN_ALERT_KEY = "vote-integrity:dry-run-alert"
 export async function runCohortDetector(
 	env: Env,
 	now = Math.floor(Date.now() / 1000),
-	opts: { dryRun?: boolean } = {}
+	opts: { dryRun?: boolean; uploadDryRun?: boolean } = {}
 ): Promise<CohortRun> {
 	const dryRun = opts.dryRun ?? config.voteIntegrity.cohort.dryRun
-	const uploadDryRun = opts.dryRun ?? config.voteIntegrity.uploadCohort.dryRun
+	const uploadDryRun = opts.uploadDryRun ?? opts.dryRun ?? config.voteIntegrity.uploadCohort.dryRun
 	const run = await withVoteIntegrityLock(env, false, () =>
 		detectCohorts(env, now, { cohort: dryRun, upload_cohort: uploadDryRun })
 	)
@@ -299,10 +300,10 @@ async function detectCohorts(
 	now: number,
 	dry: Record<CohortRunAction["kind"], boolean>
 ): Promise<CohortRun> {
-	const allDry = dry.cohort && dry.upload_cohort
+	const liveKinds = (Object.keys(dry) as CohortRunAction["kind"][]).filter((kind) => !dry[kind])
 	await finishCohortUnbans(env)
-	await finishCohortBans(env, allDry)
-	if (!allDry) await settleLeftoverBans(env)
+	await finishCohortBans(env, liveKinds)
+	if (liveKinds.length > 0) await settleLeftoverBans(env)
 	const freshVotes = await alertOnVolume(env, now)
 	const actions: CohortRunAction[] = []
 	const handle = async (build: () => Promise<CohortCase>) => {
@@ -408,8 +409,8 @@ async function finishCohortUnbans(env: Env): Promise<void> {
 	}
 }
 
-async function finishCohortBans(env: Env, dryRun: boolean): Promise<void> {
-	for (const { strikeId, keyIds } of await unfinishedCohortBans(env, { claimedOnly: dryRun })) {
+async function finishCohortBans(env: Env, liveKinds: CohortStrikeKind[]): Promise<void> {
+	for (const { strikeId, keyIds } of await unfinishedCohortBans(env, { liveKinds })) {
 		try {
 			await setBannedMany(env, keyIds, true, { cohortId: strikeId })
 			log.warn("cohort ban finished", { strikeId, keys: keyIds.length })

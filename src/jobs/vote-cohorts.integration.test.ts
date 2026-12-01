@@ -451,6 +451,37 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
 		})
 
+		it("regression: a live upload pass never finishes a failed vote cohort ban while vote cohorts are dry", async () => {
+			const { lyrics } = await curatorWith(12)
+			const keys = await burst(lyrics, {
+				keys: 20,
+				dir: -1,
+				perKey: 12,
+				gapSec: 5,
+				start: NOW - 30 * MINUTE,
+			})
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION cohort_ban_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ${keys[9]} AND NEW.banned_at IS NOT NULL THEN RAISE EXCEPTION 'blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER cohort_ban_fail BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION cohort_ban_fail()"
+			)
+			try {
+				await detect()
+			} finally {
+				await db.pool.query("DROP TRIGGER IF EXISTS cohort_ban_fail ON users")
+				await db.pool.query("DROP FUNCTION IF EXISTS cohort_ban_fail()")
+			}
+
+			await runCohortDetector(db.env, NOW + MINUTE, { dryRun: true, uploadDryRun: false })
+
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+		})
+
 		it("regression: keys a failed ban left unbanned are banned by the next live run, never a dry one", async () => {
 			const { lyrics } = await curatorWith(12)
 			const keys = await burst(lyrics, {
@@ -1340,7 +1371,9 @@ describeIntegration("vote cohort detector", () => {
 				[other.rows[0].id, keys[0], NOW]
 			)
 
-			expect(await unfinishedCohortBans(db.env, { claimedOnly: false })).toEqual([])
+			expect(
+				await unfinishedCohortBans(db.env, { liveKinds: ["cohort", "clique", "upload_cohort"] })
+			).toEqual([])
 		})
 
 		it("regression: cohort and clique cases do not stop the first ring backfill", async () => {

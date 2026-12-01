@@ -816,22 +816,23 @@ export async function releaseStrikeKeys(tx: D1Compat, userIds: number[]): Promis
 
 export async function unfinishedCohortBans(
 	env: Env,
-	opts: { claimedOnly: boolean }
+	opts: { liveKinds: CohortStrikeKind[] }
 ): Promise<{ strikeId: number; keyIds: string[] }[]> {
-	const claimed = opts.claimedOnly
-		? `AND EXISTS (SELECT 1 FROM council_events e WHERE e.kind = 'vote_held_ban' AND e.ref_id = s.id)`
-		: ""
 	const res = await env.DB.prepare(
 		`SELECT s.id, array_agg(u.key_id ORDER BY u.id) AS key_ids
 		FROM vote_strikes s
-		JOIN vote_strike_holds h ON h.strike_id = s.id AND h.acted AND NOT h.released ${claimed}
+		JOIN vote_strike_holds h ON h.strike_id = s.id AND h.acted AND NOT h.released
+			AND (s.kind = ANY(?::text[])
+				OR EXISTS (SELECT 1 FROM council_events e WHERE e.kind = 'vote_held_ban' AND e.ref_id = s.id))
 		JOIN users u ON u.id = h.user_id
 		WHERE s.kind IN (${COHORT_STRIKE_KINDS_SQL}) AND s.undone_at IS NULL
 			AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)
 			AND u.banned_at IS NULL
 		GROUP BY s.id
 		ORDER BY s.id`
-	).all<{ id: number; key_ids: string[] }>()
+	)
+		.bind(opts.liveKinds)
+		.all<{ id: number; key_ids: string[] }>()
 	return res.results.map((r) => ({ strikeId: r.id, keyIds: r.key_ids }))
 }
 
