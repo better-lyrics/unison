@@ -26,6 +26,16 @@ describe("cliqueGroups", () => {
 		expect(cliqueGroups(pairs, 3)).toEqual([[1, 2, 3, 4]])
 	})
 
+	it("regression: a clique touching a group by one key stays its own group", () => {
+		const pairs: [number, number][] = []
+		for (let a = 1; a <= 6; a++) for (let b = a + 1; b <= 6; b++) pairs.push([a, b])
+		pairs.push([1, 20], [1, 21], [20, 21])
+		expect(cliqueGroups(pairs, 3)).toEqual([
+			[1, 20, 21],
+			[1, 2, 3, 4, 5, 6],
+		])
+	})
+
 	it("regression: a large sparse component is not one group, a large dense one is", () => {
 		const ring: [number, number][] = []
 		for (let i = 0; i < 250; i++) ring.push([i, (i + 1) % 250], [i, (i + 2) % 250])

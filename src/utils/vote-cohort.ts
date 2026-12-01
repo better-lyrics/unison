@@ -235,7 +235,9 @@ function components(adjacency: Map<number, Set<number>>): number[][] {
 function mergeOverlapping(cliques: number[][]): Set<number>[] {
 	const groups: Set<number>[] = []
 	for (const clique of cliques) {
-		const overlapping = groups.filter((g) => clique.some((k) => g.has(k)))
+		const overlapping = groups.filter(
+			(g) => 2 * clique.filter((k) => g.has(k)).length > Math.min(clique.length, g.size)
+		)
 		const merged = new Set(clique)
 		for (const g of overlapping) {
 			for (const k of g) merged.add(k)
@@ -278,5 +280,5 @@ export function cliqueGroups(
 	return groups
 		.filter((g) => g.size >= minSize)
 		.map((g) => [...g].sort((a, b) => a - b))
-		.sort((a, b) => a[0] - b[0])
+		.sort((a, b) => a[0] - b[0] || a.length - b.length)
 }

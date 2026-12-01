@@ -719,7 +719,7 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState([keys[0]]))[0].banned).toBe(false)
 		})
 
-		it("regression: twenty unrelated fresh users voting fast on different curators are not banned", async () => {
+		it("regression: twenty unrelated fresh users voting fast on different curators are not banned or held", async () => {
 			const fans: number[] = []
 			for (let k = 0; k < 20; k++) {
 				const fan = await seedKey(NOW - 50 * MINUTE + k * 20)
@@ -733,6 +733,7 @@ describeIntegration("vote cohort detector", () => {
 			await detect()
 
 			expect((await userState(fans)).some((u) => u.banned || u.discounted)).toBe(false)
+			expect(await strikes()).toEqual([])
 		})
 
 		it("upgrades held keys to a ban once their cluster grows past the ban floor", async () => {

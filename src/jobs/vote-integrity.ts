@@ -409,7 +409,11 @@ async function planCohorts(env: Env, keys: CohortKey[], now: number): Promise<Co
 		}
 		const rest = candidates.filter((k) => !banned.has(k.userId))
 		for (const cluster of creationClusters(rest, creationClusterSec, minKeys)) {
-			plans.push({ direction, action: "hold", keys: cluster })
+			const shared = await sharingKeys(env, cluster, direction, now)
+			const passing = cluster.filter((k) => shared.has(k.userId))
+			for (const hold of creationClusters(passing, creationClusterSec, minKeys)) {
+				plans.push({ direction, action: "hold", keys: hold })
+			}
 		}
 	}
 	return plans
