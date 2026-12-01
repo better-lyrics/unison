@@ -317,18 +317,29 @@ async function detectCohorts(env: Env, now: number, dryRun: boolean): Promise<Co
 	return { skipped: false, dryRun, freshVotes, actions }
 }
 
+const PAGE_TITLE: Record<CohortRunAction["kind"], string> = {
+	cohort: "Unison vote cohort",
+	upload_cohort: "Unison upload cohort",
+}
+
+const byKind = (actions: CohortRunAction[]) =>
+	(Object.keys(PAGE_TITLE) as CohortRunAction["kind"][])
+		.map((kind) => ({ kind, actions: actions.filter((a) => a.kind === kind) }))
+		.filter((group) => group.actions.length > 0)
+
 async function pageCohortActions(env: Env, acted: CohortRunAction[]): Promise<void> {
 	const fresh: CohortRunAction[] = []
 	for (const action of acted) {
-		const key = `vote-integrity:cohort-alert:${action.target}`
+		const key = `vote-integrity:${action.kind}-alert:${action.target}`
 		if ((await env.CACHE.get(key)) !== null) continue
 		await env.CACHE.put(key, "1", {
 			expirationTtl: config.voteIntegrity.cohort.volumeAlert.quietSec,
 		})
 		fresh.push(action)
 	}
-	if (fresh.length === 0) return
-	await notify(fresh.map((a) => a.note).join("\n\n"), { title: "Unison vote cohort" })
+	for (const { kind, actions } of byKind(fresh)) {
+		await notify(actions.map((a) => a.note).join("\n\n"), { title: PAGE_TITLE[kind] })
+	}
 }
 
 async function alertDryRun(env: Env, actions: CohortRunAction[]): Promise<void> {
@@ -340,13 +351,16 @@ async function alertDryRun(env: Env, actions: CohortRunAction[]): Promise<void> 
 			keys: a.keys,
 		})),
 	})
-	if ((await env.CACHE.get(DRY_RUN_ALERT_KEY)) !== null) return
-	await env.CACHE.put(DRY_RUN_ALERT_KEY, "1", {
-		expirationTtl: config.voteIntegrity.cohort.volumeAlert.quietSec,
-	})
-	await notify(actions.map((a) => `Would have: ${a.note}`).join("\n\n"), {
-		title: "Unison vote cohort (dry run)",
-	})
+	for (const group of byKind(actions)) {
+		const quietKey = `${DRY_RUN_ALERT_KEY}:${group.kind}`
+		if ((await env.CACHE.get(quietKey)) !== null) continue
+		await env.CACHE.put(quietKey, "1", {
+			expirationTtl: config.voteIntegrity.cohort.volumeAlert.quietSec,
+		})
+		await notify(group.actions.map((a) => `Would have: ${a.note}`).join("\n\n"), {
+			title: `${PAGE_TITLE[group.kind]} (dry run)`,
+		})
+	}
 }
 
 async function finishCohortUnbans(env: Env): Promise<void> {

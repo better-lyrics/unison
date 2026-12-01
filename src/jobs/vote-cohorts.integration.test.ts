@@ -1462,6 +1462,17 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
 		})
 
+		it("pages upload cohorts under their own title, live and in dry run", async () => {
+			await uploadRing(10, (k) => [k < 5 ? 1 : 2, 3])
+
+			const dry = await ntfyTitles(() => runCohortDetector(db.env, NOW, { dryRun: true }))
+			const live = await ntfyTitles(() => detect())
+
+			expect(dry).toContain("Unison upload cohort (dry run)")
+			expect(live).toContain("Unison upload cohort")
+			expect([...dry, ...live].some((t) => t.includes("vote cohort"))).toBe(false)
+		})
+
 		it("links the same song uploaded under different videos", async () => {
 			const start = NOW - 20 * MINUTE
 			const keys: number[] = []
