@@ -1,7 +1,9 @@
 import { config } from "@/config"
 import {
+	COUNTED_VOTER_PREDICATE,
 	COUNTED_VOTE_PREDICATE,
 	NOW_EPOCH,
+	RIVAL_DOWNVOTE_EXPR,
 	councilMember,
 	countedFrom,
 	hasStanding,
@@ -56,11 +58,25 @@ export const confirmedEarlyVotesSql = ({
 const earnedSql = () => `WITH early AS (${confirmedEarlyVotesSql({
 	confirmer: `(u.id = ANY(?::int[]) OR ${councilMember("u.id")})`,
 	forStanding: true,
-})})
-	SELECT user_id FROM (SELECT user_id, submitter_id, vote = verdict AND NOT changed AS credited FROM early) e
+})}),
+	changed AS (
+		SELECT v.user_id, vl.submitter_id
+		FROM votes v
+		JOIN users u ON u.id = v.user_id
+		JOIN lyrics vl ON vl.id = v.lyrics_id
+		WHERE v.is_self_vote = 0 AND v.created_at > v.first_cast_at AND ${HAS_VERDICT("vl.")}
+			AND ${COUNTED_VOTER_PREDICATE} AND NOT ${RIVAL_DOWNVOTE_EXPR}
+	),
+	points AS (
+		SELECT user_id, submitter_id, CASE WHEN vote = verdict THEN 1 ELSE -1 END AS point
+		FROM early WHERE NOT changed
+		UNION ALL
+		SELECT user_id, submitter_id, -1 FROM changed
+	)
+	SELECT user_id FROM points
 	GROUP BY user_id
-	HAVING SUM(CASE WHEN credited THEN 1 ELSE -1 END) >= ${minNet}
-		AND COUNT(DISTINCT submitter_id) FILTER (WHERE credited) >= 2`
+	HAVING SUM(point) >= ${minNet}
+		AND COUNT(DISTINCT submitter_id) FILTER (WHERE point = 1) >= 2`
 
 export async function refreshStanding(env: Env): Promise<{ flipped: number[]; passes: number }> {
 	const granted = new Set<number>()

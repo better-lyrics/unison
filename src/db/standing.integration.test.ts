@@ -275,6 +275,26 @@ describeIntegration("standing (integration)", () => {
 		expect(await hasStanding(voter)).toBe(false)
 	})
 
+	it("regression: a changed vote held by the downvote budget still counts as a miss", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(await lyric(await user()), [voter, await user(), await user()], 1)
+		}
+		const target = await lyric(await user())
+		await vote(target, voter, 1, T0)
+		await consensusOn(target, [await user(), await user(), await user(), await user()], -1, T0 + 1)
+		for (let i = 0; i < config.voteBudget.down; i++) {
+			await castVote(db.env, await lyric(await user()), voter, -1)
+		}
+
+		const { countsAt } = await castVote(db.env, target, voter, -1)
+		expect(countsAt).toBeGreaterThan(Date.now() / 1000)
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
 	it("grows standing outward from the council in one refresh", async () => {
 		const first = await user()
 		const second = await user()
