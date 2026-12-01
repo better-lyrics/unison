@@ -245,6 +245,7 @@ export const config = {
 		minConfirmers: 1,
 		maxRefreshPasses: 10,
 		scoredVotesFrom: 1796256000,
+		sealCutoff: true,
 	},
 
 	voteBudget: {

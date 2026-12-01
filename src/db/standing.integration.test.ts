@@ -155,6 +155,22 @@ describeIntegration("standing (integration)", () => {
 		expect(await hasStanding(voter)).toBe(true)
 	})
 
+	it("regression: a vote counted after the seal earns no credit from it", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await db.pool.query("UPDATE lyrics SET committee_approved_at = $2 WHERE id = $1", [
+				target,
+				T0 - 10,
+			])
+			await vote(target, voter, 1, T0)
+		}
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
 	it("grows standing outward from the council in one refresh", async () => {
 		const first = await user()
 		const second = await user()
