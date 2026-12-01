@@ -1,6 +1,7 @@
 import { ME, NOW, OLA, councilEvent } from "@/test/council-fixtures"
 import { describe, expect, it } from "vitest"
-import { EVENT_WORDS, canBanHeld, canUndo, groupByDay } from "./council-activity"
+import { CASE_EVENT_KINDS } from "../../../src/utils/strike-kinds"
+import { CASE_KINDS, EVENT_WORDS, canBanHeld, canUndo, groupByDay } from "./council-activity"
 
 const HOUR = 3600
 const DAY = 86400
@@ -185,5 +186,11 @@ describe("EVENT_WORDS", () => {
         .map(([kind]) => kind)
       expect(onLyric).toEqual(["seal", "unseal", "reject", "unreject", "edit_approve", "edit_reject"])
     })
+  })
+})
+
+describe("case kind parity with the server", () => {
+  it("lists exactly the server's case event kinds", () => {
+    expect([...CASE_KINDS].sort()).toEqual([...CASE_EVENT_KINDS].sort())
   })
 })

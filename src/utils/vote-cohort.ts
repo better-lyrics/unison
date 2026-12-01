@@ -2,10 +2,6 @@ import { config } from "@/config"
 
 export type CohortDirection = "up" | "down"
 export type CohortAction = "ban" | "hold"
-export type CohortStrikeKind = "cohort" | "clique" | "upload_cohort"
-
-const COHORT_STRIKE_KINDS: CohortStrikeKind[] = ["cohort", "clique", "upload_cohort"]
-export const COHORT_STRIKE_KINDS_SQL = COHORT_STRIKE_KINDS.map((k) => `'${k}'`).join(", ")
 
 export function machinePaced(medianGapSec: number | null): boolean {
 	return medianGapSec !== null && medianGapSec < config.voteIntegrity.cohort.machineGapSec

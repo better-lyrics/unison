@@ -4,7 +4,7 @@ import {
 	revokeConfidenceXp,
 	revokeStrikePenaltyXp,
 } from "@/db/contribution-events"
-import { type CouncilEventKind, recordCouncilEvent } from "@/db/council-events"
+import { recordCouncilEvent } from "@/db/council-events"
 import {
 	CLAIMABLE_HOLD,
 	COUNTED_VOTER_PREDICATE,
@@ -15,12 +15,8 @@ import {
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
-import {
-	COHORT_STRIKE_KINDS_SQL,
-	type CohortEvidence,
-	type CohortStrikeKind,
-	cohortNote,
-} from "@/utils/vote-cohort"
+import { CASE_EVENT_OF, COHORT_STRIKE_KINDS_SQL, type CohortStrikeKind } from "@/utils/strike-kinds"
+import { type CohortEvidence, cohortNote } from "@/utils/vote-cohort"
 
 const log = new Logger("db")
 
@@ -293,12 +289,6 @@ interface StrikeWrite {
 
 const MERGE_CLASS = `CASE WHEN kind IN ('rival', ${COHORT_STRIKE_KINDS_SQL}) THEN kind ELSE 'ring' END`
 const COUNTS_TOWARD_REPEAT = `kind NOT IN (${COHORT_STRIKE_KINDS_SQL})`
-
-const CASE_EVENT: Record<CohortStrikeKind, CouncilEventKind> = {
-	cohort: "vote_cohort",
-	clique: "vote_clique",
-	upload_cohort: "upload_cohort",
-}
 
 type WrittenStrike = Omit<RecordedStrike, "submitterId" | "keyIds">
 
@@ -739,7 +729,7 @@ export async function recordCohortStrike(env: Env, w: CohortStrikeWrite): Promis
 		await recordStrikeKeys(tx, inserted.id, w.actedIds, true)
 		await recordCouncilEvent(tx, {
 			actorId: null,
-			kind: CASE_EVENT[w.kind],
+			kind: CASE_EVENT_OF[w.kind],
 			source: "system",
 			subjectUserId: w.submitterId,
 			refId: inserted.id,
@@ -895,7 +885,7 @@ export async function addStrikeHolds(
 			.run()
 		await recordCouncilEvent(tx, {
 			actorId: null,
-			kind: CASE_EVENT[strike.kind],
+			kind: CASE_EVENT_OF[strike.kind],
 			source: "system",
 			subjectUserId: strike.submitter_id,
 			refId: strikeId,

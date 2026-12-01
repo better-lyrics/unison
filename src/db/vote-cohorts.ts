@@ -2,13 +2,8 @@ import { COMMUNITY_KEY_ID, config } from "@/config"
 import { STRIKE_EVENT_KINDS_SQL } from "@/db/council-events"
 import { exemptFromAutoAction } from "@/db/standing"
 import type { Env } from "@/types"
-import {
-	COHORT_STRIKE_KINDS_SQL,
-	type CohortDirection,
-	type CohortStrikeKind,
-	type EvidenceCurator,
-	type UploadCohortKey,
-} from "@/utils/vote-cohort"
+import { COHORT_STRIKE_KINDS_SQL, type CohortStrikeKind } from "@/utils/strike-kinds"
+import type { CohortDirection, EvidenceCurator, UploadCohortKey } from "@/utils/vote-cohort"
 
 export interface CohortKey {
 	userId: number

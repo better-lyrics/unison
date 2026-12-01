@@ -3,6 +3,7 @@ import { type Person, resolvePeople } from "@/db/users"
 import type { D1Compat } from "@/infra/database"
 import type { Env } from "@/types"
 import { ownerDecisionSql } from "@/utils/lyric-patch"
+import { CASE_EVENT_KINDS, sqlList } from "@/utils/strike-kinds"
 
 export type CouncilEventKind =
 	| "seal"
@@ -31,9 +32,7 @@ export type CouncilEventKind =
 	| "vote_held_ban"
 	| "upload_cohort"
 
-export const CASE_EVENT_KINDS: CouncilEventKind[] = ["vote_cohort", "vote_clique", "upload_cohort"]
 export const STRIKE_EVENT_KINDS: CouncilEventKind[] = ["vote_strike", ...CASE_EVENT_KINDS]
-const sqlList = (kinds: string[]) => kinds.map((k) => `'${k}'`).join(", ")
 export const STRIKE_EVENT_KINDS_SQL = sqlList(STRIKE_EVENT_KINDS)
 
 export type CouncilSource = "web" | "discord" | "admin" | "system"

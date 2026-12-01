@@ -37,7 +37,7 @@ export const EVENT_WORDS: Record<CouncilEventKind, EventWords> = {
   upload_cohort: { verb: "stopped coordinated uploads from" },
 }
 
-const CASE_KINDS: CouncilEventKind[] = ["vote_cohort", "vote_clique", "upload_cohort"]
+export const CASE_KINDS: CouncilEventKind[] = ["vote_cohort", "vote_clique", "upload_cohort"]
 const STRIKE_KINDS: CouncilEventKind[] = ["vote_strike", ...CASE_KINDS]
 
 export const isStrikeEvent = (event: CouncilEvent): boolean => STRIKE_KINDS.includes(event.kind)
