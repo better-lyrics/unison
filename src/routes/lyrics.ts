@@ -335,13 +335,13 @@ export const lyricsRoutes = (env: Env) =>
 		})
 		.get(
 			"/:id",
-			async ({ params, env, lyricsUserId, status }) => {
+			async ({ params, env, lyricsUserId, lyricsBearerUserId, status }) => {
 				const id = Number(params.id)
 				if (Number.isNaN(id)) {
 					return status(400, buildError(ErrorCode.INVALID_ID))
 				}
 
-				const result = await getLyricsById(env, id)
+				const result = await getLyricsById(env, id, lyricsBearerUserId)
 				if (!result) {
 					return status(404, buildError(ErrorCode.NOT_FOUND))
 				}
@@ -367,7 +367,7 @@ export const lyricsRoutes = (env: Env) =>
 			}
 		)
 		.use(eitherAuth)
-		.post("/submit", async ({ env, keyId, userId, body, status }) => {
+		.post("/submit", async ({ env, keyId, userId, body, set, status }) => {
 			const { success } = await env.RATE_LIMITER.limit({ key: keyId })
 			if (!success) {
 				return status(429, buildError(ErrorCode.RATE_LIMITED))
@@ -456,6 +456,8 @@ export const lyricsRoutes = (env: Env) =>
 			const result = await submitLyrics(env, submission, userId)
 
 			if (result.refused === "new_key_limit") {
+				const now = Math.floor(Date.now() / 1000)
+				set.headers["retry-after"] = String(Math.max(1, (result.heldUntil ?? now) - now))
 				return status(429, buildError(ErrorCode.NEW_KEY_UPLOAD_LIMIT))
 			}
 			if (!result.created) {

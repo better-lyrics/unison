@@ -25,6 +25,14 @@ export async function recordFulfillment(
 	const result = await env.DB.transaction<RecordFulfillmentResult>(async (tx) => {
 		await advisoryXactLock(tx, `fulfillment:${params.videoId}`)
 
+		const recorded = await tx
+			.prepare("SELECT 1 FROM request_fulfillments WHERE lyrics_id = ? LIMIT 1")
+			.bind(params.lyricsId)
+			.first()
+		if (recorded !== null) {
+			return { recorded: false, reason: "already_fulfilled" }
+		}
+
 		const priorServable = await tx
 			.prepare(
 				`SELECT 1 FROM lyrics

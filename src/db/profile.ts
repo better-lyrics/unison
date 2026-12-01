@@ -1,4 +1,4 @@
-import { AUTO_HIDE_PREDICATE_JOINED } from "@/db/predicates"
+import { AUTO_HIDE_PREDICATE_JOINED, heldBySubmitter, heldUntil } from "@/db/predicates"
 import type { Confidence, Env, LyricsFormat } from "@/types"
 
 export interface SubmissionRow {
@@ -16,6 +16,7 @@ export interface SubmissionRow {
 	confidence: Confidence
 	createdAt: number
 	hidden: boolean
+	heldUntil?: number
 }
 
 interface RawSubmissionRow {
@@ -33,6 +34,7 @@ interface RawSubmissionRow {
 	confidence: Confidence
 	created_at: number
 	hidden: boolean
+	held_until: number | null
 }
 
 export async function getLastVoteAt(env: Env, keyId: string): Promise<number | null> {
@@ -95,11 +97,13 @@ export async function getSubmissionsByUser(
 	keyId: string,
 	limit: number,
 	cursor: SubmissionCursor | null,
-	filters: SubmissionFilters = { sort: "newest" }
+	filters: SubmissionFilters = { sort: "newest" },
+	viewerIsOwner = false
 ): Promise<SubmissionRow[]> {
 	const order = SUBMISSION_ORDER[filters.sort]
 	const params: unknown[] = [keyId]
 	let where = "u.key_id = ? AND l.deleted_at IS NULL"
+	if (!viewerIsOwner) where += ` AND NOT ${heldBySubmitter("l.", "u")}`
 	if (filters.syncType !== undefined) {
 		where += " AND l.sync_type = ?"
 		params.push(filters.syncType)
@@ -118,7 +122,7 @@ export async function getSubmissionsByUser(
 		`SELECT l.id, l.video_id, l.song, l.artist, l.album, l.duration,
 		        l.format, l.sync_type, l.language, l.effective_score,
 		        l.vote_count, l.confidence, l.created_at,
-		        ${AUTO_HIDE_PREDICATE_JOINED} AS hidden
+		        ${AUTO_HIDE_PREDICATE_JOINED} AS hidden, ${heldUntil("l.", "u")} AS held_until
 		 FROM lyrics l
 		 JOIN users u ON u.id = l.submitter_id
 		 WHERE ${where}
@@ -143,6 +147,7 @@ export async function getSubmissionsByUser(
 		confidence: r.confidence,
 		createdAt: Number(r.created_at),
 		hidden: Boolean(r.hidden),
+		...(viewerIsOwner && r.held_until != null ? { heldUntil: Number(r.held_until) } : {}),
 	}))
 }
 

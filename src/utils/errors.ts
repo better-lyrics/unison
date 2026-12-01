@@ -141,7 +141,7 @@ const TEMPLATES: Record<ErrorCode, Template> = {
 	},
 	NEW_KEY_UPLOAD_LIMIT: {
 		error: "New account upload limit reached",
-		hint: `New accounts can submit up to ${config.submission.freshKey.dailyUploads} lyrics in their first day. You can submit more once your account is a day old.`,
+		hint: `New accounts can submit up to ${config.freshKey.dailyUploads} lyrics in their first day. You can submit more once your account is a day old.`,
 	},
 	AUTH_REQUIRED: {
 		error: "Authentication required",

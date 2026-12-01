@@ -11,6 +11,7 @@ import {
 	FRESH_SUBMITTER_PREDICATE,
 	RANKING_EXPR,
 	REPORT_HIDE_PREDICATE,
+	heldUntilOf,
 } from "@/db/predicates"
 import { Logger } from "@/infra/logger"
 import type { Env, FeedItem } from "@/types"
@@ -138,7 +139,7 @@ export async function getMySubmissions(
 	const orderBy = buildOrderByClause(filters, "created_at DESC, id DESC")
 
 	const sql = `
-		SELECT ${FEED_COLUMNS}, ${AUTO_HIDE_PREDICATE} AS hidden
+		SELECT ${FEED_COLUMNS}, ${AUTO_HIDE_PREDICATE} AS hidden, ${heldUntilOf("lyrics.")} AS held_until
 		FROM lyrics
 		WHERE ${conditions.join(" AND ")}
 		ORDER BY ${orderBy}

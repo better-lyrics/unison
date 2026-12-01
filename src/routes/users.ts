@@ -14,6 +14,7 @@ import type { Env } from "@/types"
 import { eitherAuth } from "@/utils/either-auth"
 import { ErrorCode, buildError } from "@/utils/errors"
 import { readRateLimit } from "@/utils/read-rate-limit"
+import { bearerKeyId } from "@/utils/session"
 import { isVideoId } from "@/utils/video-id"
 import { Elysia, t } from "elysia"
 
@@ -51,17 +52,21 @@ export const userRoutes = (env: Env) =>
 		)
 		.get(
 			"/:keyId/submissions",
-			async ({ params, query, env }) => {
+			async ({ params, query, headers, env }) => {
 				const limit = query.limit ?? DEFAULT_LIMIT
 				const cursor = query.cursor ? decodeSubmissionCursor(query.cursor) : null
 				const sort = query.sort ?? "newest"
 				const search = query.q?.trim()
 
-				const rows = await getSubmissionsByUser(env, params.keyId, limit + 1, cursor, {
-					search: search ? search : undefined,
-					syncType: query.syncType,
-					sort,
-				})
+				const viewer = await bearerKeyId(env, headers.authorization)
+				const rows = await getSubmissionsByUser(
+					env,
+					params.keyId,
+					limit + 1,
+					cursor,
+					{ search: search ? search : undefined, syncType: query.syncType, sort },
+					viewer === params.keyId
+				)
 
 				const hasMore = rows.length > limit
 				const submissions = hasMore ? rows.slice(0, limit) : rows

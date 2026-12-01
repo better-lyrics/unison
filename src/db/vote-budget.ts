@@ -1,9 +1,9 @@
 import { config } from "@/config"
-import { NOW_EPOCH } from "@/db/predicates"
+import { NOW_EPOCH, freshKeyEndsAt, freshKeyExempt } from "@/db/predicates"
 import { type D1Compat, LOCK_NAMESPACE, advisoryXactLockIds } from "@/infra/database"
 import type { Env } from "@/types"
 
-const { down, freshKeyHoldSec, windowSec } = config.voteBudget
+const { down, windowSec } = config.voteBudget
 
 // Call inside the vote's transaction: the per-voter lock keeps concurrent votes from one key in budget.
 export async function spendVoteBudget(
@@ -16,8 +16,8 @@ export async function spendVoteBudget(
 
 	const voter = await tx
 		.prepare(
-			`SELECT ${NOW_EPOCH} AS now, u.created_at,
-				EXISTS (SELECT 1 FROM committee_members c WHERE c.user_id = u.id) AS exempt,
+			`SELECT ${NOW_EPOCH} AS now, ${freshKeyEndsAt("u")} AS fresh_until,
+				${freshKeyExempt("u")} AS exempt,
 				b.user_id IS NOT NULL AS spent, b.counts_at AS spent_counts_at
 			FROM users u
 			LEFT JOIN vote_budget_ledger b ON b.user_id = u.id AND b.lyrics_id = ? AND b.direction = ?
@@ -26,7 +26,7 @@ export async function spendVoteBudget(
 		.bind(lyricsId, vote, userId)
 		.first<{
 			now: number
-			created_at: number
+			fresh_until: number
 			exempt: boolean
 			spent: boolean
 			spent_counts_at: number | null
@@ -35,7 +35,9 @@ export async function spendVoteBudget(
 	const now = Number(voter.now)
 	if (voter.spent) return voter.spent_counts_at === null ? null : Number(voter.spent_counts_at)
 
-	const countsAt = voter.exempt ? null : await holdUntil(tx, userId, vote, now, voter.created_at)
+	const countsAt = voter.exempt
+		? null
+		: await holdUntil(tx, userId, vote, now, Number(voter.fresh_until))
 	await tx
 		.prepare(
 			`INSERT INTO vote_budget_ledger (user_id, lyrics_id, direction, first_at, counts_at)
@@ -51,9 +53,8 @@ async function holdUntil(
 	userId: number,
 	vote: 1 | -1,
 	now: number,
-	createdAt: number
+	freshUntil: number
 ): Promise<number | null> {
-	const freshUntil = Number(createdAt) + freshKeyHoldSec
 	const earliest = Math.max(now, freshUntil)
 	if (vote === 1) return earliest > now ? earliest : null
 

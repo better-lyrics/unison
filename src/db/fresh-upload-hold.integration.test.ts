@@ -1,7 +1,16 @@
 import { config } from "@/config"
 import { getMySubmissions } from "@/db/feed"
-import { findByVideoId, getLyricsById, softDeleteLyrics, submitLyrics } from "@/db/lyrics"
-import { evictReleasedUploads } from "@/jobs/release-fresh-uploads"
+import {
+	countVariantsByVideoId,
+	findByVideoId,
+	findServedByVideoId,
+	findVariantsByVideoId,
+	getLyricsById,
+	softDeleteLyrics,
+	submitLyrics,
+} from "@/db/lyrics"
+import { getSubmissionsByUser } from "@/db/profile"
+import { releaseFreshUploads } from "@/jobs/release-fresh-uploads"
 import {
 	type IntegrationDb,
 	describeIntegration,
@@ -12,7 +21,10 @@ import {
 import type { LyricsSubmission } from "@/types"
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
 
-const { holdSec, dailyUploads } = config.submission.freshKey
+const { holdSec, dailyUploads } = config.freshKey
+
+const SYNCED_LRC =
+	"[00:01.00]lanterns drift along the river\n[00:05.00]we watched them fade to grey"
 
 function submission(videoId: string): LyricsSubmission {
 	return {
@@ -40,7 +52,13 @@ describeIntegration("fresh key uploads (integration)", () => {
 
 	const age = (userId: number, ageSec: number) =>
 		db.pool.query(
-			"UPDATE users SET created_at = EXTRACT(EPOCH FROM NOW())::INTEGER - $1 WHERE id = $2",
+			`WITH old AS (SELECT created_at FROM users WHERE id = $2),
+			moved AS (
+				UPDATE users SET created_at = EXTRACT(EPOCH FROM NOW())::INTEGER - $1 WHERE id = $2
+				RETURNING created_at
+			)
+			UPDATE lyrics SET created_at = created_at - ((SELECT created_at FROM old) - (SELECT created_at FROM moved))
+			WHERE submitter_id = $2`,
 			[ageSec, userId]
 		)
 
@@ -54,18 +72,46 @@ describeIntegration("fresh key uploads (integration)", () => {
 
 	beforeEach(async () => {
 		await wipeRevisionData(db)
+		await db.pool.query("DELETE FROM lyrics_requests")
+		await db.pool.query("DELETE FROM requested_songs")
 	})
 
-	it("holds a new key's lyric from lookups until the key is a day old, but its owner still sees it", async () => {
+	it("holds a new key's lyric from every public read until the key is a day old", async () => {
+		const settled = await seedKey("settled-key", 30 * 86400)
 		const fresh = await seedKey("fresh-key", 60)
+		const { id: publicId } = await submitLyrics(db.env, submission("Xq3vB7nP0aA"), settled)
 		const { id } = await submitLyrics(db.env, submission("Xq3vB7nP0aA"), fresh)
 
-		expect(await findByVideoId(db.env, "Xq3vB7nP0aA")).toBeNull()
-		expect((await getLyricsById(db.env, id))?.id).toBe(id)
-		expect((await getMySubmissions(db.env, fresh, 10)).map((r) => r.id)).toEqual([id])
+		expect((await findByVideoId(db.env, "Xq3vB7nP0aA"))?.id).toBe(publicId)
+		expect((await findVariantsByVideoId(db.env, "Xq3vB7nP0aA", 10)).map((r) => r.id)).toEqual([
+			publicId,
+		])
+		expect(await countVariantsByVideoId(db.env, "Xq3vB7nP0aA")).toBe(1)
+		expect(await getLyricsById(db.env, id)).toBeNull()
+		expect(await getSubmissionsByUser(db.env, "fresh-key", 10, null)).toEqual([])
 
 		await age(fresh, holdSec + 60)
-		expect((await findByVideoId(db.env, "Xq3vB7nP0aA"))?.id).toBe(id)
+		db.cache.store.clear()
+		expect(await countVariantsByVideoId(db.env, "Xq3vB7nP0aA")).toBe(2)
+		expect((await getLyricsById(db.env, id))?.id).toBe(id)
+	})
+
+	it("shows a held lyric to its owner with the time it is released", async () => {
+		const fresh = await seedKey("fresh-key", 60)
+		const until =
+			(await db.pool.query("SELECT created_at FROM users WHERE id = $1", [fresh])).rows[0]
+				.created_at + holdSec
+		const submitted = await submitLyrics(db.env, submission("Xq3vB7nP0aD"), fresh)
+		expect(submitted.heldUntil).toBe(until)
+
+		const own = await findServedByVideoId(db.env, "Xq3vB7nP0aD", "fresh-key")
+		expect(own).toMatchObject({ variant: "own", row: { id: submitted.id, held_until: until } })
+		expect(await findServedByVideoId(db.env, "Xq3vB7nP0aD", "other-key")).toBeNull()
+		expect(await getLyricsById(db.env, submitted.id, fresh)).toMatchObject({ held_until: until })
+		expect(await getMySubmissions(db.env, fresh, 10)).toMatchObject([{ held_until: until }])
+		expect(
+			await getSubmissionsByUser(db.env, "fresh-key", 10, null, { sort: "newest" }, true)
+		).toMatchObject([{ id: submitted.id, heldUntil: until }])
 	})
 
 	it("serves a new council member's lyric at once", async () => {
@@ -82,12 +128,48 @@ describeIntegration("fresh key uploads (integration)", () => {
 		await findByVideoId(db.env, "Xq3vB7nP0aC")
 		expect(db.cache.store.has("v:Xq3vB7nP0aC")).toBe(true)
 
-		await evictReleasedUploads(db.env)
+		await releaseFreshUploads(db.env)
 		expect(db.cache.store.has("v:Xq3vB7nP0aC")).toBe(true)
 
 		await age(fresh, holdSec + 60)
-		await evictReleasedUploads(db.env)
+		await releaseFreshUploads(db.env)
 		expect(db.cache.store.has("v:Xq3vB7nP0aC")).toBe(false)
+	})
+
+	it("credits a request fill once when a held lyric is released", async () => {
+		const fresh = await seedKey("fresh-key", 60)
+		await db.pool.query(
+			"INSERT INTO requested_songs (video_id, song, artist) VALUES ('Xq3vB7nP0aE', 's', 'a')"
+		)
+		await db.pool.query(
+			"INSERT INTO lyrics_requests (video_id, requester_id, requester_type) VALUES ('Xq3vB7nP0aE', 'asker', 'extension')"
+		)
+		const { id } = await submitLyrics(
+			db.env,
+			{ ...submission("Xq3vB7nP0aE"), lyrics: SYNCED_LRC, format: "lrc", syncType: "linesync" },
+			fresh
+		)
+		const fills = async () =>
+			(
+				await db.pool.query(
+					"SELECT count(*)::int AS n FROM contribution_events WHERE user_id = $1 AND kind = 'request-filled'",
+					[fresh]
+				)
+			).rows[0].n
+		expect(await fills()).toBe(0)
+
+		await age(fresh, holdSec + 60)
+		expect(await releaseFreshUploads(db.env)).toMatchObject({ fulfilled: 1 })
+		await db.pool.query(
+			"INSERT INTO lyrics_requests (video_id, requester_id, requester_type) VALUES ('Xq3vB7nP0aE', 'late-asker', 'extension')"
+		)
+		expect(await releaseFreshUploads(db.env)).toMatchObject({ fulfilled: 0 })
+		expect(await fills()).toBe(1)
+		expect(
+			(await db.pool.query("SELECT lyrics_id FROM request_fulfillments")).rows.map(
+				(r) => r.lyrics_id
+			)
+		).toEqual([id])
 	})
 
 	it("refuses a new key's upload past the first-day limit, counting deleted ones", async () => {
@@ -102,6 +184,7 @@ describeIntegration("fresh key uploads (integration)", () => {
 
 		const refused = await submitLyrics(db.env, submission("Xq3vB7nP2aA"), fresh)
 		expect(refused).toMatchObject({ created: false, refused: "new_key_limit" })
+		expect(refused.heldUntil).toBeGreaterThan(Date.now() / 1000)
 
 		await age(fresh, holdSec + 60)
 		expect((await submitLyrics(db.env, submission("Xq3vB7nP2aA"), fresh)).created).toBe(true)

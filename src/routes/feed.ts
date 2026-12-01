@@ -25,6 +25,7 @@ export function toFeedResponse(row: FeedItem, marks?: Mark[], submitter?: MarkAc
 		confidence: row.confidence,
 		createdAt: row.created_at,
 		hidden: row.hidden ?? false,
+		...(row.held_until == null ? {} : { heldUntil: Number(row.held_until) }),
 		marks: marks && marks.length > 0 ? marks : undefined,
 		submitter: submitter ?? undefined,
 	}

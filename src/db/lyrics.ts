@@ -5,15 +5,18 @@ import { evictFeedCaches } from "@/db/feed"
 import { recordFulfillment } from "@/db/fulfillments"
 import {
 	AUTO_HIDE_PREDICATE,
-	AUTO_HIDE_PREDICATE_JOINED,
+	AUTO_HIDE_WITH_SUBMITTER,
 	BANNED_SUBMITTER_PREDICATE_JOINED,
 	PROVEN_EXPR_JOINED,
 	RANKING_EXPR,
 	RANKING_EXPR_JOINED,
 	RANKING_EXPR_VARIANT,
+	OWNER_HIDE_PREDICATE_JOINED,
 	editorsSql,
-	freshUserPredicate,
+	freshKeyUntil,
 	fuzzyMatch,
+	heldBySubmitter,
+	heldUntil,
 	videoServesExpr,
 } from "@/db/predicates"
 import { closeOpenCasesForDeletedLyric, lockLyricCases } from "@/db/report-cases"
@@ -49,7 +52,8 @@ const exploreLog = new Logger("explore")
 const LYRICS_WITH_SUBMITTER = `
 	SELECT l.*, u.key_id AS submitter_key_id, u.reputation AS submitter_reputation,
 		u.nickname AS submitter_nickname,
-		${AUTO_HIDE_PREDICATE_JOINED} AS hidden,
+		${AUTO_HIDE_WITH_SUBMITTER} AS hidden,
+		${heldUntil("l.", "u")} AS held_until,
 		(SELECT array_agg(e.author_id ORDER BY e.last_at DESC, e.author_id)
 			FROM (${editorsSql("l")} ORDER BY last_at DESC, author_id LIMIT ${config.revisions.editorCreditLimit}) e
 		) AS editor_ids
@@ -68,7 +72,8 @@ async function hydrateSubmitter(env: Env, row: LyricsRow): Promise<void> {
 	}
 }
 
-const SERVABLE_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_PREDICATE_JOINED}`
+const SERVABLE_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_WITH_SUBMITTER}`
+const OWN_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${OWNER_HIDE_PREDICATE_JOINED}`
 const PRIMARY_ORDER = `ORDER BY (CASE WHEN ${PROVEN_EXPR_JOINED} THEN 1 ELSE 0 END) DESC, ${RANKING_EXPR_VARIANT} DESC`
 
 async function getPrimary(env: Env, videoId: string): Promise<LyricsRow | null> {
@@ -122,7 +127,7 @@ export async function findEligibleChallengers(
 		WHERE ${videoServesExpr("l.")}
 			AND l.deleted_at IS NULL
 			AND l.id <> ?
-			AND NOT ${AUTO_HIDE_PREDICATE_JOINED}
+			AND NOT ${AUTO_HIDE_WITH_SUBMITTER}
 			AND l.reputation_penalized = FALSE
 			AND COALESCE(u.reputation, 0) >= ?
 			AND l.sync_type IN (${tierPlaceholders})
@@ -164,7 +169,7 @@ export async function findEligibleChallengers(
 
 async function findOwnVariant(env: Env, videoId: string, keyId: string): Promise<LyricsRow | null> {
 	const row = await env.DB.prepare(
-		`${LYRICS_WITH_SUBMITTER} WHERE ${SERVABLE_FOR_VIDEO} AND u.key_id = ? ${PRIMARY_ORDER} LIMIT 1`
+		`${LYRICS_WITH_SUBMITTER} WHERE ${OWN_FOR_VIDEO} AND u.key_id = ? ${PRIMARY_ORDER} LIMIT 1`
 	)
 		.bind(videoId, videoId, keyId)
 		.first<LyricsRow>()
@@ -191,7 +196,10 @@ export async function findServedByVideoId(
 	keyId: string | null = null
 ): Promise<{ row: LyricsRow; variant: ServedVariant } | null> {
 	const primary = await getPrimary(env, videoId)
-	if (!primary) return null
+	if (!primary) {
+		const own = keyId ? await findOwnVariant(env, videoId, keyId) : null
+		return own ? { row: own, variant: "own" } : null
+	}
 	const served = { row: primary, variant: "primary" as ServedVariant }
 	if (!keyId || primary.submitter_key_id === keyId) return served
 
@@ -220,7 +228,7 @@ export async function findServedByVideoId(
 	return { row: arm, variant: "explore" }
 }
 
-const VARIANTS_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${BANNED_SUBMITTER_PREDICATE_JOINED}`
+const VARIANTS_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${BANNED_SUBMITTER_PREDICATE_JOINED} AND NOT ${heldBySubmitter("l.", "u")}`
 
 export async function findVariantsByVideoId(
 	env: Env,
@@ -267,11 +275,7 @@ async function songArtistMatches(
 	album: string | undefined,
 	order: string
 ): Promise<number[]> {
-	const conditions = [
-		"l.song_norm = ?",
-		"l.deleted_at IS NULL",
-		`NOT ${AUTO_HIDE_PREDICATE_JOINED}`,
-	]
+	const conditions = ["l.song_norm = ?", "l.deleted_at IS NULL", `NOT ${AUTO_HIDE_WITH_SUBMITTER}`]
 	const params: (string | number)[] = [normalizeSong(song)]
 
 	if (duration !== undefined) {
@@ -332,7 +336,7 @@ export async function findByIsrc(env: Env, isrc: string): Promise<LyricsRow | nu
 
 	const result = await env.DB.prepare(
 		`${LYRICS_WITH_SUBMITTER}
-		WHERE l.isrc = ? AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_PREDICATE_JOINED}
+		WHERE l.isrc = ? AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_WITH_SUBMITTER}
 		ORDER BY (CASE WHEN ${PROVEN_EXPR_JOINED} THEN 1 ELSE 0 END) DESC, ${RANKING_EXPR_JOINED} DESC
 		LIMIT 1`
 	)
@@ -350,7 +354,12 @@ export async function submitLyrics(
 	env: Env,
 	submission: LyricsSubmission,
 	submitterId: number
-): Promise<{ id: number; created: boolean; refused?: "variant_cap" | "new_key_limit" }> {
+): Promise<{
+	id: number
+	created: boolean
+	refused?: "variant_cap" | "new_key_limit"
+	heldUntil?: number
+}> {
 	const compressedLyrics = await compress(submission.lyrics)
 	const plainText = extractPlainText(submission.lyrics, submission.format)
 
@@ -399,17 +408,20 @@ export async function submitLyrics(
 	}
 
 	const result = await env.DB.transaction(async (tx) => {
-		const fresh = await tx
-			.prepare(`SELECT ${freshUserPredicate("?::INTEGER")} AS fresh`)
+		const key = await tx
+			.prepare(`SELECT ${freshKeyUntil("u")} AS fresh_until FROM users u WHERE u.id = ?`)
 			.bind(submitterId)
-			.first<{ fresh: boolean }>()
-		if (fresh?.fresh) {
+			.first<{ fresh_until: number | null }>()
+		const freshUntil = key?.fresh_until == null ? null : Number(key.fresh_until)
+		if (freshUntil !== null) {
 			await advisoryXactLockIds(tx, LOCK_NAMESPACE.freshUploads, submitterId)
 			const uploads = await tx
 				.prepare("SELECT COUNT(*)::INTEGER AS count FROM lyrics WHERE submitter_id = ?")
 				.bind(submitterId)
 				.first<{ count: number }>()
-			if ((uploads?.count ?? 0) >= config.submission.freshKey.dailyUploads) return null
+			if ((uploads?.count ?? 0) >= config.freshKey.dailyUploads) {
+				return { refused: true as const, freshUntil }
+			}
 		}
 
 		const inserted = await tx
@@ -473,15 +485,15 @@ export async function submitLyrics(
 			)
 			.bind(inserted!.id, submission.videoId)
 			.run()
-		return { id: inserted!.id, held: fresh?.fresh === true }
+		return { refused: false as const, id: inserted!.id, freshUntil }
 	})
 
-	if (!result) {
+	if (result.refused) {
 		log.info("new key upload limit reached", {
 			videoId: submission.videoId,
 			submitter_id: submitterId,
 		})
-		return { id: -1, created: false, refused: "new_key_limit" }
+		return { id: -1, created: false, refused: "new_key_limit", heldUntil: result.freshUntil }
 	}
 
 	log.info("new lyrics submitted", {
@@ -490,7 +502,8 @@ export async function submitLyrics(
 		format: submission.format,
 		sync_type: submission.syncType,
 	})
-	if (result.held) return { id: result.id, created: true }
+	if (result.freshUntil !== null)
+		return { id: result.id, created: true, heldUntil: result.freshUntil }
 
 	if (submission.syncType === "linesync" || submission.syncType === "richsync") {
 		const submitter = await env.DB.prepare("SELECT key_id FROM users WHERE id = ?")
@@ -540,11 +553,16 @@ export async function searchBySongArtist(
 	return results.results
 }
 
-export async function getLyricsById(env: Env, id: number): Promise<LyricsRow | null> {
+export async function getLyricsById(
+	env: Env,
+	id: number,
+	viewerId: number | null = null
+): Promise<LyricsRow | null> {
 	const result = await env.DB.prepare(
-		`${LYRICS_WITH_SUBMITTER} WHERE l.id = ? AND l.deleted_at IS NULL AND NOT ${BANNED_SUBMITTER_PREDICATE_JOINED}`
+		`${LYRICS_WITH_SUBMITTER} WHERE l.id = ? AND l.deleted_at IS NULL AND NOT ${BANNED_SUBMITTER_PREDICATE_JOINED}
+			AND (NOT ${heldBySubmitter("l.", "u")} OR l.submitter_id = ?)`
 	)
-		.bind(id)
+		.bind(id, viewerId)
 		.first<LyricsRow>()
 
 	if (result && isCompressed(result.lyrics)) {

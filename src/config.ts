@@ -1,7 +1,5 @@
 export const COMMUNITY_KEY_ID = "cea10b57de8e060ed1a180a00c2bc717a2ab4f231d88fd33ffa6a50a04f23b6e"
 
-const FRESH_KEY_SEC = 24 * 3600
-
 export const config = {
 	og: {
 		cacheControl: "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
@@ -59,7 +57,12 @@ export const config = {
 	},
 	submission: {
 		maxVariantsPerUserPerVideo: 3,
-		freshKey: { holdSec: FRESH_KEY_SEC, dailyUploads: 5, releaseLookbackSec: 2 * 3600 },
+	},
+
+	freshKey: {
+		holdSec: 24 * 3600,
+		dailyUploads: 5,
+		releaseLookbackSec: 6 * 3600,
 	},
 
 	typesafe: {
@@ -244,7 +247,6 @@ export const config = {
 
 	voteBudget: {
 		down: 5,
-		freshKeyHoldSec: FRESH_KEY_SEC,
 		windowSec: 24 * 3600,
 		maturedLookbackSec: 2 * 3600,
 	},

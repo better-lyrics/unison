@@ -105,6 +105,7 @@ export interface LyricsRow {
 	deleted_by_role: "submitter" | "admin" | "system" | null
 	deletion_reason: string | null
 	hidden?: boolean
+	held_until?: number | null
 	editor_ids?: number[] | null
 }
 
@@ -176,6 +177,7 @@ export interface LyricsResponse {
 	voteCount: number
 	confidence: Confidence
 	hidden: boolean
+	heldUntil?: number
 	submitter?: SubmitterInfo
 	editors?: RevisionEditor[]
 	fulfilled?: LyricsFulfillmentBadge | null
@@ -238,6 +240,7 @@ export interface FeedItem {
 	committee_approved_at?: number | null
 	committee_approved_by?: number | null
 	hidden?: boolean
+	held_until?: number | null
 }
 
 export interface VoteRequest {

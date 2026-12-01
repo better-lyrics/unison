@@ -743,7 +743,7 @@ describe("getLyricsById", () => {
 		const sql = db.calls[0].sql
 		expect(sql).toMatch(/LEFT\s+JOIN\s+users\s+u/i)
 		expect(sql).toMatch(/WHERE\s+l\.id\s*=/i)
-		expect(db.calls[0].params).toEqual([42])
+		expect(db.calls[0].params).toEqual([42, null])
 	})
 
 	it("returns submitter info for the resolved row", async () => {
@@ -1671,6 +1671,7 @@ describe("submitLyrics fulfillment integration", () => {
 			{ key_id: "k1" },
 			null,
 			null,
+			null,
 			{ demand: 4, request_count: 2 },
 			{ id: 1 },
 			null,
@@ -1705,6 +1706,7 @@ describe("submitLyrics fulfillment integration", () => {
 			{ id: 557 },
 			null, // INSERT INTO lyrics_video_ids (primary link)
 			{ key_id: "k1" },
+			null,
 			null,
 			{ "1": 1 },
 		])

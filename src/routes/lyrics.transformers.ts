@@ -55,6 +55,7 @@ export interface LyricsRowForResponse {
 	committee_approved_at?: number | null
 	committee_approved_by?: number | null
 	hidden?: boolean
+	held_until?: number | null
 	created_at?: number
 	editor_ids?: number[] | null
 }
@@ -83,6 +84,7 @@ export function toResponse(
 		voteCount: row.vote_count,
 		confidence: row.confidence,
 		hidden: row.hidden ?? false,
+		...(row.held_until == null ? {} : { heldUntil: Number(row.held_until) }),
 		submitter: buildSubmitter(row, submitterActor),
 		...(editors.length ? { editors } : {}),
 		fulfilled: fulfilled ?? undefined,
