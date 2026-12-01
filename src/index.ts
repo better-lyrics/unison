@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { config } from "@/config"
 import { refreshCatalogue } from "@/db/avatar-presets"
+import { pruneKeyOrigins } from "@/db/key-origins"
 import { pruneVoteBudgetLedger } from "@/db/vote-budget"
 import { closeRedis } from "@/infra/cache"
 import { closePool } from "@/infra/database"
@@ -243,6 +244,21 @@ const app = new Elysia({ adapter: node() })
 					cronLog.info("vote budget prune complete", { pruned })
 				} catch (err) {
 					cronLog.error("vote budget prune failed", { error: (err as Error).message })
+				}
+			},
+		})
+	)
+	.use(
+		cron({
+			name: "key-origin-prune",
+			pattern: "55 3 * * *",
+			timezone: "UTC",
+			async run() {
+				try {
+					const pruned = await pruneKeyOrigins(env)
+					cronLog.info("key origin prune complete", { pruned })
+				} catch (err) {
+					cronLog.error("key origin prune failed", { error: (err as Error).message })
 				}
 			},
 		})

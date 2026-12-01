@@ -238,6 +238,7 @@ describeIntegration("vote cohort detector", () => {
 	beforeEach(async () => {
 		await db.pool.query("DELETE FROM council_events")
 		await db.pool.query("DELETE FROM ban_settlements")
+		await db.pool.query("DELETE FROM key_origins")
 		await wipeRevisionData(db)
 	})
 
@@ -265,6 +266,31 @@ describeIntegration("vote cohort detector", () => {
 			)
 			expect(await downvotes(lyrics)).toEqual(lyrics.map(() => 0))
 			expect(await councilKinds()).toContain("vote_cohort")
+		})
+
+		it("adds where the keys registered from to the cohort evidence", async () => {
+			const { lyrics } = await curatorWith(20)
+			const keys = await burst(lyrics, {
+				keys: 20,
+				dir: -1,
+				perKey: 15,
+				gapSec: 4,
+				start: NOW - 40 * MINUTE,
+			})
+			await db.pool.query(
+				`INSERT INTO key_origins (key_id, asn, edge)
+				SELECT key_id, CASE WHEN id = ANY($2::int[]) THEN NULL ELSE 64500 END, NOT (id = ANY($2::int[]))
+				FROM users WHERE id = ANY($1::int[])`,
+				[keys, keys.slice(0, 3)]
+			)
+
+			await detect()
+
+			const [strike] = await strikes()
+			expect(strike.evidence[0]).toMatchObject({
+				topAsn: { asn: 64500, keys: 17, share: 17 / 20 },
+				noEdgeKeys: 3,
+			})
 		})
 
 		it("regression: aged honest keys downvoting one lyric each of a big curator trigger nothing", async () => {

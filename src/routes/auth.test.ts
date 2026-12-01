@@ -212,6 +212,7 @@ describe("POST /auth/session", () => {
 			{ key_id: keyId, public_key: JSON.stringify(publicKey), created_at: 0 },
 			null,
 			{ id: 1, key_id: keyId, reputation: 1.0, vote_count: 0, avg_vote: 0, created_at: 0 },
+			null,
 		]
 	}
 
@@ -546,6 +547,7 @@ describe("POST /auth/nickname/check", () => {
 			{ key_id: keyId, public_key: JSON.stringify(publicKey), created_at: 0 },
 			null,
 			{ id: 1, key_id: keyId, reputation: 1.0, vote_count: 0, avg_vote: 0, created_at: 0 },
+			null,
 		]
 	}
 
@@ -946,6 +948,7 @@ describe("PUT /auth/nickname", () => {
 			{ key_id: keyId, public_key: JSON.stringify(publicKey), created_at: 0 },
 			null,
 			{ id: 1, key_id: keyId, reputation: 1.0, vote_count: 0, avg_vote: 0, created_at: 0 },
+			null,
 		]
 	}
 
@@ -1168,6 +1171,7 @@ describe("DELETE /auth/nickname", () => {
 			{ key_id: keyId, public_key: JSON.stringify(publicKey), created_at: 0 },
 			null,
 			{ id: 1, key_id: keyId, reputation: 1.0, vote_count: 0, avg_vote: 0, created_at: 0 },
+			null,
 		]
 	}
 
@@ -1273,6 +1277,7 @@ describe("POST /auth/nickname/me", () => {
 			{ key_id: keyId, public_key: JSON.stringify(publicKey), created_at: 0 },
 			null,
 			{ id: 1, key_id: keyId, reputation: 1.0, vote_count: 0, avg_vote: 0, created_at: 0 },
+			null,
 		]
 	}
 

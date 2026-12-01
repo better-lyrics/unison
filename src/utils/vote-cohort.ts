@@ -93,6 +93,8 @@ export interface CohortEvidence {
 	curators: EvidenceCurator[]
 	lyricIds: number[]
 	pairs?: { count: number; minShared: number; minJaccard: number }
+	topAsn?: { asn: number; keys: number; share: number }
+	noEdgeKeys?: number
 }
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`
@@ -137,6 +139,14 @@ export function cohortNote(e: CohortEvidence): string {
 		lines.push(
 			`${Math.round(e.directionShare * 100)}% of their votes in the hour were ${verb.slice(0, -1)}s.`
 		)
+	}
+	if (e.topAsn) {
+		lines.push(
+			`${e.topAsn.keys} of the ${e.keyCount + e.heldCount} keys registered from network AS${e.topAsn.asn}.`
+		)
+	}
+	if (e.noEdgeKeys) {
+		lines.push(`${count(e.noEdgeKeys, "key")} registered without going through Cloudflare.`)
 	}
 	if (e.keyCount > 0 && e.heldCount > 0) {
 		lines.push(

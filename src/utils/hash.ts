@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { createHash, createHmac } from "node:crypto"
 
 export function hashIP(ip: string): string {
 	let hash = 0
@@ -12,4 +12,8 @@ export function hashIP(ip: string): string {
 
 export function sha256Hex(text: string): string {
 	return createHash("sha256").update(text, "utf8").digest("hex")
+}
+
+export function hmacSha256Hex(key: string, text: string): string {
+	return createHmac("sha256", key).update(text, "utf8").digest("hex")
 }

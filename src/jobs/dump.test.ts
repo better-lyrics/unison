@@ -183,7 +183,7 @@ describe("materializeDumpSchema", () => {
 		const { env, batches } = createMockEnv()
 		await materializeDumpSchema(env)
 		const allSql = batches[0].map((s) => s.sql).join("\n")
-		for (const table of ["votes", "reports", "public_keys"]) {
+		for (const table of ["votes", "reports", "public_keys", "key_origins"]) {
 			expect(allSql).not.toMatch(new RegExp(`\\b${table}\\b`))
 		}
 	})

@@ -1,24 +1,40 @@
 import { AVATAR_COLUMNS, AVATAR_JOINS, type AvatarRow, avatarUrlForRow } from "@/db/avatar-join"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
+import { recordKeyOrigin } from "@/db/key-origins"
 import { invalidateCacheForSubmitter } from "@/db/lyrics"
 import { isUniqueViolation } from "@/infra/database"
+import { Logger } from "@/infra/logger"
 import type { Env, User } from "@/types"
 import { generatePetName } from "@/utils/petname"
+import type { ClientOrigin } from "@/utils/read-rate-limit"
 
-export async function getOrCreateUser(env: Env, keyId: string): Promise<User> {
-	const existing = await env.DB.prepare("SELECT * FROM users WHERE key_id = ?")
+const log = new Logger("users")
+
+export async function getOrCreateUser(
+	env: Env,
+	keyId: string,
+	origin?: ClientOrigin
+): Promise<User> {
+	const existing = await getUserByKeyId(env, keyId)
+	if (existing) return existing
+
+	const created = await env.DB.prepare(
+		"INSERT INTO users (key_id) VALUES (?) ON CONFLICT (key_id) DO NOTHING RETURNING *"
+	)
 		.bind(keyId)
 		.first<User>()
-
-	if (existing) {
-		return existing
+	if (!created) {
+		const raced = await getUserByKeyId(env, keyId)
+		if (!raced) throw new Error("user vanished after a concurrent insert")
+		return raced
 	}
 
-	const result = await env.DB.prepare("INSERT INTO users (key_id) VALUES (?) RETURNING *")
-		.bind(keyId)
-		.first<User>()
-
-	return result!
+	if (origin) {
+		await recordKeyOrigin(env, keyId, origin).catch((err) => {
+			log.error("key origin write failed", { keyId, error: String(err) })
+		})
+	}
+	return created
 }
 
 export async function getUserById(env: Env, userId: number): Promise<User | null> {

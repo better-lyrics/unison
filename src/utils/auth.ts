@@ -5,6 +5,7 @@ import { getPublicKey, registerPublicKey } from "@/db/publicKeys"
 import { getOrCreateUser } from "@/db/users"
 import { buildError, ErrorCode } from "@/utils/errors"
 import { verifySignature, isTimestampFresh, verifyKeyId } from "./crypto"
+import { clientOrigin } from "./read-rate-limit"
 
 const log = new Logger("auth")
 
@@ -91,7 +92,11 @@ export const signedRequest = new Elysia({ name: "signed-request" }).derive(
 			return status(401, buildError(ErrorCode.INVALID_SIGNATURE))
 		}
 
-		const user = await getOrCreateUser(env, payload.keyId)
+		const user = await getOrCreateUser(
+			env,
+			payload.keyId,
+			clientOrigin(ctx.headers, env.EDGE_SHARED_SECRET)
+		)
 		log.debug("authenticated", { keyId: payload.keyId, userId: user.id })
 
 		return {
