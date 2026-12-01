@@ -88,8 +88,8 @@ function makeEnv(db: ReturnType<typeof makeMockDB>): Env {
 }
 
 describe("recordFulfillment", () => {
-	it("takes a per-video advisory lock before any reads or writes", async () => {
-		const db = makeMockDB([null, null, null, { demand: 0, request_count: 0 }])
+	it("takes a per-video advisory lock before the fulfillment reads and writes", async () => {
+		const db = makeMockDB([null, null, null, null, { demand: 0, request_count: 0 }])
 		const env = makeEnv(db)
 
 		await recordFulfillment(env, {
@@ -99,12 +99,13 @@ describe("recordFulfillment", () => {
 			submitterKeyId: "k7",
 		})
 
-		expect(db.calls[0].sql).toMatch(/pg_advisory_xact_lock\(hashtext\(\?\)\)/)
-		expect(db.calls[0].params).toEqual(["fulfillment:v1"])
+		expect(db.calls[0].sql).toMatch(/request_fulfillments f WHERE f\.lyrics_id = l\.id/)
+		expect(db.calls[1].sql).toMatch(/pg_advisory_xact_lock\(hashtext\(\?\)\)/)
+		expect(db.calls[1].params).toEqual(["fulfillment:v1"])
 	})
 
 	it("skips when a servable synced variant already existed pre-insert", async () => {
-		const db = makeMockDB([null, null, { "1": 1 }])
+		const db = makeMockDB([null, null, null, { "1": 1 }])
 		const env = makeEnv(db)
 
 		const result = await recordFulfillment(env, {
@@ -121,7 +122,7 @@ describe("recordFulfillment", () => {
 	})
 
 	it("skips when in-window demand is zero (no live requests)", async () => {
-		const db = makeMockDB([null, null, null, { demand: 0, request_count: 0 }])
+		const db = makeMockDB([null, null, null, null, { demand: 0, request_count: 0 }])
 		const env = makeEnv(db)
 
 		const result = await recordFulfillment(env, {
@@ -138,7 +139,15 @@ describe("recordFulfillment", () => {
 	})
 
 	it("writes the fulfillment row and sweeps lyrics_requests on success", async () => {
-		const db = makeMockDB([null, null, null, { demand: 5.0, request_count: 3 }, { id: 100 }, null])
+		const db = makeMockDB([
+			null,
+			null,
+			null,
+			null,
+			{ demand: 5.0, request_count: 3 },
+			{ id: 100 },
+			null,
+		])
 		const env = makeEnv(db)
 
 		const result = await recordFulfillment(env, {
@@ -155,7 +164,7 @@ describe("recordFulfillment", () => {
 	})
 
 	it("excludes self-requests from the snapshot query", async () => {
-		const db = makeMockDB([null, null, null, { demand: 0, request_count: 0 }])
+		const db = makeMockDB([null, null, null, null, { demand: 0, request_count: 0 }])
 		const env = makeEnv(db)
 
 		await recordFulfillment(env, {
@@ -172,7 +181,7 @@ describe("recordFulfillment", () => {
 	})
 
 	it("pre-state check excludes the just-inserted lyrics_id", async () => {
-		const db = makeMockDB([null, null, null, { demand: 0, request_count: 0 }])
+		const db = makeMockDB([null, null, null, null, { demand: 0, request_count: 0 }])
 		const env = makeEnv(db)
 
 		await recordFulfillment(env, {
@@ -188,7 +197,15 @@ describe("recordFulfillment", () => {
 	})
 
 	it("inserts with demand and count snapshots bound from the snapshot query", async () => {
-		const db = makeMockDB([null, null, null, { demand: 9.5, request_count: 7 }, { id: 100 }, null])
+		const db = makeMockDB([
+			null,
+			null,
+			null,
+			null,
+			{ demand: 9.5, request_count: 7 },
+			{ id: 100 },
+			null,
+		])
 		const env = makeEnv(db)
 
 		await recordFulfillment(env, {

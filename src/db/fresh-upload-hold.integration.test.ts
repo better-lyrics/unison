@@ -28,6 +28,7 @@ import {
 	describeIntegration,
 	openIntegrationDb,
 	seedCouncilMember,
+	seedSession,
 	wipeRevisionData,
 } from "@/test/integration-harness"
 import type { LyricsSubmission } from "@/types"
@@ -179,7 +180,7 @@ describeIntegration("fresh key uploads (integration)", () => {
 		const submitted = await submitLyrics(db.env, submission("Xq3vB7nP0aD"), fresh)
 		expect(submitted.heldUntil).toBe(until)
 
-		const own = await findServedByVideoId(db.env, "Xq3vB7nP0aD", "fresh-key")
+		const own = await findServedByVideoId(db.env, "Xq3vB7nP0aD", "fresh-key", true)
 		expect(own).toMatchObject({
 			variant: "own",
 			row: { id: submitted.id, hidden: false, held_until: until },
@@ -326,6 +327,62 @@ describeIntegration("fresh key uploads (integration)", () => {
 			[fresh]
 		)
 		expect(fills.rows[0].n).toBe(1)
+	})
+
+	it("regression: a rival synced lyric right after release does not take a held lyric's fill", async () => {
+		const fresh = await seedKey("fresh-key", 60)
+		const rival = await seedKey("rival-key", 30 * 86400)
+		await db.pool.query(
+			"INSERT INTO requested_songs (video_id, song, artist) VALUES ('Xq3vB7nP0aO', 's', 'a')"
+		)
+		await db.pool.query(
+			"INSERT INTO lyrics_requests (video_id, requester_id, requester_type) VALUES ('Xq3vB7nP0aO', 'asker', 'extension')"
+		)
+		const synced = {
+			...submission("Xq3vB7nP0aO"),
+			lyrics: SYNCED_LRC,
+			format: "lrc" as const,
+			syncType: "linesync" as const,
+		}
+		const { id } = await submitLyrics(db.env, synced, fresh)
+		await age(fresh, holdSec + 60)
+
+		await submitLyrics(db.env, synced, rival)
+		await releaseFreshUploads(db.env)
+		expect(
+			(await db.pool.query("SELECT lyrics_id FROM request_fulfillments")).rows.map(
+				(r) => r.lyrics_id
+			)
+		).toEqual([id])
+	})
+
+	it("shows the owner their held variant and its videos", async () => {
+		const settled = await seedKey("settled-key", 30 * 86400)
+		const fresh = await seedKey("fresh-key", 60)
+		const { id: publicId } = await submitLyrics(db.env, submission("Xq3vB7nP0aP"), settled)
+		const { id } = await submitLyrics(db.env, submission("Xq3vB7nP0aP"), fresh)
+
+		expect((await findVariantsByVideoId(db.env, "Xq3vB7nP0aP", 10)).map((r) => r.id)).toEqual([
+			publicId,
+		])
+		const own = await findVariantsByVideoId(db.env, "Xq3vB7nP0aP", 10, fresh)
+		expect(own.find((r) => r.id === id)).toMatchObject({
+			hidden: false,
+			held_until: expect.any(Number),
+		})
+
+		seedSession(db, "owner-token", "fresh-key")
+		const videos = async (headers: Record<string, string>) =>
+			(
+				await videoLinkRoutes(db.env).handle(
+					new Request(`http://localhost/lyrics/${id}/videos`, { headers })
+				)
+			).json()
+		expect(await videos({})).toEqual({ success: true, data: { videos: [] } })
+		expect(await videos({ authorization: "Bearer owner-token" })).toEqual({
+			success: true,
+			data: { videos: [{ videoId: "Xq3vB7nP0aP", isPrimary: true }] },
+		})
 	})
 
 	it("refuses a new key's upload past the first-day limit, counting deleted ones", async () => {

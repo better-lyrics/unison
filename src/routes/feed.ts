@@ -1,6 +1,7 @@
 import { config } from "@/config"
 import { getGlobalFeed, getPersonalizedFeed } from "@/db/feed"
 import { parseFeedFilters } from "@/db/feed-filters"
+import { userIdByKeyId } from "@/db/users"
 import { getUserVotesForIds } from "@/db/votes"
 import { buildSealMarks, resolveActors } from "@/routes/marks"
 import type { Env, FeedItem, Mark, MarkActor } from "@/types"
@@ -39,11 +40,7 @@ export const feedRoutes = (env: Env) =>
 			const keyId = headers["x-key-id"]
 			if (!keyId) return { feedUserId: null as number | null }
 
-			const user = await env.DB.prepare("SELECT id FROM users WHERE key_id = ?")
-				.bind(keyId)
-				.first<{ id: number }>()
-
-			return { feedUserId: user?.id ?? null }
+			return { feedUserId: await userIdByKeyId(env, keyId) }
 		})
 		.get(
 			"/",

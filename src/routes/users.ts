@@ -8,7 +8,7 @@ import {
 	hasSubmissionForVideo,
 } from "@/db/profile"
 import { type ProfileSettingsChange, setProfileSettings } from "@/db/profile-settings"
-import { resolveKeyIdByHandle } from "@/db/users"
+import { resolveKeyIdByHandle, userIdByKeyId } from "@/db/users"
 import { resolveArtwork } from "@/services/artwork"
 import type { Env } from "@/types"
 import { eitherAuth } from "@/utils/either-auth"
@@ -104,13 +104,11 @@ export const userRoutes = (env: Env) =>
 		.get(
 			"/:keyId/stats",
 			async ({ params, env, status }) => {
-				const user = await env.DB.prepare("SELECT id FROM users WHERE key_id = ?")
-					.bind(params.keyId)
-					.first<{ id: number }>()
-				if (!user) {
+				const userId = await userIdByKeyId(env, params.keyId)
+				if (userId === null) {
 					return status(404, buildError(ErrorCode.NOT_FOUND))
 				}
-				const stats = await getFulfillmentStatsBySubmitter(env, user.id)
+				const stats = await getFulfillmentStatsBySubmitter(env, userId)
 				return { success: true, data: stats }
 			},
 			{ params: t.Object({ keyId: t.String({ pattern: "^[0-9a-fA-F]{64}$" }) }) }

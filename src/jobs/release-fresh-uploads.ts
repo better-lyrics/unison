@@ -1,24 +1,20 @@
-import { config } from "@/config"
 import { recordFulfillment } from "@/db/fulfillments"
 import { invalidateCacheForVideos } from "@/db/lyrics"
 import {
 	AUTO_HIDE_PREDICATE_JOINED,
 	NOW_EPOCH,
-	freshKeyEndedBetween,
 	freshKeyEndsAt,
+	recentlyReleased,
 } from "@/db/predicates"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
 
 const log = new Logger("cron")
 
-const { releaseLookbackSec } = config.freshKey
-
 const HELD_UPLOADS = `FROM lyrics l JOIN users u ON u.id = l.submitter_id
 	WHERE l.deleted_at IS NULL AND l.created_at < ${freshKeyEndsAt("u")}`
 
-const RECENTLY_RELEASED = `${HELD_UPLOADS}
-	AND ${freshKeyEndedBetween("u", `${NOW_EPOCH} - ${releaseLookbackSec}`, NOW_EPOCH)}`
+const RECENTLY_RELEASED = `${HELD_UPLOADS} AND ${recentlyReleased("l.", "u")}`
 
 async function recordReleasedFills(env: Env, scope: string, binds: unknown[]): Promise<number> {
 	const fillers = await env.DB.prepare(
@@ -31,12 +27,16 @@ async function recordReleasedFills(env: Env, scope: string, binds: unknown[]): P
 	let fulfilled = 0
 	for (const row of fillers.results) {
 		try {
-			const result = await recordFulfillment(env, {
-				videoId: row.video_id,
-				lyricsId: row.id,
-				submitterId: row.submitter_id,
-				submitterKeyId: row.key_id,
-			})
+			const result = await recordFulfillment(
+				env,
+				{
+					videoId: row.video_id,
+					lyricsId: row.id,
+					submitterId: row.submitter_id,
+					submitterKeyId: row.key_id,
+				},
+				{ released: true }
+			)
 			if (result.recorded) fulfilled++
 		} catch (err) {
 			log.error("released upload fulfillment failed", { lyricsId: row.id, error: String(err) })

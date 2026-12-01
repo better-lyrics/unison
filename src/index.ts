@@ -237,7 +237,7 @@ const app = new Elysia({ adapter: node() })
 	.use(
 		cron({
 			name: "fresh-upload-release",
-			pattern: "25 * * * *",
+			pattern: "*/5 * * * *",
 			timezone: "UTC",
 			async run() {
 				try {

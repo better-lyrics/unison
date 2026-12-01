@@ -93,6 +93,10 @@ export const freshKeyEndsAt = (user: string) => `(${user}.created_at + ${holdSec
 export const freshKeyEndedBetween = (user: string, from: string, to: string) =>
 	`(${user}.created_at > ${from} - ${holdSec} AND ${user}.created_at <= ${to} - ${holdSec})`
 
+export const recentlyReleased = (prefix: string, user: string) =>
+	`(${prefix}created_at < ${freshKeyEndsAt(user)}
+		AND ${freshKeyEndedBetween(user, `${NOW_EPOCH} - ${config.freshKey.releaseLookbackSec}`, NOW_EPOCH)})`
+
 const freshKeyPredicate = (user: string) =>
 	`(${user}.created_at > ${NOW_EPOCH} - ${holdSec} AND NOT ${freshKeyExempt(user)})`
 

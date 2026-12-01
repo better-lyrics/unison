@@ -186,19 +186,21 @@ export type ServedVariant = "primary" | "own" | "explore"
 export async function findByVideoId(
 	env: Env,
 	videoId: string,
-	keyId: string | null = null
+	keyId: string | null = null,
+	keyFresh = false
 ): Promise<LyricsRow | null> {
-	return (await findServedByVideoId(env, videoId, keyId))?.row ?? null
+	return (await findServedByVideoId(env, videoId, keyId, keyFresh))?.row ?? null
 }
 
 export async function findServedByVideoId(
 	env: Env,
 	videoId: string,
-	keyId: string | null = null
+	keyId: string | null = null,
+	keyFresh = false
 ): Promise<{ row: LyricsRow; variant: ServedVariant } | null> {
 	const primary = await getPrimary(env, videoId)
 	if (!primary) {
-		const own = keyId ? await findOwnVariant(env, videoId, keyId) : null
+		const own = keyId && keyFresh ? await findOwnVariant(env, videoId, keyId) : null
 		return own ? { row: own, variant: "own" } : null
 	}
 	const served = { row: primary, variant: "primary" as ServedVariant }
@@ -229,12 +231,14 @@ export async function findServedByVideoId(
 	return { row: arm, variant: "explore" }
 }
 
-const VARIANTS_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${BANNED_SUBMITTER_PREDICATE_JOINED} AND NOT ${heldBySubmitter("l.", "u")}`
+const VARIANTS_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${BANNED_SUBMITTER_PREDICATE_JOINED}
+	AND (NOT ${heldBySubmitter("l.", "u")} OR l.submitter_id = ?)`
 
 export async function findVariantsByVideoId(
 	env: Env,
 	videoId: string,
-	limit: number
+	limit: number,
+	viewerId: number | null = null
 ): Promise<LyricsRow[]> {
 	const results = await env.DB.prepare(
 		`
@@ -244,7 +248,7 @@ export async function findVariantsByVideoId(
 		LIMIT ?
 		`
 	)
-		.bind(videoId, videoId, limit)
+		.bind(videoId, videoId, viewerId, limit)
 		.all<LyricsRow>()
 
 	for (const row of results.results) {
@@ -262,7 +266,7 @@ export async function countVariantsByVideoId(env: Env, videoId: string): Promise
 		LEFT JOIN users u ON l.submitter_id = u.id
 		WHERE ${VARIANTS_FOR_VIDEO}`
 	)
-		.bind(videoId, videoId)
+		.bind(videoId, videoId, null)
 		.first<{ n: number | string }>()
 	return Number(row?.n ?? 0)
 }

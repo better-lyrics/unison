@@ -12,7 +12,7 @@ import {
 	softDeleteLyrics,
 	submitLyrics,
 } from "@/db/lyrics"
-import { userIdByKeyId } from "@/db/users"
+import { keyAccount } from "@/db/users"
 import { getUserVote, getUserVotesForIds } from "@/db/votes"
 import { Logger } from "@/infra/logger"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
@@ -65,18 +65,21 @@ export const lyricsRoutes = (env: Env) =>
 					lyricsUserId: null as number | null,
 					lyricsBearerUserId: null as number | null,
 					lyricsKeyId: null as string | null,
+					lyricsKeyFresh: false,
 				}
 			}
-			const userId = await userIdByKeyId(env, keyId)
+			const account = await keyAccount(env, keyId)
+			const userId = account?.id ?? null
 			return {
 				lyricsUserId: userId,
 				lyricsBearerUserId: bearerVerified ? userId : null,
 				lyricsKeyId: keyId,
+				lyricsKeyFresh: account?.freshUntil != null,
 			}
 		})
 		.get(
 			"/",
-			async ({ query, headers, env, lyricsUserId, lyricsKeyId, set, status }) => {
+			async ({ query, headers, env, lyricsUserId, lyricsKeyId, lyricsKeyFresh, set, status }) => {
 				// CORS sends `vary: *`, which Cloudflare never caches; the allowed origin still varies.
 				set.headers.vary = "Origin"
 				const withEtag = <T extends LyricsResponse>(data: T) => {
@@ -91,7 +94,7 @@ export const lyricsRoutes = (env: Env) =>
 					return { success: true, data }
 				}
 				if (query.v) {
-					const served = await findServedByVideoId(env, query.v, lyricsKeyId)
+					const served = await findServedByVideoId(env, query.v, lyricsKeyId, lyricsKeyFresh)
 					if (!served) {
 						return status(404, buildError(ErrorCode.NOT_FOUND))
 					}
@@ -235,7 +238,7 @@ export const lyricsRoutes = (env: Env) =>
 			async ({ params, query, env, lyricsBearerUserId, status }) => {
 				const parsed = query.limit ? Number(query.limit) : 10
 				const limit = Math.min(Math.max(1, Number.isNaN(parsed) ? 10 : parsed), 50)
-				const results = await findVariantsByVideoId(env, params.videoId, limit)
+				const results = await findVariantsByVideoId(env, params.videoId, limit, lyricsBearerUserId)
 				if (results.length === 0) {
 					return status(
 						404,

@@ -201,6 +201,17 @@ describe("findByVideoId", () => {
 		expect(cache.putCalls).toHaveLength(0)
 	})
 
+	it("regression: a keyed miss from a settled key runs only the primary query", async () => {
+		const db = createMockDB([null, null])
+		const env = createEnv(db, createMockCache())
+
+		expect(await findByVideoId(env, "missing", "k1")).toBeNull()
+		expect(db.calls).toHaveLength(1)
+
+		expect(await findByVideoId(env, "missing", "k1", true)).toBeNull()
+		expect(db.calls).toHaveLength(3)
+	})
+
 	it("issues a JOIN against users so submitter info is available", async () => {
 		const db = createMockDB([null])
 		const cache = createMockCache()
@@ -728,7 +739,7 @@ describe("findVariantsByVideoId", () => {
 
 		await findVariantsByVideoId(env, "vid", 7)
 
-		expect(db.calls[0].params).toEqual(["vid", "vid", 7])
+		expect(db.calls[0].params).toEqual(["vid", "vid", null, 7])
 	})
 })
 
@@ -1672,6 +1683,7 @@ describe("submitLyrics fulfillment integration", () => {
 			null,
 			null,
 			null,
+			null,
 			{ demand: 4, request_count: 2 },
 			{ id: 1 },
 			null,
@@ -1706,6 +1718,7 @@ describe("submitLyrics fulfillment integration", () => {
 			{ id: 557 },
 			null, // INSERT INTO lyrics_video_ids (primary link)
 			{ key_id: "k1" },
+			null,
 			null,
 			null,
 			{ "1": 1 },

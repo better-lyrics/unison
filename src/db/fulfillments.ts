@@ -2,6 +2,7 @@ import { awardRequestFilledXp } from "@/db/contribution-events"
 import {
 	AUTO_HIDE_PREDICATE_JOINED,
 	AUTO_HIDE_WITH_SUBMITTER,
+	recentlyReleased,
 	videoServesExpr,
 } from "@/db/predicates"
 import { windowCutoff } from "@/db/requests"
@@ -24,8 +25,36 @@ interface RecordFulfillmentParams {
 
 export async function recordFulfillment(
 	env: Env,
-	params: RecordFulfillmentParams
+	params: RecordFulfillmentParams,
+	opts: { released?: boolean } = {}
 ): Promise<RecordFulfillmentResult> {
+	const earlier = await env.DB.prepare(
+		`SELECT l.id, l.submitter_id, u.key_id FROM lyrics l
+		 JOIN users u ON u.id = l.submitter_id
+		 WHERE l.video_id = ? AND l.id < ? AND l.deleted_at IS NULL
+		   AND l.sync_type IN ('linesync', 'richsync')
+		   AND NOT ${AUTO_HIDE_WITH_SUBMITTER} AND ${recentlyReleased("l.", "u")}
+		   AND NOT EXISTS (SELECT 1 FROM request_fulfillments f WHERE f.lyrics_id = l.id)
+		 ORDER BY l.id LIMIT 1`
+	)
+		.bind(params.videoId, params.lyricsId)
+		.first<{ id: number; submitter_id: number; key_id: string }>()
+	if (earlier) {
+		await recordFulfillment(
+			env,
+			{
+				videoId: params.videoId,
+				lyricsId: earlier.id,
+				submitterId: earlier.submitter_id,
+				submitterKeyId: earlier.key_id,
+			},
+			{ released: true }
+		)
+	}
+	const later = opts.released
+		? "(l.id < ? OR EXISTS (SELECT 1 FROM request_fulfillments pf WHERE pf.lyrics_id = l.id))"
+		: "l.id != ?"
+
 	const result = await env.DB.transaction<RecordFulfillmentResult>(async (tx) => {
 		await advisoryXactLock(tx, `fulfillment:${params.videoId}`)
 
@@ -42,7 +71,7 @@ export async function recordFulfillment(
 				`SELECT 1 FROM lyrics l
 				 LEFT JOIN users u ON u.id = l.submitter_id
 				 WHERE ${videoServesExpr("l.")}
-				   AND l.id != ?
+				   AND ${later}
 				   AND l.sync_type IN ('linesync', 'richsync')
 				   AND l.deleted_at IS NULL
 				   AND NOT ${AUTO_HIDE_WITH_SUBMITTER}
