@@ -117,16 +117,14 @@ export function cohortNote(e: CohortEvidence): string {
 				`Every pair shares at least ${count(e.pairs.minShared, "lyric")} (overlap at least ${Math.round(e.pairs.minJaccard * 100)}%).`
 			)
 		}
-		lines.push("The council decides what happens to them.")
+		lines.push("The council decides.")
 		return lines.join(" ")
 	}
 	const acted = { ban: "Banned", hold: "Held" }[e.action]
 	if (e.keyCount > 0) {
 		lines.push(`${acted} ${count(e.keyCount, "key")} that ${verb} ${reach} within an hour.`)
 	} else {
-		lines.push(
-			`${count(e.heldCount, "key")} ${verb} ${reach} within an hour. The council decides what to do.`
-		)
+		lines.push(`${count(e.heldCount, "key")} ${verb} ${reach} within an hour. The council decides.`)
 	}
 	if (e.keyCreatedFrom !== null && e.keyCreatedTo !== null) {
 		lines.push(`The keys were created within ${span(e.keyCreatedTo - e.keyCreatedFrom)}.`)
@@ -141,7 +139,7 @@ export function cohortNote(e: CohortEvidence): string {
 		)
 	}
 	if (e.keyCount > 0 && e.heldCount > 0) {
-		lines.push(`${count(e.heldCount, "key")} more were left for the council.`)
+		lines.push(`${count(e.heldCount, "more key")} wait for the council.`)
 	}
 	return lines.join(" ")
 }

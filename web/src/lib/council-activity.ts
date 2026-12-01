@@ -33,7 +33,7 @@ export const EVENT_WORDS: Record<CouncilEventKind, EventWords> = {
   vote_strike_undo: { verb: "restored the votes for" },
   vote_cohort: { verb: "stopped coordinated votes on" },
   vote_clique: { verb: "found a voting clique around" },
-  vote_held_ban: { verb: "banned the held keys in the case about" },
+  vote_held_ban: { verb: "banned the held keys around" },
 }
 
 const STRIKE_KINDS: CouncilEventKind[] = ["vote_strike", "vote_cohort", "vote_clique"]
