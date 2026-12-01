@@ -139,7 +139,7 @@ export function cohortNote(e: CohortEvidence): string {
 		)
 	}
 	if (e.keyCount > 0 && e.heldCount > 0) {
-		lines.push(`${count(e.heldCount, "more key")} wait for the council.`)
+		lines.push(`${count(e.heldCount, "more key")} ${e.heldCount === 1 ? "waits" : "wait"} for the council.`)
 	}
 	return lines.join(" ")
 }
