@@ -537,12 +537,21 @@ export async function invalidateCache(env: Env, videoId: string): Promise<void> 
 	await invalidateCacheForVideos(env, [videoId])
 }
 
-export async function invalidateCacheForVideos(env: Env, videoIds: string[]): Promise<void> {
+export async function invalidateCacheForVideos(
+	env: Env,
+	videoIds: string[],
+	sink?: Set<string>
+): Promise<void> {
 	await Promise.all(videoIds.map((videoId) => env.CACHE.delete(`v:${videoId}`)))
-	notifyLyricsInvalidated(env, videoIds)
+	if (sink) for (const videoId of videoIds) sink.add(videoId)
+	else notifyLyricsInvalidated(env, videoIds)
 }
 
-export async function invalidateCacheForLyric(env: Env, lyricsId: number): Promise<void> {
+export async function invalidateCacheForLyric(
+	env: Env,
+	lyricsId: number,
+	sink?: Set<string>
+): Promise<void> {
 	const rows = await env.DB.prepare(
 		`SELECT video_id FROM lyrics_video_ids WHERE lyrics_id = ?
 		 UNION
@@ -552,11 +561,16 @@ export async function invalidateCacheForLyric(env: Env, lyricsId: number): Promi
 		.all<{ video_id: string }>()
 	await invalidateCacheForVideos(
 		env,
-		rows.results.map((r) => r.video_id)
+		rows.results.map((r) => r.video_id),
+		sink
 	)
 }
 
-export async function invalidateCacheForSubmitter(env: Env, keyId: string): Promise<void> {
+export async function invalidateCacheForSubmitter(
+	env: Env,
+	keyId: string,
+	sink?: Set<string>
+): Promise<void> {
 	const rows = await env.DB.prepare(
 		`SELECT l.video_id
 		FROM lyrics l
@@ -573,11 +587,16 @@ export async function invalidateCacheForSubmitter(env: Env, keyId: string): Prom
 		.all<{ video_id: string }>()
 	await invalidateCacheForVideos(
 		env,
-		rows.results.map((r) => r.video_id)
+		rows.results.map((r) => r.video_id),
+		sink
 	)
 }
 
-export async function invalidateCacheForEditor(env: Env, keyId: string): Promise<void> {
+export async function invalidateCacheForEditor(
+	env: Env,
+	keyId: string,
+	sink?: Set<string>
+): Promise<void> {
 	const edited = `SELECT r.lyrics_id FROM lyric_revisions r JOIN users u ON u.id = r.author_id
 		WHERE u.key_id = ? AND r.status IN ('live', 'past')`
 	const rows = await env.DB.prepare(
@@ -589,13 +608,18 @@ export async function invalidateCacheForEditor(env: Env, keyId: string): Promise
 		.all<{ video_id: string }>()
 	await invalidateCacheForVideos(
 		env,
-		rows.results.map((r) => r.video_id)
+		rows.results.map((r) => r.video_id),
+		sink
 	)
 }
 
-export async function invalidateCacheForAccount(env: Env, keyId: string): Promise<void> {
-	await invalidateCacheForSubmitter(env, keyId)
-	await invalidateCacheForEditor(env, keyId)
+export async function invalidateCacheForAccount(
+	env: Env,
+	keyId: string,
+	sink?: Set<string>
+): Promise<void> {
+	await invalidateCacheForSubmitter(env, keyId, sink)
+	await invalidateCacheForEditor(env, keyId, sink)
 }
 
 export async function invalidateCacheAfterDelete(env: Env, lyricsId: number): Promise<void> {

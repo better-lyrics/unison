@@ -33,6 +33,8 @@ import { auditThresholds } from "@/jobs/threshold-audit"
 import {
 	backfillRivalStrikes,
 	backfillVoteIntegrity,
+	runCliquePass,
+	runCohortDetector,
 	runVoteIntegrity,
 } from "@/jobs/vote-integrity"
 import { adminRoutes } from "@/routes/admin"
@@ -103,6 +105,35 @@ const app = new Elysia({ adapter: node() })
 				)
 				const result = await updateScores(env)
 				cronLog.info("score update complete", { updated: result.updated })
+			},
+		})
+	)
+	.use(
+		cron({
+			name: "vote-cohorts",
+			pattern: config.voteIntegrity.cohort.schedule,
+			timezone: "UTC",
+			async run() {
+				try {
+					await runCohortDetector(env)
+				} catch (err) {
+					cronLog.error("vote cohort detector failed", { error: (err as Error).message })
+				}
+			},
+		})
+	)
+	.use(
+		cron({
+			name: "vote-cliques",
+			pattern: config.voteIntegrity.clique.schedule,
+			timezone: "UTC",
+			async run() {
+				try {
+					const result = await runCliquePass(env)
+					cronLog.info("clique pass complete", result)
+				} catch (err) {
+					cronLog.error("clique pass failed", { error: (err as Error).message })
+				}
 			},
 		})
 	)

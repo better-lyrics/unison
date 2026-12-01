@@ -10,6 +10,8 @@ import { listBotFlags } from "@/db/council-flags"
 import { discordIdsByKeyIds } from "@/db/discordLinks"
 import { castFlagVote } from "@/db/flags"
 import { getUserByKeyId } from "@/db/users"
+import { listCohortAlerts } from "@/db/vote-cohorts"
+import { readVolumeAlert } from "@/jobs/vote-integrity"
 import type { Env } from "@/types"
 import { isAuthorizedBot } from "@/utils/bot-auth"
 import { parseCouncilNote } from "@/utils/council-input"
@@ -101,6 +103,19 @@ export const committeeBotRoutes = (env: Env) =>
 					})),
 				},
 			})
+		})
+		.get("/cohorts/bot", async ({ env, headers, status }) => {
+			if (!isAuthorizedBot(headers.authorization, env)) {
+				return status(401, buildError(ErrorCode.AUTH_REQUIRED))
+			}
+			const since = Math.floor(Date.now() / 1000) - config.voteIntegrity.cohort.alertHistorySec
+			return {
+				success: true,
+				data: {
+					cohorts: await listCohortAlerts(env, since),
+					volume: await readVolumeAlert(env),
+				},
+			}
 		})
 		.get("/flags/bot", async ({ env, headers, status }) => {
 			if (!isAuthorizedBot(headers.authorization, env)) {

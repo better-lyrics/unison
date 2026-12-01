@@ -1,6 +1,6 @@
 import { ME, NOW, OLA, councilEvent } from "@/test/council-fixtures"
 import { describe, expect, it } from "vitest"
-import { EVENT_WORDS, canUndo, groupByDay } from "./council-activity"
+import { EVENT_WORDS, canBanHeld, canUndo, groupByDay } from "./council-activity"
 
 const HOUR = 3600
 const DAY = 86400
@@ -107,6 +107,23 @@ describe("canUndo on a vote strike", () => {
 
   it("refuses an undo of the undo", () => {
     expect(canUndo(strike({ kind: "vote_strike_undo" }), ME.keyId, NOW, true)).toBe(false)
+  })
+
+  it("treats cohort and clique cases like strikes", () => {
+    for (const kind of ["vote_cohort", "vote_clique"] as const) {
+      expect(canUndo(strike({ kind }), ME.keyId, NOW, true)).toBe(true)
+      expect(canUndo(strike({ kind }), ME.keyId, NOW, false)).toBe(false)
+    }
+  })
+
+  it("offers the held-key ban only on an open clique or cohort case with held keys, to admins", () => {
+    expect(canBanHeld(strike({ kind: "vote_clique", heldCount: 3 }), true)).toBe(true)
+    expect(canBanHeld(strike({ kind: "vote_cohort", heldCount: 12 }), true)).toBe(true)
+    expect(canBanHeld(strike({ kind: "vote_cohort", heldCount: 0 }), true)).toBe(false)
+    expect(canBanHeld(strike({ kind: "vote_cohort" }), true)).toBe(false)
+    expect(canBanHeld(strike({ kind: "vote_clique", heldCount: 3 }), false)).toBe(false)
+    expect(canBanHeld(strike({ kind: "vote_clique", heldCount: 3, undone: true }), true)).toBe(false)
+    expect(canBanHeld(strike(), true)).toBe(false)
   })
 
   describe("edge cases", () => {

@@ -19,7 +19,7 @@ import {
 	wipeCouncilTables,
 } from "@/test/integration-harness"
 import type { LyricsSubmission } from "@/types"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 const BANNED_KEY = "banned-key"
 const OTHER_KEY = "other-key"
@@ -792,6 +792,29 @@ describeIntegration("shadowban (integration)", () => {
 			)
 
 			expect((await findByVideoId(db.env, "VID00000003"))?.id).toBe(anon.rows[0].id)
+		})
+
+		it("regression: a ban tells the Better Lyrics API about every touched video in one call", async () => {
+			const banned = await seedUser(BANNED_KEY)
+			const other = await seedUser(OTHER_KEY)
+			await submit(banned, { videoId: "VID00000009" })
+			const voted = ["VID00000010", "VID00000011", "VID00000012"]
+			for (const videoId of voted)
+				await castVote(db.env, await submit(other, { videoId }), banned, -1)
+			const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null))
+			db.env.BLYRICS_API_INVALIDATE = { url: "https://blyrics.invalid/invalidate", secret: "s" }
+			let calls: Parameters<typeof fetch>[] = []
+			try {
+				await setBanned(db.env, BANNED_KEY, true)
+				calls = [...fetchSpy.mock.calls]
+			} finally {
+				db.env.BLYRICS_API_INVALIDATE = null
+				fetchSpy.mockRestore()
+			}
+
+			expect(calls).toHaveLength(1)
+			const body = JSON.parse(String(calls[0][1]?.body)) as { videoIds: string[] }
+			expect(body.videoIds.sort()).toEqual(["VID00000009", ...voted])
 		})
 	})
 })

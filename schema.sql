@@ -927,3 +927,48 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_discord_queue ON notifications (created_at) WHERE discord_sent_at IS NULL;
+
+-- ---- vote cohorts ----
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'vote_strikes_kind_check'
+            AND pg_get_constraintdef(oid) LIKE '%clique%'
+    ) THEN
+        ALTER TABLE vote_strikes DROP CONSTRAINT IF EXISTS vote_strikes_kind_check;
+        ALTER TABLE vote_strikes ADD CONSTRAINT vote_strikes_kind_check
+            CHECK (kind IN ('ring', 'serial', 'both', 'rival', 'cohort', 'clique'));
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'council_events_kind_check'
+            AND pg_get_constraintdef(oid) LIKE '%vote_held_ban%'
+    ) THEN
+        ALTER TABLE council_events DROP CONSTRAINT IF EXISTS council_events_kind_check;
+        ALTER TABLE council_events ADD CONSTRAINT council_events_kind_check CHECK (kind IN (
+            'seal', 'unseal', 'reject', 'unreject', 'edit_approve', 'edit_reject',
+            'bookmark', 'release', 'member_add', 'member_remove',
+            'applicant_approve', 'applicant_reject',
+            'metadata_propose', 'metadata_approve', 'metadata_reject',
+            'flag_remove', 'flag_keep', 'vote_strike', 'vote_strike_undo',
+            'vote_case_hide', 'vote_case_keep',
+            'vote_cohort', 'vote_clique', 'vote_held_ban'));
+    END IF;
+END $$;
+
+ALTER TABLE vote_strikes ADD COLUMN IF NOT EXISTS evidence JSONB;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_cohort_id INTEGER REFERENCES vote_strikes(id);
+CREATE INDEX IF NOT EXISTS idx_users_ban_cohort ON users(ban_cohort_id) WHERE ban_cohort_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS vote_strike_holds (
+    strike_id INTEGER NOT NULL REFERENCES vote_strikes(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    PRIMARY KEY (strike_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_vote_strike_holds_user ON vote_strike_holds(user_id);
+ALTER TABLE vote_strike_holds ADD COLUMN IF NOT EXISTS acted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE vote_strike_holds ADD COLUMN IF NOT EXISTS released BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE vote_strike_holds ADD COLUMN IF NOT EXISTS acted_at INTEGER;
+ALTER TABLE vote_strike_holds ADD COLUMN IF NOT EXISTS released_at INTEGER;

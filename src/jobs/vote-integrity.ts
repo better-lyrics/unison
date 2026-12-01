@@ -1,3 +1,5 @@
+import { config } from "@/config"
+import { setBannedMany } from "@/db/bans"
 import { revokeConfidenceXpForLyrics } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
 import { lapseUnqualifiedCases } from "@/db/flags"
@@ -5,26 +7,58 @@ import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForSubmitter } from "@/db/lyrics"
 import { updateReputations } from "@/db/reputation"
 import {
+	type CliquePair,
+	type CohortKey,
+	cliqueCaseKeys,
+	cohortTargets,
+	findCliquePairs,
+	findCohortKeys,
+	freshKeyVotes,
+	keyTargetVotes,
+	openHolds,
+} from "@/db/vote-cohorts"
+import {
 	type UndoStrikeResult,
 	type UnsettledStrike,
+	addStrikeHolds,
+	claimHeldKeysForBan,
 	findRivalVoters,
 	findSuspectKeys,
 	hasAnyStrike,
 	hasRivalStrike,
+	leftoverCohortBans,
 	lyricsVotedByKeys,
 	markStrikeSettled,
+	recordCohortStrike,
 	recordRivalStrikes,
 	recordStrikes,
 	revokeStrikeXp,
 	staleLoyalLyrics,
 	undoStrike,
+	unfinishedCohortBans,
+	unfinishedCohortUnbans,
 	unsettledStrikes,
 	votersOn,
 } from "@/db/vote-strikes"
+import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
+import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { recalculateScore, settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
+import { sha256Hex } from "@/utils/hash"
+import { notify } from "@/utils/ntfy"
+import {
+	type CohortAction,
+	type CohortDirection,
+	type CohortEvidence,
+	cliqueGroups,
+	coTargetingKeys,
+	cohortNote,
+	creationClusters,
+	machinePaced,
+	median,
+} from "@/utils/vote-cohort"
 
 const log = new Logger("cron")
 
@@ -36,10 +70,33 @@ export async function backfillVoteIntegrity(
 	return runVoteIntegrity(env, now, { all: true })
 }
 
+export const VOTE_INTEGRITY_LOCK: [number, number] = [LOCK_NAMESPACE.voteIntegrity, 1]
+
+async function withVoteIntegrityLock<T>(
+	env: Env,
+	wait: boolean,
+	run: () => Promise<T>
+): Promise<T | null> {
+	return env.DB.transaction(async (tx) => {
+		if (wait) await advisoryXactLockIds(tx, ...VOTE_INTEGRITY_LOCK)
+		else if (!(await tryAdvisoryXactLock(tx, ...VOTE_INTEGRITY_LOCK))) return null
+		return run()
+	})
+}
+
 export async function runVoteIntegrity(
 	env: Env,
 	now = Math.floor(Date.now() / 1000),
 	opts: { all?: boolean } = {}
+): Promise<{ strikes: number; keys: number }> {
+	const result = await withVoteIntegrityLock(env, true, () => detectAndSettle(env, now, opts))
+	return result ?? { strikes: 0, keys: 0 }
+}
+
+async function detectAndSettle(
+	env: Env,
+	now: number,
+	opts: { all?: boolean }
 ): Promise<{ strikes: number; keys: number }> {
 	const bans = await settleBans(env).catch((err) => {
 		log.error("ban settlement failed", { error: String(err) })
@@ -59,6 +116,18 @@ export async function runVoteIntegrity(
 			return 0
 		})
 
+	const settled = await settlePendingStrikes(env, now)
+	const swept = await sweepLoyalLyrics(env)
+	const lapsed = recorded.length === 0 ? 0 : await lapseAfterDiscounts(env)
+	if (settled === 0 && swept === 0 && resynced === 0 && bans === 0 && lapsed === 0) return result
+
+	await evictFeedCaches(env)
+	await invalidateCuratorLeaderboardCache(env)
+	log.info("vote integrity", { ...result, settled, swept, resynced, bans, lapsed })
+	return result
+}
+
+async function settlePendingStrikes(env: Env, now: number): Promise<number> {
 	let settled = 0
 	for (const strike of await unsettledStrikes(env)) {
 		try {
@@ -68,14 +137,7 @@ export async function runVoteIntegrity(
 			log.error("vote strike settle failed", { strikeId: strike.id, error: String(err) })
 		}
 	}
-	const swept = await sweepLoyalLyrics(env)
-	const lapsed = recorded.length === 0 ? 0 : await lapseAfterDiscounts(env)
-	if (settled === 0 && swept === 0 && resynced === 0 && bans === 0 && lapsed === 0) return result
-
-	await evictFeedCaches(env)
-	await invalidateCuratorLeaderboardCache(env)
-	log.info("vote integrity", { ...result, settled, swept, resynced, bans, lapsed })
-	return result
+	return settled
 }
 
 async function lapseAfterDiscounts(env: Env): Promise<number> {
@@ -129,7 +191,12 @@ async function settleStrike(env: Env, strike: UnsettledStrike, now: number): Pro
 
 async function refreshVotedLyrics(env: Env, submitterId: number, keyIds: number[]): Promise<void> {
 	const lyricsIds = await lyricsVotedByKeys(env, keyIds)
-	for (const id of lyricsIds) await recalculateScore(env, id, { waitForLock: true })
+	const invalidated = new Set<string>()
+	try {
+		for (const id of lyricsIds) await recalculateScore(env, id, { waitForLock: true, invalidated })
+	} finally {
+		notifyLyricsInvalidated(env, [...invalidated])
+	}
 	const scope = new Set([submitterId, ...keyIds, ...(await votersOn(env, lyricsIds))])
 	await updateReputations(env, [...scope])
 }
@@ -141,7 +208,17 @@ export async function undoVoteStrike(
 	now = Math.floor(Date.now() / 1000)
 ): Promise<UndoStrikeResult> {
 	const undone = await undoStrike(env, strikeId, actorId, now)
+	if (undone.result === "already_undone") {
+		const leftover = await leftoverCohortBans(env, strikeId)
+		if (leftover.length === 0) return undone.result
+		await setBannedMany(env, leftover, false, { cohortBansOnly: true })
+		log.info("vote strike undo finished", { strikeId, actorId, keys: leftover.length })
+		return "undone"
+	}
 	if (undone.result !== "undone" || undone.submitterId === null) return undone.result
+
+	if (undone.bannedKeyIds.length > 0)
+		await setBannedMany(env, undone.bannedKeyIds, false, { cohortBansOnly: true })
 
 	await refreshVotedLyrics(env, undone.submitterId, undone.keyIds)
 	if (undone.repeatChanged && undone.submitterKeyId !== null) {
@@ -151,4 +228,424 @@ export async function undoVoteStrike(
 	await invalidateCuratorLeaderboardCache(env)
 	log.info("vote strike undone", { strikeId, actorId, keys: undone.keyIds.length })
 	return undone.result
+}
+
+export type HeldBanOutcome = "banned" | "not_found" | "already_undone" | "nothing_held"
+
+export async function banHeldVoters(
+	env: Env,
+	strikeId: number,
+	actorId: number
+): Promise<HeldBanOutcome> {
+	const claim = await claimHeldKeysForBan(env, strikeId, actorId)
+	if (claim.result !== "ban") return claim.result
+	await setBannedMany(env, claim.keyIds, true, { cohortId: strikeId })
+	log.info("held voters banned", { strikeId, actorId, keys: claim.keyIds.length })
+	return "banned"
+}
+
+export interface CohortRunAction {
+	strikeId: number
+	target: number
+	action: CohortAction
+	direction: CohortDirection
+	keys: number
+	held: number
+	note: string
+}
+
+export interface CohortRun {
+	skipped: boolean
+	dryRun: boolean
+	freshVotes: number
+	actions: CohortRunAction[]
+}
+
+const VOLUME_ALERT_KEY = "vote-integrity:volume-alert"
+const DRY_RUN_ALERT_KEY = "vote-integrity:dry-run-alert"
+
+export async function runCohortDetector(
+	env: Env,
+	now = Math.floor(Date.now() / 1000),
+	opts: { dryRun?: boolean } = {}
+): Promise<CohortRun> {
+	const dryRun = opts.dryRun ?? config.voteIntegrity.cohort.dryRun
+	const run = await withVoteIntegrityLock(env, false, () => detectCohorts(env, now, dryRun))
+	return run ?? { skipped: true, dryRun, freshVotes: 0, actions: [] }
+}
+
+async function detectCohorts(env: Env, now: number, dryRun: boolean): Promise<CohortRun> {
+	await finishCohortUnbans(env)
+	await finishCohortBans(env, dryRun)
+	if (!dryRun) await settleLeftoverBans(env)
+	const freshVotes = await alertOnVolume(env, now)
+	const actions: CohortRunAction[] = []
+	for (const group of await planCohorts(env, await findCohortKeys(env, now), now)) {
+		try {
+			const action = dryRun
+				? await previewCohort(env, group, now)
+				: await actOnCohort(env, group, now)
+			if (action) actions.push(action)
+		} catch (err) {
+			log.error("cohort action failed", { direction: group.direction, error: String(err) })
+		}
+	}
+	const acted = actions.filter((a) => a.action !== "hold")
+	if (dryRun) {
+		if (acted.length > 0) await alertDryRun(env, acted)
+		return { skipped: false, dryRun, freshVotes, actions }
+	}
+	if (actions.length > 0) {
+		await settlePendingStrikes(env, now)
+		await evictFeedCaches(env)
+		await invalidateCuratorLeaderboardCache(env)
+		log.warn("vote cohorts acted", { actions: actions.length, freshVotes })
+	}
+	await pageCohortActions(env, acted)
+	return { skipped: false, dryRun, freshVotes, actions }
+}
+
+async function pageCohortActions(env: Env, acted: CohortRunAction[]): Promise<void> {
+	const fresh: CohortRunAction[] = []
+	for (const action of acted) {
+		const key = `vote-integrity:cohort-alert:${action.target}`
+		if ((await env.CACHE.get(key)) !== null) continue
+		await env.CACHE.put(key, "1", {
+			expirationTtl: config.voteIntegrity.cohort.volumeAlert.quietSec,
+		})
+		fresh.push(action)
+	}
+	if (fresh.length === 0) return
+	await notify(fresh.map((a) => a.note).join("\n\n"), { title: "Unison vote cohort" })
+}
+
+async function alertDryRun(env: Env, actions: CohortRunAction[]): Promise<void> {
+	log.warn("vote cohort dry run", {
+		actions: actions.map((a) => ({ action: a.action, direction: a.direction, keys: a.keys })),
+	})
+	if ((await env.CACHE.get(DRY_RUN_ALERT_KEY)) !== null) return
+	await env.CACHE.put(DRY_RUN_ALERT_KEY, "1", {
+		expirationTtl: config.voteIntegrity.cohort.volumeAlert.quietSec,
+	})
+	await notify(actions.map((a) => `Would have: ${a.note}`).join("\n\n"), {
+		title: "Unison vote cohort (dry run)",
+	})
+}
+
+async function finishCohortUnbans(env: Env): Promise<void> {
+	try {
+		const keys = await unfinishedCohortUnbans(env)
+		if (keys.length === 0) return
+		await setBannedMany(env, keys, false, { cohortBansOnly: true })
+		log.warn("cohort undo finished", { keys: keys.length })
+	} catch (err) {
+		log.error("cohort undo retry failed", { error: String(err) })
+	}
+}
+
+async function finishCohortBans(env: Env, dryRun: boolean): Promise<void> {
+	for (const { strikeId, keyIds } of await unfinishedCohortBans(env, { claimedOnly: dryRun })) {
+		try {
+			await setBannedMany(env, keyIds, true, { cohortId: strikeId })
+			log.warn("cohort ban finished", { strikeId, keys: keyIds.length })
+		} catch (err) {
+			log.error("cohort ban retry failed", { strikeId, error: String(err) })
+		}
+	}
+}
+
+async function settleLeftoverBans(env: Env): Promise<void> {
+	const invalidated = new Set<string>()
+	try {
+		await settleBans(env, undefined, invalidated)
+	} catch (err) {
+		log.error("ban settlement failed", { error: String(err) })
+	} finally {
+		notifyLyricsInvalidated(env, [...invalidated])
+	}
+}
+
+async function alertOnVolume(env: Env, now: number): Promise<number> {
+	const { freshVotesPerHour: threshold, quietSec } = config.voteIntegrity.cohort.volumeAlert
+	const votes = await freshKeyVotes(env, now)
+	if (votes < threshold || (await env.CACHE.get(VOLUME_ALERT_KEY)) !== null) return votes
+	await env.CACHE.put(VOLUME_ALERT_KEY, JSON.stringify({ at: now, votes, threshold }), {
+		expirationTtl: quietSec,
+	})
+	log.warn("fresh key vote volume", { votes, threshold })
+	await notify(
+		`Keys under a day old cast ${votes} votes in the last hour (alert level ${threshold}).`,
+		{ title: "Unison vote volume" }
+	)
+	return votes
+}
+
+export async function readVolumeAlert(
+	env: Env
+): Promise<{ at: number; votes: number; threshold: number } | null> {
+	const raw = await env.CACHE.get(VOLUME_ALERT_KEY)
+	return raw === null ? null : JSON.parse(raw)
+}
+
+interface CohortPlan {
+	direction: CohortDirection
+	action: CohortAction
+	keys: CohortKey[]
+}
+
+async function planCohorts(env: Env, keys: CohortKey[], now: number): Promise<CohortPlan[]> {
+	const { creationClusterSec, banClusterSec, banMinKeys, minKeys } = config.voteIntegrity.cohort
+	const plans: CohortPlan[] = []
+	for (const direction of ["down", "up"] as const) {
+		const candidates = keys.filter((k) => k.direction === direction)
+		const eligible = candidates.filter((k) => !k.exempt && machinePaced(k.medianGapSec))
+		const banned = new Set<number>()
+		for (const cluster of creationClusters(eligible, banClusterSec, banMinKeys)) {
+			const shared = await sharingKeys(env, cluster, direction, now)
+			const passing = cluster.filter((k) => shared.has(k.userId))
+			for (const ban of creationClusters(passing, banClusterSec, banMinKeys)) {
+				plans.push({ direction, action: "ban", keys: ban })
+				for (const k of ban) banned.add(k.userId)
+			}
+		}
+		const rest = candidates.filter((k) => !banned.has(k.userId))
+		for (const cluster of creationClusters(rest, creationClusterSec, minKeys)) {
+			const shared = await sharingKeys(env, cluster, direction, now)
+			const passing = cluster.filter((k) => shared.has(k.userId))
+			for (const hold of creationClusters(passing, creationClusterSec, minKeys)) {
+				plans.push({ direction, action: "hold", keys: hold })
+			}
+		}
+	}
+	return plans
+}
+
+async function sharingKeys(
+	env: Env,
+	cluster: CohortKey[],
+	direction: CohortDirection,
+	now: number
+): Promise<Set<number>> {
+	const { windowSec, coTargetShare, banTargetShare, freshSubmitterSec } =
+		config.voteIntegrity.cohort
+	const rows = await keyTargetVotes(
+		env,
+		cluster.map((k) => k.userId),
+		{
+			since: now - windowSec,
+			until: now,
+			vote: direction === "up" ? 1 : -1,
+			freshSubmitterSince: now - freshSubmitterSec,
+		}
+	)
+	return coTargetingKeys(rows, cluster.length, coTargetShare, banTargetShare)
+}
+
+async function evidenceFor(env: Env, plan: CohortPlan, now: number): Promise<CohortEvidence> {
+	const { windowSec } = config.voteIntegrity.cohort
+	const created = plan.keys.map((k) => k.createdAt)
+	const targets = await cohortTargets(
+		env,
+		plan.keys.map((k) => k.userId),
+		{ since: now - windowSec, until: now, vote: plan.direction === "up" ? 1 : -1 }
+	)
+	const totalVotes = plan.keys.reduce((sum, k) => sum + k.votes, 0)
+	const acted = plan.action === "ban" ? plan.keys.length : 0
+	return {
+		action: plan.action,
+		direction: plan.direction,
+		windowStart: now - windowSec,
+		windowEnd: now,
+		keyCount: acted,
+		heldCount: plan.keys.length - acted,
+		keyCreatedFrom: Math.min(...created),
+		keyCreatedTo: Math.max(...created),
+		votesPerKey: {
+			median: median(plan.keys.map((k) => k.directionVotes)),
+			max: Math.max(...plan.keys.map((k) => k.directionVotes)),
+		},
+		medianGapSec: median(
+			plan.keys.flatMap((k) => (k.medianGapSec === null ? [] : [k.medianGapSec]))
+		),
+		directionShare:
+			totalVotes === 0
+				? null
+				: plan.keys.reduce((sum, k) => sum + k.directionVotes, 0) / totalVotes,
+		...targets,
+	}
+}
+
+const evidenceTarget = (evidence: CohortEvidence, plan: CohortPlan): number =>
+	evidence.curators[0]?.userId ?? plan.keys[0].userId
+
+async function actOnCohort(
+	env: Env,
+	plan: CohortPlan,
+	now: number
+): Promise<CohortRunAction | null> {
+	if (plan.action === "hold") return holdCohort(env, plan, now)
+	const evidence = await evidenceFor(env, plan, now)
+	const strikeId = await recordCohortStrike(env, {
+		kind: "cohort",
+		submitterId: evidenceTarget(evidence, plan),
+		keyCount: plan.keys.length,
+		voteCount: plan.keys.reduce((sum, k) => sum + k.directionVotes, 0),
+		heldIds: [],
+		actedIds: plan.keys.map((k) => k.userId),
+		evidence,
+		now,
+	})
+	await setBannedMany(
+		env,
+		plan.keys.map((k) => k.keyId),
+		true,
+		{ cohortId: strikeId }
+	)
+	return runAction(strikeId, plan, evidence)
+}
+
+async function holdCohort(
+	env: Env,
+	plan: CohortPlan,
+	now: number
+): Promise<CohortRunAction | null> {
+	const evidence = await evidenceFor(env, plan, now)
+	const held = await openHolds(
+		env,
+		plan.keys.map((k) => k.userId),
+		evidenceTarget(evidence, plan)
+	)
+	const fresh = plan.keys.filter((k) => !held.has(k.userId))
+	if (fresh.length === 0) return null
+	const existing = Math.max(0, ...held.values())
+	if (existing > 0) {
+		await addStrikeHolds(
+			env,
+			existing,
+			fresh.map((k) => k.userId),
+			now
+		)
+		return null
+	}
+	const strikeId = await recordCohortStrike(env, {
+		kind: "cohort",
+		submitterId: evidenceTarget(evidence, plan),
+		keyCount: 0,
+		voteCount: 0,
+		heldIds: plan.keys.map((k) => k.userId),
+		actedIds: [],
+		evidence,
+		now,
+	})
+	return runAction(strikeId, plan, evidence)
+}
+
+async function previewCohort(env: Env, plan: CohortPlan, now: number): Promise<CohortRunAction> {
+	const evidence = await evidenceFor(env, plan, now)
+	return runAction(0, plan, evidence)
+}
+
+const runAction = (
+	strikeId: number,
+	plan: CohortPlan,
+	evidence: CohortEvidence
+): CohortRunAction => ({
+	strikeId,
+	target: evidenceTarget(evidence, plan),
+	action: plan.action,
+	direction: plan.direction,
+	keys: evidence.keyCount,
+	held: evidence.heldCount,
+	note: cohortNote(evidence),
+})
+
+export async function runCliquePass(
+	env: Env,
+	now = Math.floor(Date.now() / 1000),
+	opts: { dryRun?: boolean } = {}
+): Promise<{ cases: number; keys: number }> {
+	const dryRun = opts.dryRun ?? config.voteIntegrity.cohort.dryRun
+	const found = await findCliquePairs(env, now)
+	const result = await withVoteIntegrityLock(env, true, () =>
+		recordCliques(env, now, found, dryRun)
+	)
+	return result ?? { cases: 0, keys: 0 }
+}
+
+async function firstDryRunSighting(env: Env, group: number[]): Promise<boolean> {
+	const key = `vote-integrity:clique-alert:${sha256Hex(group.join(","))}`
+	if ((await env.CACHE.get(key)) !== null) return false
+	await env.CACHE.put(key, "1", { expirationTtl: config.voteIntegrity.clique.dryRunQuietSec })
+	return true
+}
+
+async function recordCliques(
+	env: Env,
+	now: number,
+	found: CliquePair[],
+	dryRun: boolean
+): Promise<{ cases: number; keys: number }> {
+	const { windowSec, minKeys } = config.voteIntegrity.clique
+	const known = await cliqueCaseKeys(env)
+	const pairs = found.filter((p) => !known.has(p.a) && !known.has(p.b))
+	const groups = cliqueGroups(
+		pairs.map((p) => [p.a, p.b]),
+		minKeys
+	)
+	const notes: string[] = []
+	let keys = 0
+	for (const group of groups) {
+		try {
+			const members = new Set(group)
+			const inside = pairs.filter((p) => members.has(p.a) && members.has(p.b))
+			const targets = await cohortTargets(env, group, {
+				since: now - windowSec,
+				until: now,
+				vote: null,
+				minKeysPerLyric: 2,
+			})
+			const evidence: CohortEvidence = {
+				action: "clique",
+				direction: null,
+				windowStart: now - windowSec,
+				windowEnd: now,
+				keyCount: group.length,
+				heldCount: group.length,
+				keyCreatedFrom: null,
+				keyCreatedTo: null,
+				votesPerKey: { median: null, max: 0 },
+				medianGapSec: null,
+				directionShare: null,
+				...targets,
+				pairs: {
+					count: inside.length,
+					minShared: inside.reduce((m, p) => Math.min(m, p.shared), Number.POSITIVE_INFINITY),
+					minJaccard: inside.reduce((m, p) => Math.min(m, p.jaccard), Number.POSITIVE_INFINITY),
+				},
+			}
+			if (!dryRun) {
+				await recordCohortStrike(env, {
+					kind: "clique",
+					submitterId: targets.curators[0]?.userId ?? group[0],
+					keyCount: 0,
+					voteCount: inside.reduce((sum, p) => sum + p.shared, 0),
+					heldIds: group,
+					actedIds: [],
+					evidence,
+					now,
+				})
+			}
+			if (!dryRun || (await firstDryRunSighting(env, group))) notes.push(cohortNote(evidence))
+			keys += group.length
+		} catch (err) {
+			log.error("clique case failed", { keys: group.length, error: String(err) })
+		}
+	}
+	if (notes.length > 0) {
+		log.warn("vote cliques found", { cases: notes.length, keys, dryRun })
+		await notify(notes.join("\n\n"), {
+			title: dryRun ? "Unison vote clique (dry run)" : "Unison vote clique",
+		})
+	}
+	return { cases: notes.length, keys }
 }

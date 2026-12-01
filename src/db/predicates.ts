@@ -1,4 +1,4 @@
-import { config } from "@/config"
+import { COMMUNITY_KEY_ID, config } from "@/config"
 
 export const NOW_EPOCH = "EXTRACT(EPOCH FROM NOW())::INTEGER"
 
@@ -214,3 +214,7 @@ export const PROVEN_EXPR_JOINED = `(
 
 export const inConsensus = (prefix = "") =>
 	`(ABS(${prefix}effective_score) > 0.5 AND ${prefix}vote_count >= ${config.reputation.minVotesForConfidence})`
+
+export const CLAIMABLE_HOLD = `u.banned_at IS NULL AND u.standing_at IS NULL
+	AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)
+	AND u.key_id <> '${COMMUNITY_KEY_ID}' AND u.id NOT IN (SELECT user_id FROM committee_members)`

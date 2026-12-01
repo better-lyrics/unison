@@ -31,6 +31,18 @@ export const EVENT_WORDS: Record<CouncilEventKind, EventWords> = {
   applicant_reject: { verb: "turned down applicant" },
   vote_strike: { verb: "discounted fake votes for", tone: "reject" },
   vote_strike_undo: { verb: "restored the votes for" },
+  vote_cohort: { verb: "stopped coordinated votes on" },
+  vote_clique: { verb: "found a voting clique around" },
+  vote_held_ban: { verb: "banned the held keys around" },
+}
+
+const STRIKE_KINDS: CouncilEventKind[] = ["vote_strike", "vote_cohort", "vote_clique"]
+
+export const isStrikeEvent = (event: CouncilEvent): boolean => STRIKE_KINDS.includes(event.kind)
+
+export function canBanHeld(event: CouncilEvent, isAdmin: boolean): boolean {
+  const caseKind = event.kind === "vote_clique" || event.kind === "vote_cohort"
+  return isAdmin && caseKind && (event.heldCount ?? 0) > 0 && !event.undone && event.active && event.refId !== null
 }
 
 const DAY_MS = 86_400_000
@@ -58,7 +70,7 @@ export function groupByDay(events: CouncilEvent[], now: number): { label: string
 }
 
 export function canUndo(event: CouncilEvent, meKeyId: string, now: number, isAdmin = false): boolean {
-  if (event.kind === "vote_strike") return isAdmin && !event.undone && event.active && event.refId !== null
+  if (isStrikeEvent(event)) return isAdmin && !event.undone && event.active && event.refId !== null
   return (
     (event.kind === "seal" || event.kind === "reject") &&
     event.actor?.keyId === meKeyId &&

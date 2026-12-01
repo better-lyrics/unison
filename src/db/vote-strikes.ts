@@ -6,14 +6,21 @@ import {
 } from "@/db/contribution-events"
 import { recordCouncilEvent } from "@/db/council-events"
 import {
+	CLAIMABLE_HOLD,
 	COUNTED_VOTER_PREDICATE,
 	LOYAL_ONLY_EXPR_JOINED,
+	NOW_EPOCH,
 	RIVAL_DOWNVOTE_EXPR,
 } from "@/db/predicates"
+import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
+import { type CohortEvidence, cohortNote } from "@/utils/vote-cohort"
 
 const log = new Logger("db")
+
+const CLEARED_UNTIL = `SELECT user_id, MAX(COALESCE(released_at, acted_at)) AS until
+	FROM vote_strike_holds WHERE acted OR released GROUP BY user_id`
 
 export interface SuspectKey {
 	userId: number
@@ -38,19 +45,25 @@ export async function findSuspectKeys(
 		WITH active AS (
 			SELECT DISTINCT user_id FROM votes WHERE vote = 1 AND created_at >= ?::int
 		),
-		counted AS (
-			SELECT v.user_id, l.submitter_id AS sid, v.created_at
+		all_votes AS (
+			SELECT v.user_id, l.submitter_id AS sid, v.created_at,
+				v.created_at <= COALESCE(cl.until, -1) AS cleared
 			FROM active a
 			JOIN votes v ON v.user_id = a.user_id
 			JOIN lyrics l ON l.id = v.lyrics_id
 			JOIN users u ON u.id = v.user_id
 			JOIN users s ON s.id = l.submitter_id
+			LEFT JOIN (${CLEARED_UNTIL}) cl ON cl.user_id = v.user_id
 			WHERE v.is_self_vote = 0 AND v.vote = 1 AND u.banned_at IS NULL AND s.key_id <> ?
 		),
+		counted AS (
+			SELECT user_id, sid, created_at FROM all_votes WHERE NOT cleared
+		),
 		per_key AS (
-			SELECT user_id, COUNT(*) AS total, MIN(created_at) AS first_vote,
-				MAX(created_at) >= ?::int AS candidate
-			FROM counted GROUP BY user_id
+			SELECT user_id, COUNT(*) FILTER (WHERE NOT cleared) AS total, MIN(created_at) AS first_vote,
+				MAX(created_at) FILTER (WHERE NOT cleared) >= ?::int AS candidate
+			FROM all_votes GROUP BY user_id
+			HAVING COUNT(*) FILTER (WHERE NOT cleared) > 0
 		),
 		devoted AS (
 			SELECT c.user_id, c.sid, COUNT(*) AS n, MIN(c.created_at) AS first_on_sid,
@@ -165,7 +178,9 @@ export async function findRivalVoters(
 			JOIN votes v ON v.user_id = c.user_id AND v.is_self_vote = 0
 			JOIN users u ON u.id = v.user_id
 			LEFT JOIN marks m ON m.submitter_id = v.user_id
+			LEFT JOIN (${CLEARED_UNTIL}) cl ON cl.user_id = v.user_id
 			WHERE u.banned_at IS NULL AND u.key_id <> ? AND v.created_at > COALESCE(m.at, -1)
+				AND v.created_at > COALESCE(cl.until, -1)
 		),
 		tallies AS (
 			SELECT user_id, COUNT(*) AS cast_count,
@@ -217,7 +232,7 @@ export async function recordRivalStrikes(
 	return recorded
 }
 
-type StrikeKind = "ring" | "serial" | "both" | "rival"
+type StrikeKind = "ring" | "serial" | "both" | "rival" | "cohort" | "clique"
 
 export interface RecordedStrike {
 	strikeId: number
@@ -271,19 +286,25 @@ interface StrikeWrite {
 	now: number
 }
 
+const MERGE_CLASS = "CASE WHEN kind IN ('rival', 'cohort', 'clique') THEN kind ELSE 'ring' END"
+const COUNTS_TOWARD_REPEAT = "kind NOT IN ('cohort', 'clique')"
+
 type WrittenStrike = Omit<RecordedStrike, "submitterId" | "keyIds">
 
 async function writeStrike(txEnv: Env, w: StrikeWrite): Promise<WrittenStrike> {
 	const tx = txEnv.DB
-	const rival = w.kind === "rival"
 	const mergeable = await tx
 		.prepare(
 			`SELECT id, kind, repeat FROM vote_strikes
-			WHERE submitter_id = ? AND undone_at IS NULL AND NOT backfill AND (kind = 'rival') = ?
+			WHERE submitter_id = ? AND undone_at IS NULL AND NOT backfill AND ${MERGE_CLASS} = ?
 				AND detected_at >= ?::int
 			ORDER BY detected_at DESC, id DESC LIMIT 1`
 		)
-		.bind(w.submitterId, rival, w.now - config.voteIntegrity.mergeWindowSec)
+		.bind(
+			w.submitterId,
+			w.kind === "rival" ? "rival" : "ring",
+			w.now - config.voteIntegrity.mergeWindowSec
+		)
 		.first<{ id: number; kind: StrikeKind; repeat: boolean }>()
 	if (mergeable) {
 		await tx
@@ -305,7 +326,8 @@ async function writeStrike(txEnv: Env, w: StrikeWrite): Promise<WrittenStrike> {
 
 	const earlier = await tx
 		.prepare(
-			"SELECT 1 FROM vote_strikes WHERE submitter_id = ? AND undone_at IS NULL AND NOT backfill LIMIT 1"
+			`SELECT 1 FROM vote_strikes
+			WHERE submitter_id = ? AND undone_at IS NULL AND NOT backfill AND ${COUNTS_TOWARD_REPEAT} LIMIT 1`
 		)
 		.bind(w.submitterId)
 		.first()
@@ -467,6 +489,7 @@ export type UndoStrikeResult = "undone" | "not_found" | "already_undone"
 export interface UndoneStrike {
 	result: UndoStrikeResult
 	keyIds: number[]
+	bannedKeyIds: string[]
 	submitterId: number | null
 	submitterKeyId: string | null
 	repeatChanged: boolean
@@ -481,6 +504,7 @@ export async function undoStrike(
 	const unchanged = (result: UndoStrikeResult): UndoneStrike => ({
 		result,
 		keyIds: [],
+		bannedKeyIds: [],
 		submitterId: null,
 		submitterKeyId: null,
 		repeatChanged: false,
@@ -505,6 +529,19 @@ export async function undoStrike(
 			.prepare("UPDATE vote_strikes SET undone_at = ?, undone_by = ? WHERE id = ?")
 			.bind(now, actorId, strikeId)
 			.run()
+		const banned = await tx
+			.prepare(
+				`SELECT key_id FROM users WHERE ban_cohort_id = ? AND banned_at IS NOT NULL
+				ORDER BY id FOR NO KEY UPDATE`
+			)
+			.bind(strikeId)
+			.all<{ key_id: string }>()
+		await tx
+			.prepare(
+				"UPDATE vote_strike_holds SET released = TRUE, released_at = COALESCE(released_at, ?) WHERE strike_id = ?"
+			)
+			.bind(now, strikeId)
+			.run()
 		const keys = await tx
 			.prepare("UPDATE users SET votes_discounted_at = NULL WHERE vote_strike_id = ? RETURNING id")
 			.bind(strikeId)
@@ -524,6 +561,7 @@ export async function undoStrike(
 		return {
 			result: "undone",
 			keyIds: keys.results.map((k) => k.id).sort((a, b) => a - b),
+			bannedKeyIds: banned.results.map((k) => k.key_id),
 			submitterId: submitter.id,
 			submitterKeyId: submitter.key_id,
 			repeatChanged: strike.repeat || lifted > 0,
@@ -538,12 +576,13 @@ async function liftLaterRepeats(
 	undoneAt: number
 ): Promise<number> {
 	const live = await txEnv.DB.prepare(
-		`SELECT id, detected_at, repeat, backfill FROM vote_strikes
+		`SELECT id, detected_at, repeat, (NOT backfill AND ${COUNTS_TOWARD_REPEAT}) AS counts
+		FROM vote_strikes
 		WHERE submitter_id = ? AND undone_at IS NULL
 		ORDER BY detected_at, id FOR UPDATE`
 	)
 		.bind(submitterId)
-		.all<{ id: number; detected_at: number; repeat: boolean; backfill: boolean }>()
+		.all<{ id: number; detected_at: number; repeat: boolean; counts: boolean }>()
 	let earlierLive = false
 	let lifted = 0
 	for (const s of live.results) {
@@ -553,7 +592,7 @@ async function liftLaterRepeats(
 			await revokeStrikePenaltyXp(txEnv, s.id)
 			lifted++
 		}
-		if (!s.backfill) earlierLive = true
+		if (s.counts) earlierLive = true
 	}
 	return lifted
 }
@@ -624,7 +663,11 @@ export function strikeNote(s: StrikeSummary): string {
 }
 
 export async function hasAnyStrike(env: Env): Promise<boolean> {
-	return (await env.DB.prepare("SELECT 1 FROM vote_strikes LIMIT 1").first()) !== null
+	return (
+		(await env.DB.prepare(
+			`SELECT 1 FROM vote_strikes WHERE ${COUNTS_TOWARD_REPEAT} LIMIT 1`
+		).first()) !== null
+	)
 }
 
 export async function hasRivalStrike(env: Env): Promise<boolean> {
@@ -632,4 +675,230 @@ export async function hasRivalStrike(env: Env): Promise<boolean> {
 		(await env.DB.prepare("SELECT 1 FROM vote_strikes WHERE kind = 'rival' LIMIT 1").first()) !==
 		null
 	)
+}
+
+async function recordStrikeKeys(
+	tx: D1Compat,
+	strikeId: number,
+	userIds: number[],
+	acted: boolean
+): Promise<void> {
+	if (userIds.length === 0) return
+	await tx
+		.prepare(
+			`INSERT INTO vote_strike_holds (strike_id, user_id, acted, acted_at)
+			SELECT ?, unnest(?::int[]), ?, CASE WHEN ? THEN ${NOW_EPOCH} END ON CONFLICT DO NOTHING`
+		)
+		.bind(strikeId, userIds, acted, acted)
+		.run()
+}
+
+export interface CohortStrikeWrite {
+	kind: "cohort" | "clique"
+	submitterId: number
+	keyCount: number
+	voteCount: number
+	heldIds: number[]
+	actedIds: number[]
+	evidence: CohortEvidence
+	now: number
+}
+
+export async function recordCohortStrike(env: Env, w: CohortStrikeWrite): Promise<number> {
+	return env.DB.transaction(async (tx) => {
+		const inserted = await tx
+			.prepare(
+				`INSERT INTO vote_strikes (submitter_id, kind, detected_at, key_count, vote_count, repeat, backfill,
+					evidence_until, evidence, settled_at)
+				VALUES (?, ?, ?, ?, ?, FALSE, FALSE, ?::int, jsonb_build_array(?::jsonb), ?) RETURNING id`
+			)
+			.bind(
+				w.submitterId,
+				w.kind,
+				w.now,
+				w.keyCount,
+				w.voteCount,
+				w.evidence.windowEnd,
+				JSON.stringify(w.evidence),
+				w.now
+			)
+			.first<{ id: number }>()
+		if (!inserted) throw new Error(`cohort strike insert returned no row for ${w.submitterId}`)
+		await recordStrikeKeys(tx, inserted.id, w.heldIds, false)
+		await recordStrikeKeys(tx, inserted.id, w.actedIds, true)
+		await recordCouncilEvent(tx, {
+			actorId: null,
+			kind: w.kind === "clique" ? "vote_clique" : "vote_cohort",
+			source: "system",
+			subjectUserId: w.submitterId,
+			refId: inserted.id,
+			note: cohortNote(w.evidence),
+			at: w.now,
+		})
+		return inserted.id
+	})
+}
+
+export type HeldBanResult =
+	| { result: "ban"; keyIds: string[] }
+	| { result: "not_found" | "already_undone" | "nothing_held" }
+
+export async function claimHeldKeysForBan(
+	env: Env,
+	strikeId: number,
+	actorId: number,
+	now = Math.floor(Date.now() / 1000)
+): Promise<HeldBanResult> {
+	return env.DB.transaction(async (tx) => {
+		await lockStrikeSubmitter(tx, strikeId)
+		const strike = await tx
+			.prepare("SELECT submitter_id, undone_at FROM vote_strikes WHERE id = ? FOR UPDATE")
+			.bind(strikeId)
+			.first<{ submitter_id: number; undone_at: number | null }>()
+		if (!strike) return { result: "not_found" }
+		if (strike.undone_at !== null) return { result: "already_undone" }
+		const held = await tx
+			.prepare(
+				`SELECT u.key_id FROM vote_strike_holds h
+				JOIN users u ON u.id = h.user_id
+				WHERE h.strike_id = ? AND ${CLAIMABLE_HOLD}
+				ORDER BY u.id`
+			)
+			.bind(strikeId)
+			.all<{ key_id: string }>()
+		if (held.results.length === 0) return { result: "nothing_held" }
+		await tx
+			.prepare(
+				`UPDATE vote_strike_holds h SET acted = TRUE, acted_at = ${NOW_EPOCH} FROM users u
+				WHERE h.strike_id = ? AND u.id = h.user_id AND u.key_id = ANY(?::text[])`
+			)
+			.bind(
+				strikeId,
+				held.results.map((r) => r.key_id)
+			)
+			.run()
+		await recordCouncilEvent(tx, {
+			actorId,
+			kind: "vote_held_ban",
+			source: "web",
+			subjectUserId: strike.submitter_id,
+			refId: strikeId,
+			note: `${held.results.length} held ${held.results.length === 1 ? "key" : "keys"}`,
+			at: now,
+		})
+		return { result: "ban", keyIds: held.results.map((r) => r.key_id) }
+	})
+}
+
+export async function leftoverCohortBans(env: Env, strikeId: number): Promise<string[]> {
+	const res = await env.DB.prepare(
+		`SELECT u.key_id FROM users u
+		JOIN vote_strikes s ON s.id = u.ban_cohort_id
+		WHERE u.ban_cohort_id = ? AND u.banned_at IS NOT NULL AND s.undone_at IS NOT NULL
+		ORDER BY u.id`
+	)
+		.bind(strikeId)
+		.all<{ key_id: string }>()
+	return res.results.map((r) => r.key_id)
+}
+
+export async function releaseStrikeKeys(tx: D1Compat, userIds: number[]): Promise<void> {
+	if (userIds.length === 0) return
+	await tx
+		.prepare(
+			`UPDATE vote_strike_holds SET released = TRUE, released_at = ${NOW_EPOCH}
+			WHERE user_id = ANY(?::int[]) AND NOT released`
+		)
+		.bind(userIds)
+		.run()
+}
+
+export async function unfinishedCohortBans(
+	env: Env,
+	opts: { claimedOnly: boolean }
+): Promise<{ strikeId: number; keyIds: string[] }[]> {
+	const claimed = opts.claimedOnly
+		? `AND EXISTS (SELECT 1 FROM council_events e WHERE e.kind = 'vote_held_ban' AND e.ref_id = s.id)`
+		: ""
+	const res = await env.DB.prepare(
+		`SELECT s.id, array_agg(u.key_id ORDER BY u.id) AS key_ids
+		FROM vote_strikes s
+		JOIN vote_strike_holds h ON h.strike_id = s.id AND h.acted AND NOT h.released ${claimed}
+		JOIN users u ON u.id = h.user_id
+		WHERE s.kind IN ('cohort', 'clique') AND s.undone_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)
+			AND u.banned_at IS NULL
+		GROUP BY s.id
+		ORDER BY s.id`
+	).all<{ id: number; key_ids: string[] }>()
+	return res.results.map((r) => ({ strikeId: r.id, keyIds: r.key_ids }))
+}
+
+export async function unfinishedCohortUnbans(env: Env): Promise<string[]> {
+	const res = await env.DB.prepare(
+		`SELECT u.key_id FROM users u
+		JOIN vote_strikes s ON s.id = u.ban_cohort_id
+		WHERE u.banned_at IS NOT NULL AND s.undone_at IS NOT NULL
+		ORDER BY u.id`
+	).all<{ key_id: string }>()
+	return res.results.map((r) => r.key_id)
+}
+
+export async function releasedKeys(tx: D1Compat, userIds: number[]): Promise<Set<number>> {
+	const res = await tx
+		.prepare(
+			"SELECT DISTINCT user_id FROM vote_strike_holds WHERE released AND user_id = ANY(?::int[])"
+		)
+		.bind(userIds)
+		.all<{ user_id: number }>()
+	return new Set(res.results.map((r) => r.user_id))
+}
+
+export async function addStrikeHolds(
+	env: Env,
+	strikeId: number,
+	userIds: number[],
+	now: number
+): Promise<void> {
+	await env.DB.transaction(async (tx) => {
+		await lockStrikeSubmitter(tx, strikeId)
+		const strike = await tx
+			.prepare(
+				`SELECT submitter_id, evidence -> 0 AS evidence FROM vote_strikes
+				WHERE id = ? AND undone_at IS NULL FOR UPDATE`
+			)
+			.bind(strikeId)
+			.first<{ submitter_id: number; evidence: CohortEvidence | null }>()
+		if (!strike?.evidence) return
+		await recordStrikeKeys(tx, strikeId, userIds, false)
+		const held = await tx
+			.prepare("SELECT COUNT(*) AS n FROM vote_strike_holds WHERE strike_id = ? AND NOT acted")
+			.bind(strikeId)
+			.first<{ n: number | string }>()
+		const evidence: CohortEvidence = { ...strike.evidence, heldCount: Number(held?.n ?? 0) }
+		await tx
+			.prepare(
+				"UPDATE vote_strikes SET evidence = jsonb_set(evidence, '{0}', ?::jsonb) WHERE id = ?"
+			)
+			.bind(JSON.stringify(evidence), strikeId)
+			.run()
+		await recordCouncilEvent(tx, {
+			actorId: null,
+			kind: "vote_cohort",
+			source: "system",
+			subjectUserId: strike.submitter_id,
+			refId: strikeId,
+			note: `${userIds.length} more ${userIds.length === 1 ? "key" : "keys"} joined this case. ${cohortNote(evidence)}`,
+			at: now,
+		})
+	})
+}
+
+async function lockStrikeSubmitter(tx: D1Compat, strikeId: number): Promise<void> {
+	await tx
+		.prepare(
+			"SELECT u.id FROM vote_strikes s JOIN users u ON u.id = s.submitter_id WHERE s.id = ? FOR KEY SHARE OF u"
+		)
+		.bind(strikeId)
+		.run()
 }

@@ -10,11 +10,11 @@ import { PageHead, cardClass } from "@/components/council/headings"
 import { Bone, skeletonKeys } from "@/components/skeleton"
 import { buttonClass, tagClass } from "@/components/ui"
 import { useCouncilLog, useCouncilMembers, useCouncilOverview, useCouncilRole } from "@/hooks/useCouncilData"
-import { useUndoDecision } from "@/hooks/useCouncilMutations"
+import { useBanHeldVoters, useUndoDecision } from "@/hooks/useCouncilMutations"
 import { cn } from "@/lib/cn"
-import { canUndo, groupByDay } from "@/lib/council-activity"
+import { canBanHeld, canUndo, groupByDay } from "@/lib/council-activity"
 import type { CouncilEvent, CouncilSource, EventGroup, RosterMember } from "@/lib/council-types"
-import { formatElapsed } from "@/lib/format"
+import { formatElapsed, plural } from "@/lib/format"
 import { IconArrowBackUp, IconHistory } from "@tabler/icons-react"
 import { useState } from "react"
 import { useSearchParams } from "react-router-dom"
@@ -67,6 +67,7 @@ export function CouncilActivityPage() {
   })
   const isAdmin = useCouncilRole()?.admin ?? false
   const undo = useUndoDecision()
+  const banHeld = useBanHeldVoters()
   const events = log.data?.pages.flatMap((page) => page.events)
 
   return (
@@ -76,12 +77,7 @@ export function CouncilActivityPage() {
         sub="Every council decision, from the web and from Discord. You can undo your own recent ones."
       />
       <div className="mb-3 flex flex-wrap items-center gap-2.5">
-        <Segmented
-          label="Kind"
-          value={kind}
-          onChange={setKind}
-          options={KINDS}
-        />
+        <Segmented label="Kind" value={kind} onChange={setKind} options={KINDS} />
         <select aria-label="Member" value={actor} onChange={(e) => setActor(e.target.value)} className={fieldClass}>
           <option value="">All members</option>
           {members?.map((m) => (
@@ -129,6 +125,9 @@ export function CouncilActivityPage() {
                         undoable={canUndo(event, meKeyId, now, isAdmin)}
                         undoing={undo.isPending}
                         onUndo={() => undo.mutate(event)}
+                        bannable={canBanHeld(event, isAdmin)}
+                        banning={banHeld.isPending}
+                        onBan={() => banHeld.mutate(event)}
                       />
                     ))}
                   </ul>
@@ -161,14 +160,21 @@ function LogItem({
   undoable,
   undoing,
   onUndo,
+  bannable,
+  banning,
+  onBan,
 }: {
   event: CouncilEvent
   now: number
   undoable: boolean
   undoing: boolean
   onUndo: () => void
+  bannable: boolean
+  banning: boolean
+  onBan: () => void
 }) {
   const source = SOURCE[event.source]
+  const [confirmingBan, setConfirmingBan] = useState(false)
   return (
     <li className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-start gap-3.5 rounded-lg bg-white/[0.02] px-4 py-3.5 transition-colors hover:bg-unison-bg-hover">
       {event.actor ? (
@@ -194,6 +200,33 @@ function LogItem({
         {event.note ? <div className="mt-1 text-xs leading-normal text-unison-text-muted">{event.note}</div> : null}
       </div>
       <div className="flex items-center gap-2">
+        {bannable && confirmingBan ? (
+          <>
+            <button type="button" className={buttonClass("ghost", "sm")} onClick={() => setConfirmingBan(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={banning}
+              className={buttonClass("danger", "sm")}
+              onClick={() => {
+                setConfirmingBan(false)
+                onBan()
+              }}
+            >
+              Ban {plural(event.heldCount ?? 0, "key", "keys")}
+            </button>
+          </>
+        ) : bannable ? (
+          <button
+            type="button"
+            disabled={banning}
+            className={buttonClass("ghost", "sm")}
+            onClick={() => setConfirmingBan(true)}
+          >
+            Ban keys
+          </button>
+        ) : null}
         {undoable ? (
           <button type="button" disabled={undoing} className={buttonClass("ghost", "sm")} onClick={onUndo}>
             <IconArrowBackUp aria-hidden className="size-3.5" stroke={1.75} />

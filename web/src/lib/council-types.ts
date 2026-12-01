@@ -198,6 +198,9 @@ export type CouncilEventKind =
   | "vote_case_keep"
   | "vote_strike"
   | "vote_strike_undo"
+  | "vote_cohort"
+  | "vote_clique"
+  | "vote_held_ban"
 
 export type CouncilSource = "web" | "discord" | "admin" | "system"
 
@@ -213,6 +216,7 @@ export interface CouncilEvent {
   actor: Person | null
   subject: Person | null
   lyric: { id: number; videoId: string; song: string; artist: string } | null
+  heldCount?: number
 }
 
 export type EventGroup = "seals" | "rejections" | "edits" | "membership" | "flags" | "strikes"

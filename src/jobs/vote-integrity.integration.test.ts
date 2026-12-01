@@ -5,8 +5,9 @@ import { CURATOR_LEADERBOARD_CACHE_KEY } from "@/db/leaderboard"
 import { deboost } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
 import { lyricsVotedByKeys } from "@/db/vote-strikes"
+import { LOCK_NAMESPACE } from "@/infra/database"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
-import { SCORE_LOCK_NAMESPACE, recalculateScore } from "@/jobs/score-updater"
+import { recalculateScore } from "@/jobs/score-updater"
 import {
 	backfillRivalStrikes,
 	backfillVoteIntegrity,
@@ -379,7 +380,7 @@ describeIntegration("runVoteIntegrity", () => {
 		const holder = await db.pool.connect()
 		try {
 			await holder.query("BEGIN")
-			await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [SCORE_LOCK_NAMESPACE, busy])
+			await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [LOCK_NAMESPACE.recalc, busy])
 			const run = runVoteIntegrity(db.env, NOW)
 			await new Promise((r) => setTimeout(r, 300))
 			await holder.query("COMMIT")

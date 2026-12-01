@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs"
 import { config } from "@/config"
 import { awardConsensusVotes, getXp } from "@/db/contribution-events"
 import { castVote, removeVote } from "@/db/votes"
-import { D1Compat } from "@/infra/database"
-import { SCORE_LOCK_NAMESPACE, recalculateScore, updateScores } from "@/jobs/score-updater"
+import { D1Compat, LOCK_NAMESPACE } from "@/infra/database"
+import { recalculateScore, updateScores } from "@/jobs/score-updater"
 import { seedVerdictConfirmer, wipeCouncilTables } from "@/test/integration-harness"
 import type { Env } from "@/types"
 import pg from "pg"
@@ -96,7 +96,10 @@ describeIntegration("score-updater xp emission (integration)", () => {
 		await pool.query("DELETE FROM reports")
 		await pool.query("DELETE FROM lyrics")
 		await wipeCouncilTables(pool)
-		await pool.query("UPDATE users SET vote_strike_id = NULL WHERE vote_strike_id IS NOT NULL")
+		await pool.query(
+			"UPDATE users SET vote_strike_id = NULL, ban_cohort_id = NULL WHERE vote_strike_id IS NOT NULL OR ban_cohort_id IS NOT NULL"
+		)
+		await pool.query("DELETE FROM vote_strike_holds")
 		await pool.query("DELETE FROM vote_strikes")
 		await pool.query("DELETE FROM users")
 		await pool.query("DELETE FROM public_keys")
@@ -815,7 +818,7 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			const holder = await pool.connect()
 			try {
 				await holder.query("BEGIN")
-				await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [SCORE_LOCK_NAMESPACE, lyricId])
+				await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [LOCK_NAMESPACE.recalc, lyricId])
 				await upvote(lyricId, 1.0, 0)
 
 				await recalculateScore(env, lyricId)
@@ -846,7 +849,7 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			const holder = await pool.connect()
 			try {
 				await holder.query("BEGIN")
-				await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [SCORE_LOCK_NAMESPACE, lyricId])
+				await holder.query("SELECT pg_advisory_xact_lock($1, $2)", [LOCK_NAMESPACE.recalc, lyricId])
 				await holder.query("SELECT score_gen, video_id, submitter_id FROM lyrics WHERE id = $1", [
 					lyricId,
 				])

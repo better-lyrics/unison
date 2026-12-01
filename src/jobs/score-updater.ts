@@ -1,6 +1,6 @@
 import { config } from "@/config"
-import { type PendingSettlement, markSettled, pendingSettlements } from "@/db/ban-settlements"
 import { type AwardedBadge, evaluateAndAward } from "@/db/badges"
+import { type PendingSettlement, markSettled, pendingSettlements } from "@/db/ban-settlements"
 import {
 	awardConfidenceXp,
 	awardConsensusVotes,
@@ -22,7 +22,7 @@ import {
 import { updateReputations } from "@/db/reputation"
 import { refreshStanding } from "@/db/standing"
 import { syncVoteCase, syncVoteCases } from "@/db/vote-cases"
-import { advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
+import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
 
@@ -44,7 +44,6 @@ interface LyricsScoreUpdate {
 	confidence: Confidence
 }
 
-export const SCORE_LOCK_NAMESPACE = 5301
 export const MARK_SCORE_STALE = "score_gen = score_gen + 1"
 
 interface RecalcPass {
@@ -55,7 +54,7 @@ interface RecalcPass {
 export async function recalculateScore(
 	env: Env,
 	lyricsId: number,
-	opts: { waitForLock?: boolean; marked?: string } = {}
+	opts: { waitForLock?: boolean; marked?: string; invalidated?: Set<string> } = {}
 ): Promise<void> {
 	if (opts.marked === undefined) {
 		const marked = await env.DB.prepare(
@@ -87,7 +86,7 @@ export async function recalculateScore(
 
 	// Outside the pass: the case lock is taken before the lyric row everywhere else.
 	await syncVoteCase(env, lyricsId)
-	await invalidateCacheForLyric(env, lyricsId)
+	await invalidateCacheForLyric(env, lyricsId, opts.invalidated)
 
 	log.debug("recalculated score", { lyricsId, effective_score: last.update.effective_score })
 }
@@ -110,8 +109,8 @@ async function recalcPass(
 	lyricsId: number,
 	waitForLock: boolean
 ): Promise<RecalcPass | "locked" | null> {
-	if (waitForLock) await advisoryXactLockIds(env.DB, SCORE_LOCK_NAMESPACE, lyricsId)
-	else if (!(await tryAdvisoryXactLock(env.DB, SCORE_LOCK_NAMESPACE, lyricsId))) return "locked"
+	if (waitForLock) await advisoryXactLockIds(env.DB, LOCK_NAMESPACE.recalc, lyricsId)
+	else if (!(await tryAdvisoryXactLock(env.DB, LOCK_NAMESPACE.recalc, lyricsId))) return "locked"
 
 	const row = await env.DB.prepare(
 		`SELECT l.score_gen::text AS gen, l.video_id, l.submitter_id, ${LOYAL_ONLY_EXPR_JOINED} AS loyal_only
@@ -205,11 +204,15 @@ export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<
 		.run()
 }
 
-export async function settleBans(env: Env, lyricsIds?: number[]): Promise<number> {
+export async function settleBans(
+	env: Env,
+	lyricsIds?: number[],
+	invalidated?: Set<string>
+): Promise<number> {
 	let settled = 0
 	for (const settlement of await pendingSettlements(env.DB, lyricsIds)) {
 		try {
-			await settleBan(env, settlement)
+			await settleBan(env, settlement, invalidated)
 			settled++
 		} catch (err) {
 			log.error("ban settlement failed", { lyricsId: settlement.lyrics_id, error: String(err) })
@@ -218,8 +221,12 @@ export async function settleBans(env: Env, lyricsIds?: number[]): Promise<number
 	return settled
 }
 
-async function settleBan(env: Env, settlement: PendingSettlement): Promise<void> {
-	await recalculateScore(env, settlement.lyrics_id, { waitForLock: true })
+async function settleBan(
+	env: Env,
+	settlement: PendingSettlement,
+	invalidated?: Set<string>
+): Promise<void> {
+	await recalculateScore(env, settlement.lyrics_id, { waitForLock: true, invalidated })
 	if (settlement.submitter_id !== null && !settlement.submitter_banned) {
 		await revokeConfidenceXp(env, settlement.submitter_id, [settlement.lyrics_id], {
 			from: settlement.confidence_before,
@@ -371,8 +378,6 @@ async function applyAutoHidePenalty(env: Env): Promise<void> {
 						WHERE ce.kind = 'penalized' AND ce.ref_type = 'lyric' AND ce.ref_id = l.id)`
 			)
 			.all<{ id: number; submitter_id: number }>()
-		for (const r of due.results) await awardPenaltyXp({ ...env, DB: tx }, r.submitter_id, r.id)
-
 		const lifted = await tx
 			.prepare(
 				`SELECT l.id, l.submitter_id FROM contribution_events ce
@@ -381,11 +386,6 @@ async function applyAutoHidePenalty(env: Env): Promise<void> {
 					AND NOT l.reputation_penalized AND NOT ${HIDE_PENALTY_PREDICATE}`
 			)
 			.all<{ id: number; submitter_id: number | null }>()
-		await revokePenaltyXp(
-			{ ...env, DB: tx },
-			lifted.results.map((r) => r.id)
-		)
-
 		const submitters = [
 			...new Set(
 				[...due.results, ...lifted.results].flatMap((r) =>
@@ -393,6 +393,19 @@ async function applyAutoHidePenalty(env: Env): Promise<void> {
 				)
 			),
 		]
+		if (due.results.length + lifted.results.length === 0) {
+			return { due: 0, lifted: 0, submitters: 0 }
+		}
+		await tx
+			.prepare("SELECT id FROM users WHERE id = ANY(?::int[]) ORDER BY id FOR NO KEY UPDATE")
+			.bind(submitters)
+			.run()
+
+		for (const r of due.results) await awardPenaltyXp({ ...env, DB: tx }, r.submitter_id, r.id)
+		await revokePenaltyXp(
+			{ ...env, DB: tx },
+			lifted.results.map((r) => r.id)
+		)
 		await updateReputations({ ...env, DB: tx }, submitters)
 		return { due: due.results.length, lifted: lifted.results.length, submitters: submitters.length }
 	})

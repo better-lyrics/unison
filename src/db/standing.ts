@@ -1,4 +1,4 @@
-import { config } from "@/config"
+import { COMMUNITY_KEY_ID, config } from "@/config"
 import { COUNTED_VOTE_PREDICATE, NOW_EPOCH, countedFrom, inConsensus } from "@/db/predicates"
 import type { D1Compat } from "@/infra/database"
 import type { Env } from "@/types"
@@ -15,6 +15,9 @@ const rankedVotes = (
 
 const COUNCIL = "SELECT user_id FROM committee_members"
 const HAS_STANDING = `(u.standing_at IS NOT NULL OR u.id IN (${COUNCIL}))`
+
+export const exemptFromAutoAction = (u: string) =>
+	`(${u}.standing_at IS NOT NULL OR ${u}.id IN (${COUNCIL}) OR ${u}.key_id = '${COMMUNITY_KEY_ID}')`
 
 const VERDICT =
 	"CASE WHEN vl.committee_approved_at IS NOT NULL THEN 1 ELSE SIGN(vl.effective_score)::int END"

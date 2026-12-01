@@ -61,7 +61,10 @@ describeIntegration("account migration (integration)", () => {
 		await pool.query("DELETE FROM discord_links")
 		await wipeCouncilTables(pool)
 		await pool.query("DELETE FROM exam_session WHERE key_id = $1", ["c".repeat(64)])
-		await pool.query("UPDATE users SET vote_strike_id = NULL WHERE vote_strike_id IS NOT NULL")
+		await pool.query(
+			"UPDATE users SET vote_strike_id = NULL, ban_cohort_id = NULL WHERE vote_strike_id IS NOT NULL OR ban_cohort_id IS NOT NULL"
+		)
+		await pool.query("DELETE FROM vote_strike_holds")
 		await pool.query("DELETE FROM vote_strikes")
 		await pool.query("DELETE FROM users")
 		await pool.query("DELETE FROM public_keys")
@@ -825,6 +828,64 @@ describeIntegration("account migration (integration)", () => {
 			})
 			expect(await statusOf(merged, 2)).toEqual({ author_id: newId, status: "withdrawn" })
 			expect(await statusOf(merged, 3)).toEqual({ author_id: stranger.id, status: "pending" })
+		})
+
+		it("does not carry a cohort action onto the survivor, and undo restores both accounts' cases", async () => {
+			const { oldId, newId } = await seedIdentities()
+			const strike = await one<{ id: number }>(
+				`INSERT INTO vote_strikes (submitter_id, kind, key_count, vote_count, repeat, backfill)
+				VALUES ($1, 'cohort', 1, 10, FALSE, FALSE) RETURNING id`,
+				[oldId]
+			)
+			const clique = await one<{ id: number }>(
+				`INSERT INTO vote_strikes (submitter_id, kind, key_count, vote_count, repeat, backfill)
+				VALUES ($1, 'clique', 0, 5, FALSE, FALSE) RETURNING id`,
+				[oldId]
+			)
+			await pool.query(
+				`INSERT INTO vote_strike_holds (strike_id, user_id, acted, released, acted_at, released_at)
+				VALUES ($1, $3, TRUE, FALSE, 1700000100, NULL), ($2, $3, FALSE, TRUE, NULL, 1700000200)`,
+				[strike.id, clique.id, newId]
+			)
+			const holds = async () =>
+				(
+					await pool.query(
+						`SELECT strike_id, user_id, acted, released, acted_at, released_at
+						FROM vote_strike_holds ORDER BY strike_id, user_id`
+					)
+				).rows
+
+			const auditId = await migrate("sess-holds")
+			expect(await holds()).toEqual([
+				{
+					strike_id: clique.id,
+					user_id: oldId,
+					acted: false,
+					released: true,
+					acted_at: null,
+					released_at: 1700000200,
+				},
+			])
+
+			expect(await restoreFromSnapshot(env, auditId)).toEqual({ restored: true })
+			expect(await holds()).toEqual([
+				{
+					strike_id: strike.id,
+					user_id: newId,
+					acted: true,
+					released: false,
+					acted_at: 1700000100,
+					released_at: null,
+				},
+				{
+					strike_id: clique.id,
+					user_id: newId,
+					acted: false,
+					released: true,
+					acted_at: null,
+					released_at: 1700000200,
+				},
+			])
 		})
 
 		it("restores revision authorship on undo", async () => {

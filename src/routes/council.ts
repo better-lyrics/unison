@@ -12,6 +12,7 @@ import { listCouncilEdits } from "@/db/council-edits"
 import {
 	type CouncilEventKind,
 	FLAG_DECISION_KINDS,
+	STRIKE_EVENT_KINDS,
 	listCouncilEvents,
 	parseEventsCursor,
 } from "@/db/council-events"
@@ -26,7 +27,7 @@ import { castFlagVote } from "@/db/flags"
 import { invalidateCacheForLyric } from "@/db/lyrics"
 import { castVote, createProposal } from "@/db/metadata-proposals"
 import { getOrCreateUser, getUserByKeyId } from "@/db/users"
-import { undoVoteStrike } from "@/jobs/vote-integrity"
+import { banHeldVoters, undoVoteStrike } from "@/jobs/vote-integrity"
 import type { Env } from "@/types"
 import { allowCouncilWrite, parseCouncilNote } from "@/utils/council-input"
 import { eitherAuth } from "@/utils/either-auth"
@@ -56,7 +57,7 @@ const EVENT_GROUPS: Record<string, CouncilEventKind[]> = {
 	edits: ["edit_approve", "edit_reject", "metadata_propose", "metadata_approve", "metadata_reject"],
 	membership: ["member_add", "member_remove", "applicant_approve", "applicant_reject"],
 	flags: FLAG_DECISION_KINDS,
-	strikes: ["vote_strike", "vote_strike_undo"],
+	strikes: [...STRIKE_EVENT_KINDS, "vote_strike_undo", "vote_held_ban"],
 }
 
 function parseOpinionBody(
@@ -349,6 +350,22 @@ export const councilRoutes = (env: Env) =>
 				case "undone":
 					return { success: true }
 				case "not_found":
+					return status(404, buildError(ErrorCode.NOT_FOUND))
+				case "already_undone":
+					return status(409, buildError(ErrorCode.STRIKE_ALREADY_UNDONE))
+			}
+		})
+		.post("/strikes/:id/ban-held", async ({ env, userId, keyId, councilAdmin, params, status }) => {
+			if (!councilAdmin) return status(403, notAdmin())
+			const id = parseId(params.id)
+			if (id === null) return status(400, buildError(ErrorCode.INVALID_ID))
+			if (!(await allowCouncilWrite(env, keyId)))
+				return status(429, buildError(ErrorCode.RATE_LIMITED))
+			switch (await banHeldVoters(env, id, userId)) {
+				case "banned":
+					return { success: true }
+				case "not_found":
+				case "nothing_held":
 					return status(404, buildError(ErrorCode.NOT_FOUND))
 				case "already_undone":
 					return status(409, buildError(ErrorCode.STRIKE_ALREADY_UNDONE))
