@@ -1,5 +1,6 @@
 import { config } from "@/config"
 import { NOW_EPOCH, scoredVotePredicate } from "@/db/predicates"
+import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import { Logger } from "@/infra/logger"
 import { recalculateScore } from "@/jobs/score-updater"
 import type { Env } from "@/types"
@@ -29,14 +30,20 @@ export async function resyncVoteCounts(
 		.all<{ id: number }>()
 
 	let repaired = 0
+	const invalidated = new Set<string>()
 	for (const { id } of drifted.results ?? []) {
 		try {
-			await recalculateScore(env, id)
+			await recalculateScore(env, id, { invalidated })
 			repaired++
+			if (invalidated.size >= config.cache.bulkEvict.batch) {
+				notifyLyricsInvalidated(env, [...invalidated])
+				invalidated.clear()
+			}
 		} catch (err) {
 			log.error("vote count repair failed", { lyricsId: id, error: String(err) })
 		}
 	}
+	notifyLyricsInvalidated(env, [...invalidated])
 
 	if (repaired > 0) log.info("vote count repair complete", { repaired })
 	return { repaired }
