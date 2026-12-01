@@ -1045,7 +1045,7 @@ describeIntegration("vote cohort detector", () => {
 			expect(await runCliquePass(db.env, NOW, LIVE)).toEqual({ cases: 0, keys: 0 })
 		})
 
-		it("an admin can ban the held keys and undo brings them back", async () => {
+		it("an admin can ban the held keys, undo brings them back and the case stays closed", async () => {
 			const targets = (await curatorWith(6)).lyrics
 			const farm: number[] = []
 			for (let k = 0; k < 3; k++) {
@@ -1063,6 +1063,7 @@ describeIntegration("vote cohort detector", () => {
 			)
 			expect(await undoVoteStrike(db.env, strike.id, admin)).toBe("undone")
 			expect((await userState(farm)).some((u) => u.banned)).toBe(false)
+			expect(await runCliquePass(db.env, NOW + DAY, LIVE)).toMatchObject({ cases: 0 })
 		})
 
 		it("regression: banning held keys again never re-bans a key an admin unbanned", async () => {

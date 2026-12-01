@@ -619,8 +619,8 @@ async function recordCliques(
 				...targets,
 				pairs: {
 					count: inside.length,
-					minShared: Math.min(...inside.map((p) => p.shared)),
-					minJaccard: Math.min(...inside.map((p) => p.jaccard)),
+					minShared: inside.reduce((m, p) => Math.min(m, p.shared), Number.POSITIVE_INFINITY),
+					minJaccard: inside.reduce((m, p) => Math.min(m, p.jaccard), Number.POSITIVE_INFINITY),
 				},
 			}
 			if (!dryRun) {

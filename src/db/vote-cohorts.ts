@@ -269,7 +269,7 @@ export async function cliqueCaseKeys(env: Env): Promise<Set<number>> {
 	const res = await env.DB.prepare(
 		`SELECT DISTINCT h.user_id FROM vote_strike_holds h
 		JOIN vote_strikes s ON s.id = h.strike_id
-		WHERE NOT h.acted AND s.kind = 'clique'`
+		WHERE s.kind = 'clique'`
 	).all<{ user_id: number }>()
 	return new Set(res.results.map((r) => r.user_id))
 }
