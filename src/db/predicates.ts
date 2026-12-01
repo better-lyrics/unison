@@ -103,6 +103,9 @@ export const recentlyReleased = (prefix: string, user: string) =>
 const freshKeyPredicate = (user: string) =>
 	`(${user}.created_at > ${NOW_EPOCH} - ${holdSec} AND NOT ${freshKeyExempt(user)})`
 
+export const autoActionable = (user: string) =>
+	`(${freshKeyPredicate(user)} AND NOT ${exemptFromAutoAction(user)} AND ${user}.auto_action_cleared_at IS NULL)`
+
 export const freshKeyUntil = (user: string) =>
 	`CASE WHEN ${freshKeyPredicate(user)} THEN ${freshKeyEndsAt(user)} END`
 

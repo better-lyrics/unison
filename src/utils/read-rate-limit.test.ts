@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest"
 import { config } from "@/config"
+import { describe, expect, it } from "vitest"
 import { clientIp, clientOrigin, readBucket } from "./read-rate-limit"
 
 describe("clientIp", () => {
@@ -62,7 +62,21 @@ describe("clientOrigin", () => {
 			ip: "203.0.113.7",
 			asn: 64500,
 			edge: true,
+			flagged: false,
 		})
+	})
+
+	it("reads the edge flag only when the edge secret matches", () => {
+		const marked = { ...forwarded, "x-edge-verdict": "1" }
+		expect(clientOrigin({ ...marked, "x-edge-secret": secret }, secret).flagged).toBe(true)
+		for (const value of ["0", "false", ""]) {
+			const sent = { ...forwarded, "x-edge-verdict": value, "x-edge-secret": secret }
+			expect(clientOrigin(sent, secret).flagged).toBe(false)
+		}
+		for (const sent of ["edge-shared-secret-valuX", undefined]) {
+			expect(clientOrigin({ ...marked, "x-edge-secret": sent }, secret).flagged).toBe(false)
+		}
+		expect(clientOrigin({ ...marked, "x-edge-secret": secret }, null).flagged).toBe(false)
 	})
 
 	it("falls back to the forwarded headers and marks the request when the edge secret is wrong or missing", () => {
@@ -71,6 +85,7 @@ describe("clientOrigin", () => {
 				ip: "9.9.9.9",
 				asn: null,
 				edge: false,
+				flagged: false,
 			})
 		}
 	})
@@ -80,6 +95,7 @@ describe("clientOrigin", () => {
 			ip: "9.9.9.9",
 			asn: null,
 			edge: null,
+			flagged: false,
 		})
 	})
 })

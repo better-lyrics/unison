@@ -62,6 +62,7 @@ export interface User {
 	vote_count: number
 	avg_vote: number
 	created_at: number
+	banned_at: number | null
 }
 
 export interface PublicKeyRecord {

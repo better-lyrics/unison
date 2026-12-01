@@ -1,11 +1,10 @@
-import { Elysia, status } from "elysia"
-import { Logger } from "@/infra/logger"
-import type { Env } from "@/types"
 import { getPublicKey, registerPublicKey } from "@/db/publicKeys"
-import { getOrCreateUser } from "@/db/users"
-import { buildError, ErrorCode } from "@/utils/errors"
-import { verifySignature, isTimestampFresh, verifyKeyId } from "./crypto"
-import { clientOrigin } from "./read-rate-limit"
+import { Logger } from "@/infra/logger"
+import { resolveCaller } from "@/services/caller"
+import type { Env } from "@/types"
+import { ErrorCode, buildError } from "@/utils/errors"
+import { Elysia, status } from "elysia"
+import { isTimestampFresh, verifyKeyId, verifySignature } from "./crypto"
 
 const log = new Logger("auth")
 
@@ -92,11 +91,7 @@ export const signedRequest = new Elysia({ name: "signed-request" }).derive(
 			return status(401, buildError(ErrorCode.INVALID_SIGNATURE))
 		}
 
-		const user = await getOrCreateUser(
-			env,
-			payload.keyId,
-			clientOrigin(ctx.headers, env.EDGE_SHARED_SECRET)
-		)
+		const user = await resolveCaller(env, payload.keyId, ctx.request, ctx.headers)
 		log.debug("authenticated", { keyId: payload.keyId, userId: user.id })
 
 		return {

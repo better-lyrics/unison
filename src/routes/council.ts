@@ -1,5 +1,6 @@
 import { config } from "@/config"
 import { type OpinionStance, setOpinion } from "@/db/applicant-opinions"
+import { liftSourceBans, listSourceBans } from "@/db/bans"
 import { addCommittee, isCommittee, isCouncilAdmin, removeCommittee } from "@/db/committee"
 import { listCouncilApplicants } from "@/db/council-applicants"
 import {
@@ -27,6 +28,7 @@ import { castFlagVote } from "@/db/flags"
 import { invalidateCacheForLyric } from "@/db/lyrics"
 import { castVote, createProposal } from "@/db/metadata-proposals"
 import { getOrCreateUser, getUserByKeyId } from "@/db/users"
+import { Logger } from "@/infra/logger"
 import { banHeldVoters, undoVoteStrike } from "@/jobs/vote-integrity"
 import type { Env } from "@/types"
 import { allowCouncilWrite, parseCouncilNote } from "@/utils/council-input"
@@ -45,6 +47,8 @@ function parseBookmarkBody(
 	if (typeof itemId !== "number" || !Number.isInteger(itemId) || itemId <= 0) return null
 	return { itemType, itemId }
 }
+
+const isUtcDay = (raw: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(raw)
 
 function parseId(raw: string): number | null {
 	const id = Number(raw)
@@ -73,6 +77,8 @@ function parseOpinionBody(
 const METADATA_UNCHANGED_HINT =
 	"These match the current title, artist and album. Change one of them first."
 const METADATA_DECIDED_HINT = "This proposal already passed or was rejected. Refresh the dashboard."
+
+const log = new Logger("council")
 
 const notAdmin = () => buildError(ErrorCode.NOT_COUNCIL_ADMIN)
 
@@ -354,6 +360,20 @@ export const councilRoutes = (env: Env) =>
 				case "already_undone":
 					return status(409, buildError(ErrorCode.STRIKE_ALREADY_UNDONE))
 			}
+		})
+		.get("/auto-actions", async ({ env }) => ({
+			success: true,
+			data: { groups: await listSourceBans(env, "edge") },
+		}))
+		.post("/auto-actions/:day/lift", async ({ env, keyId, councilAdmin, params, status }) => {
+			if (!councilAdmin) return status(403, notAdmin())
+			if (!isUtcDay(params.day)) return status(400, buildError(ErrorCode.INVALID_ID))
+			if (!(await allowCouncilWrite(env, keyId)))
+				return status(429, buildError(ErrorCode.RATE_LIMITED))
+			const lifted = await liftSourceBans(env, "edge", params.day)
+			if (lifted === 0) return status(404, buildError(ErrorCode.NOT_FOUND))
+			log.info("auto actions lifted", { day: params.day, lifted, by: keyId })
+			return { success: true, data: { lifted } }
 		})
 		.post("/strikes/:id/ban-held", async ({ env, userId, keyId, councilAdmin, params, status }) => {
 			if (!councilAdmin) return status(403, notAdmin())

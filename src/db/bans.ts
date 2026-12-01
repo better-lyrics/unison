@@ -5,7 +5,7 @@ import { lapseUnqualifiedCases, reopenCasesReportedBy } from "@/db/flags"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
-import { freshKeyEndsAt } from "@/db/predicates"
+import { NOW_EPOCH, autoActionable, freshKeyEndsAt } from "@/db/predicates"
 import { releaseStrikeKeys, releasedKeys } from "@/db/vote-strikes"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import type { D1Compat } from "@/infra/database"
@@ -16,15 +16,33 @@ import type { Env } from "@/types"
 
 const log = new Logger("db")
 
-export async function setBanned(env: Env, keyId: string, banned: boolean): Promise<boolean> {
-	return (await setBannedMany(env, [keyId], banned)) > 0
+const LIFTABLE = `NOT EXISTS (
+	SELECT 1 FROM vote_strike_holds h WHERE h.user_id = users.id AND h.acted AND NOT h.released
+)`
+
+export type BanSource = "edge"
+
+interface BanOptions {
+	cohortId?: number
+	cohortBansOnly?: boolean
+	source?: BanSource
+	sourceBansOnly?: BanSource
+}
+
+export async function setBanned(
+	env: Env,
+	keyId: string,
+	banned: boolean,
+	opts: Pick<BanOptions, "source"> = {}
+): Promise<boolean> {
+	return (await setBannedMany(env, [keyId], banned, opts)) > 0
 }
 
 export async function setBannedMany(
 	env: Env,
 	keyIds: string[],
 	banned: boolean,
-	opts: { cohortId?: number; cohortBansOnly?: boolean } = {}
+	opts: BanOptions = {}
 ): Promise<number> {
 	let count = 0
 	const userIds: number[] = []
@@ -35,13 +53,7 @@ export async function setBannedMany(
 	const { banChunkSize } = config.moderation
 	try {
 		for (let start = 0; start < keyIds.length; start += banChunkSize) {
-			const chunk = await banChunk(
-				env,
-				keyIds.slice(start, start + banChunkSize),
-				banned,
-				opts.cohortId ?? null,
-				opts.cohortBansOnly ?? false
-			)
+			const chunk = await banChunk(env, keyIds.slice(start, start + banChunkSize), banned, opts)
 			count += chunk.users.length
 			userIds.push(...chunk.users.map((u) => u.id))
 			if (!banned) {
@@ -65,7 +77,7 @@ export async function setBannedMany(
 			for (const id of [...chunk.lyricsIds, ...inFlight]) lyricsIds.add(id)
 		}
 	} finally {
-		if (count > 0) {
+		if (count > 0 && (await needsFollowUp(env, opts, userIds, lyricsIds, invalidated))) {
 			await recheckReportCases(env, userIds, banned)
 			await finishBan(
 				env,
@@ -76,6 +88,26 @@ export async function setBannedMany(
 		}
 	}
 	return count
+}
+
+async function needsFollowUp(
+	env: Env,
+	opts: BanOptions,
+	userIds: number[],
+	lyricsIds: Set<number>,
+	invalidated: Set<string>
+): Promise<boolean> {
+	if (!opts.source || lyricsIds.size > 0 || invalidated.size > 0) return true
+	return env.DB.prepare("SELECT 1 AS filed FROM reports WHERE user_id = ANY(?::int[]) LIMIT 1")
+		.bind(userIds)
+		.first<{ filed: number }>()
+		.then(
+			(row) => row !== null,
+			(err) => {
+				log.error("ban follow-up check failed", { error: String(err) })
+				return true
+			}
+		)
 }
 
 async function finishBan(
@@ -96,21 +128,21 @@ async function finishBan(
 	notifyLyricsInvalidated(env, [...invalidated])
 }
 
-function banChunk(
-	env: Env,
-	keyIds: string[],
-	banned: boolean,
-	cohortId: number | null,
-	cohortBansOnly: boolean
-) {
+function banChunk(env: Env, keyIds: string[], banned: boolean, opts: BanOptions) {
+	const cohortId = opts.cohortId ?? null
+	const cohortBansOnly = opts.cohortBansOnly ?? false
+	const source = opts.source ?? null
 	return env.DB.transaction(async (tx) => {
 		const found = await tx
 			.prepare(
 				`SELECT id, key_id, banned_at, ${freshKeyEndsAt("users")} AS fresh_until
 				FROM users WHERE key_id = ANY(?::text[])
-				${cohortBansOnly ? "AND ban_cohort_id IS NOT NULL" : ""} ORDER BY id FOR NO KEY UPDATE`
+				${cohortBansOnly ? "AND ban_cohort_id IS NOT NULL" : ""}
+				AND (?::text IS NULL OR (ban_source = ?::text AND ${LIFTABLE}))
+				${source === null ? "" : `AND ${autoActionable("users")}`}
+				ORDER BY id FOR NO KEY UPDATE`
 			)
-			.bind(keyIds)
+			.bind(keyIds, opts.sourceBansOnly ?? null, opts.sourceBansOnly ?? null)
 			.all<{ id: number; key_id: string; banned_at: number | null; fresh_until: number }>()
 		let users = found.results
 		if (banned && cohortId !== null) {
@@ -124,24 +156,54 @@ function banChunk(
 		}
 		const ids = users.map((u) => u.id)
 		if (banned) for (const user of users) await lockRevisionAuthor(tx, user.id)
-		if (!banned || cohortId === null) {
+		if (source === null && !opts.sourceBansOnly && (!banned || cohortId === null)) {
 			await releaseStrikeKeys(tx, ids, { banCohortFamilyOnly: cohortBansOnly })
 		}
 		await tx
 			.prepare(
-				`UPDATE users SET ban_cohort_id = CASE WHEN ? AND banned_at IS NOT NULL AND ?::int IS NOT NULL
-					THEN ban_cohort_id ELSE ?::int END
-				WHERE id = ANY(?::int[]) AND ban_cohort_id IS DISTINCT FROM
-					CASE WHEN ? AND banned_at IS NOT NULL AND ?::int IS NOT NULL THEN ban_cohort_id ELSE ?::int END`
+				`UPDATE users SET ban_cohort_id = CASE WHEN ? AND banned_at IS NOT NULL
+					AND (?::int IS NOT NULL OR ?::text IS NOT NULL) THEN ban_cohort_id ELSE ?::int END
+				WHERE id = ANY(?::int[]) AND ban_cohort_id IS DISTINCT FROM CASE WHEN ? AND banned_at IS NOT NULL
+					AND (?::int IS NOT NULL OR ?::text IS NOT NULL) THEN ban_cohort_id ELSE ?::int END`
 			)
 			.bind(
 				banned,
 				cohortId,
+				source,
 				banned ? cohortId : null,
 				ids,
 				banned,
 				cohortId,
+				source,
 				banned ? cohortId : null
+			)
+			.run()
+		if (!banned) {
+			await tx
+				.prepare(
+					`UPDATE users SET auto_action_cleared_at = ${NOW_EPOCH}
+					WHERE id = ANY(?::int[]) AND banned_at IS NOT NULL AND (ban_source IS NOT NULL OR ?::boolean)`
+				)
+				.bind(ids, cohortId === null && !cohortBansOnly)
+				.run()
+		}
+		await tx
+			.prepare(
+				`UPDATE users SET ban_source = CASE WHEN ? AND banned_at IS NOT NULL
+					AND (?::int IS NOT NULL OR ?::text IS NOT NULL) THEN ban_source ELSE ?::text END
+				WHERE id = ANY(?::int[]) AND ban_source IS DISTINCT FROM CASE WHEN ? AND banned_at IS NOT NULL
+					AND (?::int IS NOT NULL OR ?::text IS NOT NULL) THEN ban_source ELSE ?::text END`
+			)
+			.bind(
+				banned,
+				cohortId,
+				source,
+				banned ? source : null,
+				ids,
+				banned,
+				cohortId,
+				source,
+				banned ? source : null
 			)
 			.run()
 		await tx
@@ -152,7 +214,8 @@ function banChunk(
 			.bind(banned, ids)
 			.run()
 		const lyricsIds = await recordBanSettlements(tx, ids, { banned })
-		if (banned) for (const user of users) await withdrawPendingSuggestionsBy(tx, user.id)
+		if (banned && source === null)
+			for (const user of users) await withdrawPendingSuggestionsBy(tx, user.id)
 		return { users, lyricsIds }
 	})
 }
@@ -172,6 +235,47 @@ async function recheckReportCases(env: Env, userIds: number[], banned: boolean):
 	} catch (err) {
 		log.error("ban report case recheck failed", { error: String(err) })
 	}
+}
+
+export interface SourceBanGroup {
+	day: string
+	keys: number
+	firstAt: number
+	lastAt: number
+}
+
+const BAN_DAY = "to_char(to_timestamp(banned_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
+
+export async function listSourceBans(env: Env, source: BanSource): Promise<SourceBanGroup[]> {
+	const { results } = await env.DB.prepare(
+		`SELECT ${BAN_DAY} AS day, COUNT(*)::int AS keys, MIN(banned_at) AS first_at, MAX(banned_at) AS last_at
+		FROM users WHERE ban_source = ? AND banned_at IS NOT NULL AND ${LIFTABLE}
+		GROUP BY 1 ORDER BY 1 DESC`
+	)
+		.bind(source)
+		.all<{ day: string; keys: number; first_at: number; last_at: number }>()
+	return results.map((r) => ({
+		day: r.day,
+		keys: Number(r.keys),
+		firstAt: Number(r.first_at),
+		lastAt: Number(r.last_at),
+	}))
+}
+
+export async function liftSourceBans(env: Env, source: BanSource, day: string): Promise<number> {
+	const { results } = await env.DB.prepare(
+		`SELECT key_id FROM users WHERE ban_source = ? AND banned_at IS NOT NULL AND ${BAN_DAY} = ?
+		ORDER BY id`
+	)
+		.bind(source, day)
+		.all<{ key_id: string }>()
+	if (results.length === 0) return 0
+	return setBannedMany(
+		env,
+		results.map((r) => r.key_id),
+		false,
+		{ sourceBansOnly: source }
+	)
 }
 
 export async function isBanned(db: D1Compat, userId: number): Promise<boolean> {
