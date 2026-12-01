@@ -146,75 +146,6 @@ export function cohortNote(e: CohortEvidence): string {
 	return lines.join(" ")
 }
 
-function maximalCliques(
-	adjacency: Map<number, Set<number>>,
-	minSize: number,
-	maxSteps: number
-): number[][] | null {
-	const found: number[][] = []
-	let steps = 0
-	const expand = (r: number[], p: Set<number>, x: Set<number>) => {
-		if (++steps > maxSteps) return
-		if (p.size === 0 && x.size === 0) {
-			if (r.length >= minSize) found.push(r)
-			return
-		}
-		let pivot = -1
-		let best = -1
-		for (const u of [...p, ...x]) {
-			const degree = [...p].filter((v) => adjacency.get(u)?.has(v)).length
-			if (degree > best) {
-				best = degree
-				pivot = u
-			}
-		}
-		for (const v of [...p].filter((v) => !adjacency.get(pivot)?.has(v))) {
-			if (steps > maxSteps) return
-			const neighbours = adjacency.get(v) ?? new Set<number>()
-			expand(
-				[...r, v],
-				new Set([...p].filter((w) => neighbours.has(w))),
-				new Set([...x].filter((w) => neighbours.has(w)))
-			)
-			p.delete(v)
-			x.add(v)
-		}
-	}
-	expand([], new Set(adjacency.keys()), new Set())
-	return steps > maxSteps ? null : found
-}
-
-function linksWithin(adjacency: Map<number, Set<number>>, group: Set<number>, key: number) {
-	let links = 0
-	for (const other of adjacency.get(key) ?? []) if (group.has(other)) links++
-	return links
-}
-
-function isDense(adjacency: Map<number, Set<number>>, group: Set<number>): boolean {
-	const floor = config.voteIntegrity.clique.minDensity * (group.size - 1)
-	return [...group].every((k) => linksWithin(adjacency, group, k) >= floor)
-}
-
-function denseCore(
-	component: number[],
-	adjacency: Map<number, Set<number>>,
-	minSize: number
-): Set<number> | null {
-	const core = new Set(component)
-	let pruned = true
-	while (pruned && core.size >= minSize) {
-		pruned = false
-		const floor = Math.max(minSize - 1, config.voteIntegrity.clique.minDensity * (core.size - 1))
-		for (const k of core) {
-			if (linksWithin(adjacency, core, k) < floor) {
-				core.delete(k)
-				pruned = true
-			}
-		}
-	}
-	return core.size >= minSize ? core : null
-}
-
 function components(adjacency: Map<number, Set<number>>): number[][] {
 	const seen = new Set<number>()
 	const out: number[][] = []
@@ -238,29 +169,80 @@ function components(adjacency: Map<number, Set<number>>): number[][] {
 	return out
 }
 
-function mergeOverlapping(cliques: number[][], adjacency: Map<number, Set<number>>): Set<number>[] {
-	const groups: Set<number>[] = []
-	for (const clique of cliques) {
-		const overlapping = groups.filter(
-			(g) => 2 * clique.filter((k) => g.has(k)).length > Math.min(clique.length, g.size)
-		)
-		const merged = new Set(clique)
-		for (const g of overlapping) for (const k of g) merged.add(k)
-		if (!isDense(adjacency, merged)) {
-			groups.push(new Set(clique))
-			continue
+class MinHeap {
+	private items: { degree: number; key: number }[] = []
+
+	push(degree: number, key: number): void {
+		const items = this.items
+		items.push({ degree, key })
+		let i = items.length - 1
+		while (i > 0) {
+			const parent = (i - 1) >> 1
+			if (items[parent].degree <= items[i].degree) break
+			;[items[parent], items[i]] = [items[i], items[parent]]
+			i = parent
 		}
-		for (const g of overlapping) groups.splice(groups.indexOf(g), 1)
-		groups.push(merged)
 	}
-	return groups
+
+	pop(): { degree: number; key: number } | undefined {
+		const items = this.items
+		const top = items[0]
+		const last = items.pop()
+		if (items.length > 0 && last) {
+			items[0] = last
+			let i = 0
+			for (;;) {
+				const left = 2 * i + 1
+				const right = left + 1
+				let least = i
+				if (left < items.length && items[left].degree < items[least].degree) least = left
+				if (right < items.length && items[right].degree < items[least].degree) least = right
+				if (least === i) break
+				;[items[least], items[i]] = [items[i], items[least]]
+				i = least
+			}
+		}
+		return top
+	}
+}
+
+function densestGroup(
+	keys: Set<number>,
+	adjacency: Map<number, Set<number>>,
+	minSize: number
+): Set<number> | null {
+	const group = new Set(keys)
+	const degree = new Map<number, number>()
+	for (const k of group) {
+		let links = 0
+		for (const other of adjacency.get(k) ?? []) if (group.has(other)) links++
+		degree.set(k, links)
+	}
+	const heap = new MinHeap()
+	for (const [k, d] of degree) heap.push(d, k)
+	while (group.size >= minSize) {
+		const floor = Math.max(minSize - 1, config.voteIntegrity.clique.minDensity * (group.size - 1))
+		let weakest = heap.pop()
+		while (weakest && (!group.has(weakest.key) || degree.get(weakest.key) !== weakest.degree)) {
+			weakest = heap.pop()
+		}
+		if (!weakest) return null
+		if (weakest.degree >= floor) return group
+		group.delete(weakest.key)
+		for (const other of adjacency.get(weakest.key) ?? []) {
+			if (!group.has(other)) continue
+			const d = (degree.get(other) ?? 0) - 1
+			degree.set(other, d)
+			heap.push(d, other)
+		}
+	}
+	return null
 }
 
 export function cliqueGroups(
 	pairs: [number, number][],
 	minSize: number,
-	maxExactKeys = config.voteIntegrity.clique.maxExactKeys,
-	maxSteps = config.voteIntegrity.clique.maxSearchSteps
+	maxGroups = config.voteIntegrity.clique.maxCasesPerRun
 ): number[][] {
 	const adjacency = new Map<number, Set<number>>()
 	const link = (a: number, b: number) => {
@@ -272,21 +254,15 @@ export function cliqueGroups(
 		link(a, b)
 		link(b, a)
 	}
-	const groups: Set<number>[] = []
+	const groups: number[][] = []
 	for (const component of components(adjacency)) {
-		if (component.length < minSize) continue
-		const local = new Map(component.map((k) => [k, adjacency.get(k) ?? new Set<number>()]))
-		const cliques =
-			component.length > maxExactKeys ? null : maximalCliques(local, minSize, maxSteps)
-		if (cliques) {
-			groups.push(...mergeOverlapping(cliques, local))
-			continue
+		const left = new Set(component)
+		while (left.size >= minSize && groups.length < maxGroups) {
+			const group = densestGroup(left, adjacency, minSize)
+			if (!group) break
+			groups.push([...group].sort((a, b) => a - b))
+			for (const k of group) left.delete(k)
 		}
-		const core = denseCore(component, adjacency, minSize)
-		if (core) groups.push(core)
 	}
-	return groups
-		.filter((g) => g.size >= minSize)
-		.map((g) => [...g].sort((a, b) => a - b))
-		.sort((a, b) => a[0] - b[0] || a.length - b.length)
+	return groups.sort((a, b) => a[0] - b[0])
 }

@@ -818,8 +818,7 @@ export async function unfinishedCohortBans(
 	opts: { claimedOnly: boolean }
 ): Promise<{ strikeId: number; keyIds: string[] }[]> {
 	const claimed = opts.claimedOnly
-		? `AND h.acted_at >= (SELECT MIN(e.created_at) FROM council_events e
-				WHERE e.kind = 'vote_held_ban' AND e.ref_id = s.id)`
+		? `AND EXISTS (SELECT 1 FROM council_events e WHERE e.kind = 'vote_held_ban' AND e.ref_id = s.id)`
 		: ""
 	const res = await env.DB.prepare(
 		`SELECT s.id, array_agg(u.key_id ORDER BY u.id) AS key_ids

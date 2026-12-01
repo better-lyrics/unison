@@ -26,29 +26,34 @@ describe("cliqueGroups", () => {
 		expect(cliqueGroups(pairs, 3)).toEqual([[1, 2, 3, 4]])
 	})
 
-	it("regression: a clique touching a group by one key stays its own group", () => {
+	it("regression: keys loosely tied to a clique never join its group", () => {
 		const pairs: [number, number][] = []
 		for (let a = 1; a <= 6; a++) for (let b = a + 1; b <= 6; b++) pairs.push([a, b])
 		pairs.push([1, 20], [1, 21], [20, 21])
-		expect(cliqueGroups(pairs, 3)).toEqual([
-			[1, 20, 21],
-			[1, 2, 3, 4, 5, 6],
-		])
+		expect(cliqueGroups(pairs, 3)).toEqual([[1, 2, 3, 4, 5, 6]])
 	})
 
 	it("regression: a ring of neighbours that overlap a little never chains into one group", () => {
-		const ring: [number, number][] = []
-		for (let i = 0; i < 30; i++) ring.push([i, (i + 1) % 30], [i, (i + 2) % 30])
-		expect(Math.max(...cliqueGroups(ring, 3).map((g) => g.length))).toBeLessThanOrEqual(5)
+		for (const size of [30, 250]) {
+			const ring: [number, number][] = []
+			for (let i = 0; i < size; i++) ring.push([i, (i + 1) % size], [i, (i + 2) % size])
+			const groups = cliqueGroups(ring, 3)
+			expect(Math.max(0, ...groups.map((g) => g.length))).toBeLessThanOrEqual(5)
+			expect(new Set(groups.flat()).size).toBe(groups.flat().length)
+		}
 	})
 
-	it("regression: a large sparse component is not one group, a large dense one is", () => {
-		const ring: [number, number][] = []
-		for (let i = 0; i < 250; i++) ring.push([i, (i + 1) % 250], [i, (i + 2) % 250])
-		expect(cliqueGroups(ring, 3, 200)).toEqual([])
+	it("regression: a tight clique is found inside a large loose component", () => {
+		const pairs: [number, number][] = []
+		for (let a = 0; a < 10; a++) for (let b = a + 1; b < 10; b++) pairs.push([a, b])
+		for (let i = 9; i < 300; i++) pairs.push([i, i + 1])
+		expect(cliqueGroups(pairs, 3)).toEqual([Array.from({ length: 10 }, (_, i) => i)])
+	})
+
+	it("keeps a large dense farm as one group", () => {
 		const farm: [number, number][] = []
 		for (let a = 0; a < 250; a++) for (let b = a + 1; b < 250; b++) farm.push([a, b])
-		expect(cliqueGroups(farm, 3, 200)).toEqual([Array.from({ length: 250 }, (_, i) => i)])
+		expect(cliqueGroups(farm, 3)).toEqual([Array.from({ length: 250 }, (_, i) => i)])
 	})
 })
 
