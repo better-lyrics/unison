@@ -149,6 +149,25 @@ describeIntegration("score-updater xp emission (integration)", () => {
 		expect(await countEvents(submitter, "reached-high")).toBe(1)
 	})
 
+	it("counts a council member's downvote as a standing vote before standing is refreshed", async () => {
+		const lyricId = await insertLyric(await insertUser(), "vidCouncilDown")
+		const member = await insertUser()
+		await pool.query("INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')", [
+			member,
+		])
+		const castAt = config.standing.scoredVotesFrom + 60
+		await pool.query(
+			"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote, created_at, first_cast_at) VALUES ($1, $2, -1, 0, $3, $3)",
+			[lyricId, member, castAt]
+		)
+
+		await recalculateScore(env, lyricId)
+
+		expect(
+			await one("SELECT downvotes, standing_down FROM lyrics WHERE id = $1", [lyricId])
+		).toEqual({ downvotes: 1, standing_down: 1 })
+	})
+
 	describe("discounted keys", () => {
 		const discount = (userId: number) =>
 			pool.query("UPDATE users SET votes_discounted_at = 1 WHERE id = $1", [userId])

@@ -2,7 +2,12 @@ import { config } from "@/config"
 import { isCommittee } from "@/db/committee"
 import { type CouncilEventKind, type CouncilSource, recordCouncilEvent } from "@/db/council-events"
 import { invalidateCacheForLyric, softDeleteLyrics } from "@/db/lyrics"
-import { COUNTED_VOTER_PREDICATE, COUNTED_VOTE_PREDICATE, NOW_EPOCH } from "@/db/predicates"
+import {
+	COUNTED_VOTER_PREDICATE,
+	COUNTED_VOTE_PREDICATE,
+	NOW_EPOCH,
+	hasStanding,
+} from "@/db/predicates"
 import {
 	type CaseSource,
 	type CaseStatus,
@@ -23,7 +28,7 @@ const reasonList = reportHide.reasons.map(() => "?").join(", ")
 
 const qualifyingReports = (asOf: string) => `JOIN users u ON u.id = r.user_id
 	WHERE r.reason IN (${reasonList})
-		AND u.standing_at IS NOT NULL AND ${COUNTED_VOTER_PREDICATE}
+		AND ${hasStanding("u")} AND ${COUNTED_VOTER_PREDICATE}
 		AND r.created_at > COALESCE(
 			(SELECT MAX(kept.decided_at) FROM report_cases kept
 				WHERE kept.lyrics_id = r.lyrics_id AND kept.source = 'reports' AND kept.status = 'kept'
@@ -337,7 +342,7 @@ async function listFlags(
 							'standing', d.standing, 'votedAt', d.first_cast_at
 						) ORDER BY d.first_cast_at, d.user_id)
 						FROM (
-							SELECT v.user_id, v.first_cast_at, u.standing_at IS NOT NULL AS standing,
+							SELECT v.user_id, v.first_cast_at, ${hasStanding("u")} AS standing,
 								(${NOW_EPOCH} - u.created_at) / 86400 AS key_age_days
 							FROM votes v JOIN users u ON u.id = v.user_id
 							WHERE v.lyrics_id = l.id AND v.vote = -1 AND v.is_self_vote = 0

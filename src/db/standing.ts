@@ -1,7 +1,9 @@
 import { config } from "@/config"
 import {
+	COUNTED_VOTER_PREDICATE,
 	COUNTED_VOTE_PREDICATE,
 	NOW_EPOCH,
+	RIVAL_DOWNVOTE_EXPR,
 	councilMember,
 	countedFrom,
 	hasStanding,
@@ -14,7 +16,8 @@ const { earlyVoters, minNet, minConfirmers, maxRefreshPasses } = config.standing
 
 const rankedVotes = (
 	lyricFilter: string
-) => `SELECT v.user_id, v.lyrics_id, v.vote, v.created_at, ${countedFrom("v")} AS counted_from,
+) => `SELECT v.user_id, v.lyrics_id, v.vote, v.created_at, v.first_cast_at,
+		${countedFrom("v")} AS counted_from,
 		ROW_NUMBER() OVER (PARTITION BY v.lyrics_id ORDER BY ${countedFrom("v")}, v.user_id) AS early_rank
 	FROM votes v
 	JOIN users u ON u.id = v.user_id
@@ -28,7 +31,7 @@ const HAS_VERDICT = (l: string) => `(${l}committee_approved_at IS NOT NULL OR ${
 
 const sealCutoff = () =>
 	config.standing.sealCutoff
-		? "AND (vl.committee_approved_at IS NULL OR GREATEST(r.counted_from, r.created_at) < vl.committee_approved_at)"
+		? "AND (vl.committee_approved_at IS NULL OR r.counted_from < vl.committee_approved_at)"
 		: ""
 
 export const confirmedEarlyVotesSql = ({
@@ -40,7 +43,7 @@ export const confirmedEarlyVotesSql = ({
 	confirmer?: string
 	forStanding?: boolean
 } = {}) => `SELECT r.user_id, r.lyrics_id, r.vote,
-		vl.submitter_id, ${VERDICT} AS verdict
+		vl.submitter_id, ${VERDICT} AS verdict${forStanding ? ", r.created_at > r.first_cast_at AS changed" : ""}
 	FROM (${rankedVotes(`v.lyrics_id IN (SELECT id FROM lyrics WHERE ${HAS_VERDICT("")}) AND ${lyricScope}`)}) r
 	JOIN lyrics vl ON vl.id = r.lyrics_id
 	WHERE r.early_rank <= ${earlyVoters} AND ${HAS_VERDICT("vl.")}
@@ -55,11 +58,25 @@ export const confirmedEarlyVotesSql = ({
 const earnedSql = () => `WITH early AS (${confirmedEarlyVotesSql({
 	confirmer: `(u.id = ANY(?::int[]) OR ${councilMember("u.id")})`,
 	forStanding: true,
-})})
-	SELECT user_id FROM early
+})}),
+	changed AS (
+		SELECT v.user_id, vl.submitter_id
+		FROM votes v
+		JOIN users u ON u.id = v.user_id
+		JOIN lyrics vl ON vl.id = v.lyrics_id
+		WHERE v.is_self_vote = 0 AND v.created_at > v.first_cast_at AND ${HAS_VERDICT("vl.")}
+			AND ${COUNTED_VOTER_PREDICATE} AND NOT ${RIVAL_DOWNVOTE_EXPR}
+	),
+	points AS (
+		SELECT user_id, submitter_id, CASE WHEN vote = verdict THEN 1 ELSE -1 END AS point
+		FROM early WHERE NOT changed
+		UNION ALL
+		SELECT user_id, submitter_id, -1 FROM changed
+	)
+	SELECT user_id FROM points
 	GROUP BY user_id
-	HAVING SUM(CASE WHEN vote = verdict THEN 1 ELSE -1 END) >= ${minNet}
-		AND COUNT(DISTINCT submitter_id) FILTER (WHERE vote = verdict) >= 2`
+	HAVING SUM(point) >= ${minNet}
+		AND COUNT(DISTINCT submitter_id) FILTER (WHERE point = 1) >= 2`
 
 export async function refreshStanding(env: Env): Promise<{ flipped: number[]; passes: number }> {
 	const granted = new Set<number>()

@@ -16,6 +16,7 @@ import {
 	LOYAL_ONLY_EXPR_JOINED,
 	NOW_EPOCH,
 	VOTE_HIDE_COUNT_RULE,
+	hasStanding,
 	scoredVotePredicate,
 	voteHideKeepRule,
 } from "@/db/predicates"
@@ -121,7 +122,7 @@ async function recalcPass(
 	if (!row) return null
 
 	const votes = await env.DB.prepare(`
-		SELECT v.vote, u.reputation, u.avg_vote, v.is_self_vote, u.standing_at IS NOT NULL AS standing
+		SELECT v.vote, u.reputation, u.avg_vote, v.is_self_vote, ${hasStanding("u")} AS standing
 		FROM votes v
 		JOIN users u ON v.user_id = u.id
 		WHERE v.lyrics_id = ? AND ${scoredVotePredicate()}

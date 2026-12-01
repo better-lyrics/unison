@@ -191,6 +191,110 @@ describeIntegration("standing (integration)", () => {
 		expect(await hasStanding(voter)).toBe(false)
 	})
 
+	it("regression: a vote changed to match the seal after it was sealed counts as a miss", async () => {
+		const voter = await user()
+		const seal = (target: number) =>
+			db.pool.query("UPDATE lyrics SET committee_approved_at = $2 WHERE id = $1", [target, T0 + 10])
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await vote(target, voter, 1, T0)
+			await seal(target)
+		}
+		const changed = await lyric(await user())
+		await vote(changed, voter, -1, T0)
+		await seal(changed)
+		await db.pool.query(
+			"UPDATE votes SET vote = 1, created_at = $3 WHERE lyrics_id = $1 AND user_id = $2",
+			[changed, voter, T0 + 20]
+		)
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
+	it("regression: a vote changed to match the consensus after it was confirmed counts as a miss", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(await lyric(await user()), [voter, await user(), await user()], 1)
+		}
+		const changed = await lyric(await user())
+		await vote(changed, voter, -1, T0)
+		await consensusOn(changed, [await user(), await user(), await user(), await user()], 1, T0 + 1)
+		await db.pool.query(
+			"UPDATE votes SET vote = 1, created_at = $3 WHERE lyrics_id = $1 AND user_id = $2",
+			[changed, voter, T0 + 6000]
+		)
+		await recalculateScore(db.env, changed)
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
+	it("regression: a confirmer after a late vote change does not turn the miss into credit", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(await lyric(await user()), [voter, await user(), await user()], 1)
+		}
+		const changed = await lyric(await user())
+		await vote(changed, voter, -1, T0)
+		await consensusOn(changed, [await user(), await user(), await user(), await user()], 1, T0 + 1)
+		await db.pool.query(
+			"UPDATE votes SET vote = 1, created_at = $3 WHERE lyrics_id = $1 AND user_id = $2",
+			[changed, voter, T0 + 6000]
+		)
+		await vote(changed, await seedCouncilMember(db, `council-${++seq}`), 1, T0 + 7000)
+		await recalculateScore(db.env, changed)
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
+	it("regression: a vote changed after a council member changed theirs counts as a miss", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(await lyric(await user()), [voter, await user(), await user()], 1)
+		}
+		const changed = await lyric(await user())
+		const member = await seedCouncilMember(db, `council-${++seq}`)
+		await vote(changed, member, -1, T0)
+		await vote(changed, voter, -1, T0 + 1)
+		const change = (userId: number, at: number) =>
+			db.pool.query(
+				"UPDATE votes SET vote = 1, created_at = $3 WHERE lyrics_id = $1 AND user_id = $2",
+				[changed, userId, at]
+			)
+		await change(member, T0 + 2)
+		await change(voter, T0 + 3)
+		await consensusOn(changed, [await user(), await user(), await user(), await user()], 1, T0 + 4)
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
+	it("regression: a changed vote held by the downvote budget still counts as a miss", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(await lyric(await user()), [voter, await user(), await user()], 1)
+		}
+		const target = await lyric(await user())
+		await vote(target, voter, 1, T0)
+		await consensusOn(target, [await user(), await user(), await user(), await user()], -1, T0 + 1)
+		for (let i = 0; i < config.voteBudget.down; i++) {
+			await castVote(db.env, await lyric(await user()), voter, -1)
+		}
+
+		const { countsAt } = await castVote(db.env, target, voter, -1)
+		expect(countsAt).toBeGreaterThan(Date.now() / 1000)
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
 	it("grows standing outward from the council in one refresh", async () => {
 		const first = await user()
 		const second = await user()
