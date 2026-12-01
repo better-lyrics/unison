@@ -49,11 +49,11 @@ describe("planUploadCohorts", () => {
 		expect(summary(sameAddress)).toEqual([{ action: "ban", keys: 10 }])
 	})
 
-	it("holds a large burst of keys that each take a different song, and bans them from one address", () => {
+	it("holds a large burst of keys that each take a different song, even from one address", () => {
 		const keys = Array.from({ length: 27 }, (_, i) => uploader(i + 1, T0 + i * 2, [100 + i]))
 		expect(summary(keys)).toEqual([{ action: "hold", keys: 27 }])
 		const sameAddress = keys.map((k) => ({ ...k, ipHash: "a1b2c3" }))
-		expect(summary(sameAddress)).toEqual([{ action: "ban", keys: 27 }])
+		expect(summary(sameAddress)).toEqual([{ action: "hold", keys: 27 }])
 	})
 
 	it("opens a case for a small cluster only when some of its keys share a song", () => {
@@ -93,6 +93,39 @@ describe("planUploadCohorts", () => {
 		expect(banned.map((k) => k.userId)).not.toContain(999)
 		const held = plans.filter((p) => p.action === "hold").flatMap((p) => p.keys)
 		expect(held.map((k) => k.userId)).toContain(999)
+	})
+
+	it("regression: a new user with two uploads, one of them a song the cohort also hit, is never banned", () => {
+		const keys = Array.from({ length: 10 }, (_, i) =>
+			uploader(
+				i + 1,
+				T0 + i * 5,
+				Array.from({ length: 6 }, (_, j) => (i + j) % 8)
+			)
+		)
+		keys.push(uploader(999, T0 + 45, [3, 500]))
+		const banned = planUploadCohorts(keys)
+			.filter((p) => p.action === "ban")
+			.flatMap((p) => p.keys.map((k) => k.userId))
+		expect(banned).toHaveLength(10)
+		expect(banned).not.toContain(999)
+	})
+
+	it("regression: a new user who only shares an address with the cohort is never banned", () => {
+		const keys = Array.from({ length: 10 }, (_, i) =>
+			uploader(
+				i + 1,
+				T0 + i * 5,
+				Array.from({ length: 6 }, (_, j) => (i + j) % 8),
+				"cgnat-exit"
+			)
+		)
+		keys.push(uploader(999, T0 + 45, [700], "cgnat-exit"))
+		const banned = planUploadCohorts(keys)
+			.filter((p) => p.action === "ban")
+			.flatMap((p) => p.keys.map((k) => k.userId))
+		expect(banned).toHaveLength(10)
+		expect(banned).not.toContain(999)
 	})
 
 	it("never bans exempt keys and holds the rest of their cluster", () => {

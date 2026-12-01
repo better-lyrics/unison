@@ -130,10 +130,9 @@ function banEligible(cluster: UploadCohortKey[]): Set<number> {
 	const songs = cohortSongs(cluster)
 	const eligible = new Set<number>()
 	for (const key of cluster) {
-		const flooding =
-			key.uploads.length >= banMinUploads &&
-			songs.sharedUploads(key) >= banSongShare * key.uploads.length
-		if (flooding || songs.sharesIp(key)) eligible.add(key.userId)
+		const shared = songs.sharedUploads(key)
+		const flooding = shared >= Math.max(banMinUploads, banSongShare * key.uploads.length)
+		if (flooding || (shared > 0 && songs.sharesIp(key))) eligible.add(key.userId)
 	}
 	return eligible
 }
