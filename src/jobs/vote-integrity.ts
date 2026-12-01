@@ -264,6 +264,7 @@ export interface CohortRunAction {
 export interface CohortRun {
 	skipped: boolean
 	dryRun: boolean
+	uploadDryRun: boolean
 	freshVotes: number
 	actions: CohortRunAction[]
 }
@@ -277,44 +278,76 @@ export async function runCohortDetector(
 	opts: { dryRun?: boolean } = {}
 ): Promise<CohortRun> {
 	const dryRun = opts.dryRun ?? config.voteIntegrity.cohort.dryRun
-	const run = await withVoteIntegrityLock(env, false, () => detectCohorts(env, now, dryRun))
-	return run ?? { skipped: true, dryRun, freshVotes: 0, actions: [] }
+	const uploadDryRun = opts.dryRun ?? config.voteIntegrity.uploadCohort.dryRun
+	const run = await withVoteIntegrityLock(env, false, () =>
+		detectCohorts(env, now, { cohort: dryRun, upload_cohort: uploadDryRun })
+	)
+	return run ?? { skipped: true, dryRun, uploadDryRun, freshVotes: 0, actions: [] }
 }
 
-async function detectCohorts(env: Env, now: number, dryRun: boolean): Promise<CohortRun> {
+async function planSafely<T>(detector: string, plan: () => Promise<T[]>): Promise<T[]> {
+	try {
+		return await plan()
+	} catch (err) {
+		log.error("cohort read failed", { detector, error: String(err) })
+		return []
+	}
+}
+
+async function detectCohorts(
+	env: Env,
+	now: number,
+	dry: Record<CohortRunAction["kind"], boolean>
+): Promise<CohortRun> {
+	const allDry = dry.cohort && dry.upload_cohort
 	await finishCohortUnbans(env)
-	await finishCohortBans(env, dryRun)
-	if (!dryRun) await settleLeftoverBans(env)
+	await finishCohortBans(env, allDry)
+	if (!allDry) await settleLeftoverBans(env)
 	const freshVotes = await alertOnVolume(env, now)
 	const actions: CohortRunAction[] = []
 	const handle = async (build: () => Promise<CohortCase>) => {
 		const c = await build()
-		const action = dryRun ? runAction(0, c) : await actOnCase(env, c, now)
+		const action = dry[c.kind] ? runAction(0, c) : await actOnCase(env, c, now)
 		if (action) actions.push(action)
 	}
-	for (const group of await planCohorts(env, await findCohortKeys(env, now), now)) {
+	const votePlans = await planSafely("cohort", async () =>
+		planCohorts(env, await findCohortKeys(env, now), now)
+	)
+	for (const group of votePlans) {
 		await handle(() => voteCase(env, group, now)).catch((err) =>
 			log.error("cohort action failed", { direction: group.direction, error: String(err) })
 		)
 	}
-	for (const group of planUploadCohorts(await findUploadCohortKeys(env, now))) {
+	const uploadPlans = await planSafely("upload_cohort", async () =>
+		planUploadCohorts(await findUploadCohortKeys(env, now))
+	)
+	for (const group of uploadPlans) {
 		await handle(() => uploadCase(env, group, now)).catch((err) =>
 			log.error("upload cohort action failed", { keys: group.keys.length, error: String(err) })
 		)
 	}
-	const acted = actions.filter((a) => a.action !== "hold")
-	if (dryRun) {
-		if (acted.length > 0) await alertDryRun(env, acted)
-		return { skipped: false, dryRun, freshVotes, actions }
+	const run = {
+		skipped: false,
+		dryRun: dry.cohort,
+		uploadDryRun: dry.upload_cohort,
+		freshVotes,
+		actions,
 	}
-	if (actions.length > 0) {
+	const acted = actions.filter((a) => a.action !== "hold")
+	const dryActed = acted.filter((a) => dry[a.kind])
+	if (dryActed.length > 0) await alertDryRun(env, dryActed)
+	const live = actions.filter((a) => !dry[a.kind])
+	if (live.length > 0) {
 		await settlePendingStrikes(env, now)
 		await evictFeedCaches(env)
 		await invalidateCuratorLeaderboardCache(env)
-		log.warn("vote cohorts acted", { actions: actions.length, freshVotes })
+		log.warn("vote cohorts acted", { actions: live.length, freshVotes })
 	}
-	await pageCohortActions(env, acted)
-	return { skipped: false, dryRun, freshVotes, actions }
+	await pageCohortActions(
+		env,
+		acted.filter((a) => !dry[a.kind])
+	)
+	return run
 }
 
 const PAGE_TITLE: Record<CohortRunAction["kind"], string> = {
@@ -352,7 +385,8 @@ async function alertDryRun(env: Env, actions: CohortRunAction[]): Promise<void> 
 		})),
 	})
 	for (const group of byKind(actions)) {
-		const quietKey = `${DRY_RUN_ALERT_KEY}:${group.kind}`
+		const quietKey =
+			group.kind === "cohort" ? DRY_RUN_ALERT_KEY : `${DRY_RUN_ALERT_KEY}:${group.kind}`
 		if ((await env.CACHE.get(quietKey)) !== null) continue
 		await env.CACHE.put(quietKey, "1", {
 			expirationTtl: config.voteIntegrity.cohort.volumeAlert.quietSec,

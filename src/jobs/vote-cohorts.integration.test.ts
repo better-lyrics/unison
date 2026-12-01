@@ -1473,6 +1473,22 @@ describeIntegration("vote cohort detector", () => {
 			expect([...dry, ...live].some((t) => t.includes("vote cohort"))).toBe(false)
 		})
 
+		it("regression: a failed upload read still pages the vote cohorts found in the same run", async () => {
+			const { lyrics } = await curatorWith(12)
+			await burst(lyrics, { keys: 20, dir: -1, perKey: 12, gapSec: 5, start: NOW - 30 * MINUTE })
+			await db.pool.query("ALTER TABLE lyrics_video_ids RENAME TO lyrics_video_ids_away")
+			let result: Awaited<ReturnType<typeof runCohortDetector>> | null = null
+			try {
+				const titles = await ntfyTitles(async () => {
+					result = await runCohortDetector(db.env, NOW, { dryRun: true })
+				})
+				expect(titles).toContain("Unison vote cohort (dry run)")
+			} finally {
+				await db.pool.query("ALTER TABLE lyrics_video_ids_away RENAME TO lyrics_video_ids")
+			}
+			expect(result).toMatchObject({ actions: [{ kind: "cohort", action: "ban", keys: 20 }] })
+		})
+
 		it("links the same song uploaded under different videos", async () => {
 			const start = NOW - 20 * MINUTE
 			const keys: number[] = []

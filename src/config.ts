@@ -287,6 +287,7 @@ export const config = {
 			alertHistorySec: 86400,
 		},
 		uploadCohort: {
+			dryRun: true,
 			clusterSec: 600,
 			minKeys: 5,
 			banClusterSec: 120,
