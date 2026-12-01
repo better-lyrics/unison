@@ -3,6 +3,7 @@ import { type Person, resolvePeople } from "@/db/users"
 import type { D1Compat } from "@/infra/database"
 import type { Env } from "@/types"
 import { ownerDecisionSql } from "@/utils/lyric-patch"
+import { CASE_EVENT_KINDS, sqlList } from "@/utils/strike-kinds"
 
 export type CouncilEventKind =
 	| "seal"
@@ -29,8 +30,10 @@ export type CouncilEventKind =
 	| "vote_cohort"
 	| "vote_clique"
 	| "vote_held_ban"
+	| "upload_cohort"
 
-export const STRIKE_EVENT_KINDS: CouncilEventKind[] = ["vote_strike", "vote_cohort", "vote_clique"]
+export const STRIKE_EVENT_KINDS: CouncilEventKind[] = ["vote_strike", ...CASE_EVENT_KINDS]
+export const STRIKE_EVENT_KINDS_SQL = sqlList(STRIKE_EVENT_KINDS)
 
 export type CouncilSource = "web" | "discord" | "admin" | "system"
 
@@ -68,7 +71,7 @@ export const UNDONE_EXPR = `CASE
 		SELECT 1 FROM boosts b WHERE b.id = e.ref_id AND b.revoked_at IS NOT NULL)
 	WHEN e.kind = 'reject' THEN EXISTS (
 		SELECT 1 FROM rejections r WHERE r.id = e.ref_id AND ${REJECTION_UNDONE})
-	WHEN e.kind IN ('vote_strike', 'vote_cohort', 'vote_clique') THEN EXISTS (
+	WHEN e.kind IN (${STRIKE_EVENT_KINDS_SQL}) THEN EXISTS (
 		SELECT 1 FROM vote_strikes s WHERE s.id = e.ref_id AND s.undone_at IS NOT NULL)
 	ELSE FALSE
 END`
@@ -78,7 +81,7 @@ const ACTIVE_EXPR = `CASE
 		SELECT 1 FROM boosts b WHERE b.id = e.ref_id AND b.revoked_at IS NULL)
 	WHEN e.kind = 'reject' THEN EXISTS (
 		SELECT 1 FROM rejections r WHERE r.id = e.ref_id AND r.revoked_at IS NULL)
-	WHEN e.kind IN ('vote_strike', 'vote_cohort', 'vote_clique') THEN EXISTS (
+	WHEN e.kind IN (${STRIKE_EVENT_KINDS_SQL}) THEN EXISTS (
 		SELECT 1 FROM vote_strikes s WHERE s.id = e.ref_id AND s.undone_at IS NULL)
 	ELSE FALSE
 END`
@@ -200,7 +203,7 @@ export async function listCouncilEvents(
 		`SELECT e.id, e.kind, e.source, e.created_at, e.note, e.ref_id, e.actor_id, e.subject_user_id,
 			l.id AS lyric_id, l.video_id, l.song, l.artist,
 			${UNDONE_EXPR} AS undone, ${ACTIVE_EXPR} AS active,
-			CASE WHEN e.kind IN ('vote_cohort', 'vote_clique') THEN (
+			CASE WHEN e.kind IN (${sqlList(CASE_EVENT_KINDS)}) THEN (
 				SELECT COUNT(*) FROM vote_strike_holds h JOIN users u ON u.id = h.user_id
 				WHERE h.strike_id = e.ref_id AND ${CLAIMABLE_HOLD}
 			) END AS held_count

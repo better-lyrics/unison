@@ -451,6 +451,37 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
 		})
 
+		it("regression: a live upload pass never finishes a failed vote cohort ban while vote cohorts are dry", async () => {
+			const { lyrics } = await curatorWith(12)
+			const keys = await burst(lyrics, {
+				keys: 20,
+				dir: -1,
+				perKey: 12,
+				gapSec: 5,
+				start: NOW - 30 * MINUTE,
+			})
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION cohort_ban_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ${keys[9]} AND NEW.banned_at IS NOT NULL THEN RAISE EXCEPTION 'blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER cohort_ban_fail BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION cohort_ban_fail()"
+			)
+			try {
+				await detect()
+			} finally {
+				await db.pool.query("DROP TRIGGER IF EXISTS cohort_ban_fail ON users")
+				await db.pool.query("DROP FUNCTION IF EXISTS cohort_ban_fail()")
+			}
+
+			await runCohortDetector(db.env, NOW + MINUTE, { dryRun: true, uploadDryRun: false })
+
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+		})
+
 		it("regression: keys a failed ban left unbanned are banned by the next live run, never a dry one", async () => {
 			const { lyrics } = await curatorWith(12)
 			const keys = await burst(lyrics, {
@@ -1340,7 +1371,9 @@ describeIntegration("vote cohort detector", () => {
 				[other.rows[0].id, keys[0], NOW]
 			)
 
-			expect(await unfinishedCohortBans(db.env, { claimedOnly: false })).toEqual([])
+			expect(
+				await unfinishedCohortBans(db.env, { liveKinds: ["cohort", "clique", "upload_cohort"] })
+			).toEqual([])
 		})
 
 		it("regression: cohort and clique cases do not stop the first ring backfill", async () => {
@@ -1375,6 +1408,284 @@ describeIntegration("vote cohort detector", () => {
 			await setBannedMany(db.env, keyIds, true, { cohortId: strike.id })
 
 			expect((await userState(farm)).some((u) => u.banned)).toBe(false)
+		})
+	})
+
+	describe("upload cohorts", () => {
+		const songVideo = (n: number) => `upVid${String(n).padStart(6, "0")}`
+
+		const upload = (
+			userId: number,
+			videoId: string,
+			at: number,
+			song: { title: string; artist: string } = { title: videoId.toLowerCase(), artist: "artist" }
+		) =>
+			db.pool.query(
+				`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format,
+					sync_type, submitter_id, created_at)
+				VALUES ($1, $4, $5, 180, $4, $5, 'gz', 'lrc', 'linesync', $2, $3)`,
+				[videoId, userId, at, song.title, song.artist]
+			)
+
+		async function uploadRing(keys: number, videosFor: (k: number) => number[]): Promise<number[]> {
+			const start = NOW - 20 * MINUTE
+			const ids: number[] = []
+			for (let k = 0; k < keys; k++) {
+				const key = await seedKey(start + k * 5)
+				for (const [i, n] of videosFor(k).entries()) {
+					await upload(key, songVideo(n), start + 2 * MINUTE + i * 10 + k)
+				}
+				ids.push(key)
+			}
+			return ids
+		}
+
+		it("bans keys created together that upload the same songs, and undo brings them back", async () => {
+			const keys = await uploadRing(10, (k) => [
+				k < 4 ? 1 : k < 7 ? 2 : 3,
+				10 + (k % 3),
+				20 + (k % 2),
+			])
+
+			const result = await detect()
+
+			expect(result.actions).toMatchObject([{ kind: "upload_cohort", action: "ban", keys: 10 }])
+			const [strike] = await strikes()
+			expect(strike).toMatchObject({ kind: "upload_cohort", submitter_id: keys[0], repeat: false })
+			expect(strike.evidence[0]).toMatchObject({
+				action: "ban",
+				keyCount: 10,
+				lyricCount: 30,
+				uploads: { songs: 8, sameSongKeys: 5 },
+			})
+			expect((await userState(keys)).every((u) => u.banned && u.ban_cohort_id === strike.id)).toBe(
+				true
+			)
+			expect(await councilKinds()).toContain("upload_cohort")
+
+			const admin = await seedCouncilMember(db, `upload-admin-${process.pid}`)
+			expect(await undoVoteStrike(db.env, strike.id, admin)).toBe("undone")
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+			expect((await detect(NOW + 5 * MINUTE)).actions).toEqual([])
+		})
+
+		it("regression: keys cleared from an upload case are still caught by a vote cohort", async () => {
+			const keys = await uploadRing(20, (k) => [1, 2, 3, 10 + (k % 4)])
+			await detect()
+			const [upload] = await strikes()
+			expect(upload.kind).toBe("upload_cohort")
+			const admin = await seedCouncilMember(db, `upload-clear-${process.pid}`)
+			expect(await undoVoteStrike(db.env, upload.id, admin)).toBe("undone")
+
+			const { curator, lyrics } = await curatorWith(12)
+			for (const [k, key] of keys.entries()) {
+				for (let i = 0; i < 12; i++)
+					await vote(key, lyrics[i], -1, NOW - 10 * MINUTE + k * 2 + i * 4)
+			}
+			await detect(NOW + MINUTE)
+
+			const cohort = (await strikes()).find((s) => s.kind === "cohort")
+			expect(cohort).toMatchObject({ submitter_id: curator })
+			expect((await userState(keys)).every((u) => u.banned && u.ban_cohort_id === cohort?.id)).toBe(
+				true
+			)
+		})
+
+		const holdBlockedBans = async (keys: number[]) => {
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION cohort_ban_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ANY('{${keys.join(",")}}'::int[]) AND NEW.banned_at IS NOT NULL THEN
+						RAISE EXCEPTION 'blocked';
+					END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER cohort_ban_fail BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION cohort_ban_fail()"
+			)
+		}
+
+		const dropBanBlock = async () => {
+			await db.pool.query("DROP TRIGGER IF EXISTS cohort_ban_fail ON users")
+			await db.pool.query("DROP FUNCTION IF EXISTS cohort_ban_fail()")
+		}
+
+		it("regression: undoing an upload case keeps the same keys' vote case hold open", async () => {
+			const keys = await uploadRing(12, (k) => [1, 2, 3, 10 + (k % 4)])
+			const { lyrics } = await curatorWith(12, NOW - 2 * DAY)
+			for (const [k, key] of keys.entries()) {
+				for (let i = 0; i < 12; i++)
+					await vote(key, lyrics[i], 1, NOW - 10 * MINUTE + k * 2 + i * 5)
+			}
+			await detect()
+			const all = await strikes()
+			const voteCase = all.find((s) => s.kind === "cohort")
+			const uploadCase = all.find((s) => s.kind === "upload_cohort")
+			expect(voteCase?.evidence[0].action).toBe("hold")
+			expect(uploadCase?.evidence[0].action).toBe("ban")
+			const admin = await seedCouncilMember(db, `upload-undo-${process.pid}`)
+
+			expect(await undoVoteStrike(db.env, uploadCase?.id ?? 0, admin)).toBe("undone")
+
+			expect(await holds(voteCase?.id ?? 0)).toEqual(keys)
+			expect(await banHeldVoters(db.env, voteCase?.id ?? 0, admin)).toBe("banned")
+			expect(
+				(await userState(keys)).every((u) => u.banned && u.ban_cohort_id === voteCase?.id)
+			).toBe(true)
+		})
+
+		it("regression: undoing a vote cohort ban leaves the key to a standing upload case ban", async () => {
+			const keys = await uploadRing(20, (k) => [1, 2, 3, 10 + (k % 4)])
+			await holdBlockedBans(keys)
+			try {
+				await detect()
+			} finally {
+				await dropBanBlock()
+			}
+			const [uploadCase] = await strikes()
+			expect(uploadCase.kind).toBe("upload_cohort")
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+
+			const { lyrics } = await curatorWith(12)
+			for (const [k, key] of keys.entries()) {
+				for (let i = 0; i < 12; i++)
+					await vote(key, lyrics[i], -1, NOW - 5 * MINUTE + k * 2 + i * 4)
+			}
+			await runCohortDetector(db.env, NOW + MINUTE, { dryRun: false, uploadDryRun: true })
+			const voteCase = (await strikes()).find((s) => s.kind === "cohort")
+			expect(
+				(await userState(keys)).every((u) => u.banned && u.ban_cohort_id === voteCase?.id)
+			).toBe(true)
+
+			const admin = await seedCouncilMember(db, `vote-undo-${process.pid}`)
+			expect(await undoVoteStrike(db.env, voteCase?.id ?? 0, admin)).toBe("undone")
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+
+			await detect(NOW + 2 * MINUTE)
+
+			expect(
+				(await userState(keys)).every((u) => u.banned && u.ban_cohort_id === uploadCase.id)
+			).toBe(true)
+		})
+
+		it("opens a council case for keys created together that each take a different song", async () => {
+			const keys = await uploadRing(20, (k) => [100 + k])
+
+			await detect()
+
+			const [strike] = await strikes()
+			expect(strike).toMatchObject({ kind: "upload_cohort", key_count: 0 })
+			expect(strike.evidence[0]).toMatchObject({ action: "hold", heldCount: 20 })
+			expect(await holds(strike.id)).toEqual(keys)
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+			expect((await detect(NOW + 5 * MINUTE)).actions).toEqual([])
+			expect(await strikes()).toHaveLength(1)
+
+			const admin = await seedCouncilMember(db, `upload-held-${process.pid}`)
+			expect(await banHeldVoters(db.env, strike.id, admin)).toBe("banned")
+			expect((await userState(keys)).every((u) => u.banned && u.ban_cohort_id === strike.id)).toBe(
+				true
+			)
+		})
+
+		it("in dry run, reports an upload cohort and changes nothing", async () => {
+			const keys = await uploadRing(10, (k) => [k < 5 ? 1 : 2, 3, 4])
+
+			const result = await runCohortDetector(db.env, NOW, { dryRun: true })
+
+			expect(result.actions).toMatchObject([{ kind: "upload_cohort", action: "ban", keys: 10 }])
+			expect(await strikes()).toEqual([])
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+		})
+
+		it("pages upload cohorts under their own title, live and in dry run", async () => {
+			await uploadRing(10, (k) => [k < 5 ? 1 : 2, 3, 4])
+
+			const dry = await ntfyTitles(() => runCohortDetector(db.env, NOW, { dryRun: true }))
+			const live = await ntfyTitles(() => detect())
+
+			expect(dry).toContain("Unison upload cohort (dry run)")
+			expect(live).toContain("Unison upload cohort")
+			expect([...dry, ...live].some((t) => t.includes("vote cohort"))).toBe(false)
+		})
+
+		it("regression: a failed upload read still pages the vote cohorts found in the same run", async () => {
+			const { lyrics } = await curatorWith(12)
+			await burst(lyrics, { keys: 20, dir: -1, perKey: 12, gapSec: 5, start: NOW - 30 * MINUTE })
+			await db.pool.query("ALTER TABLE lyrics_video_ids RENAME TO lyrics_video_ids_away")
+			let result: Awaited<ReturnType<typeof runCohortDetector>> | null = null
+			try {
+				const titles = await ntfyTitles(async () => {
+					result = await runCohortDetector(db.env, NOW, { dryRun: true })
+				})
+				expect(titles).toContain("Unison vote cohort (dry run)")
+			} finally {
+				await db.pool.query("ALTER TABLE lyrics_video_ids_away RENAME TO lyrics_video_ids")
+			}
+			expect(result).toMatchObject({ actions: [{ kind: "cohort", action: "ban", keys: 20 }] })
+		})
+
+		it("links the same song uploaded under different videos", async () => {
+			const start = NOW - 20 * MINUTE
+			const keys: number[] = []
+			for (let k = 0; k < 10; k++) {
+				const key = await seedKey(start + k * 5)
+				await upload(key, songVideo(500 + k), start + 2 * MINUTE + k, {
+					title: "paper harbour nova lights",
+					artist: "nova lights",
+				})
+				await upload(key, songVideo(600 + k), start + 3 * MINUTE + k, {
+					title: "glass orchard",
+					artist: "nova lights",
+				})
+				await upload(key, songVideo(700 + k), start + 4 * MINUTE + k, {
+					title: "tin lanterns",
+					artist: "nova lights",
+				})
+				keys.push(key)
+			}
+
+			const result = await detect()
+
+			expect(result.actions).toMatchObject([{ kind: "upload_cohort", action: "ban", keys: 10 }])
+			const [strike] = await strikes()
+			expect(strike.evidence[0]).toMatchObject({ uploads: { songs: 3, sameSongKeys: 10 } })
+		})
+
+		it("regression: titles of artists whose names normalise to nothing never link songs", async () => {
+			const start = NOW - 20 * MINUTE
+			const keys: number[] = []
+			for (let k = 0; k < 10; k++) {
+				const key = await seedKey(start + k * 5)
+				for (let i = 0; i < 3; i++) {
+					await upload(key, songVideo(800 + k * 3 + i), start + 2 * MINUTE + k * 3 + i, {
+						title: "feat",
+						artist: "",
+					})
+				}
+				keys.push(key)
+			}
+
+			await expectNoAction(keys)
+		})
+
+		it("regression: new users uploading through an ordinary hour and busy curators trigger nothing", async () => {
+			const fresh: number[] = []
+			for (let k = 0; k < 4; k++) {
+				const key = await seedKey(NOW - 50 * MINUTE + k * 12 * MINUTE)
+				await upload(key, songVideo(k === 3 ? 1 : 200 + k), NOW - 45 * MINUTE + k * 12 * MINUTE)
+				fresh.push(key)
+			}
+			const regulars: number[] = []
+			for (let k = 0; k < 10; k++) {
+				const key = await seedKey(NOW - 200 * DAY + k)
+				for (let i = 0; i < 5; i++)
+					await upload(key, songVideo(1 + i), NOW - 30 * MINUTE + k * 10 + i)
+				regulars.push(key)
+			}
+
+			await expectNoAction([...fresh, ...regulars])
 		})
 	})
 })
