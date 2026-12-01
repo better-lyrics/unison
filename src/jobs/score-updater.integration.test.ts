@@ -925,6 +925,21 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			expect(await scoreOf(lyricId)).toMatchObject({ effective_score: 1, downvotes: 0 })
 		})
 
+		it("opens a vote case from counted votes that are not scored, without hiding", async () => {
+			const lyricId = await insertLyric(await insertUser(), "vidScoredCase")
+			for (let i = 0; i < 3; i++) await voteAt(lyricId, -1, FROM + 60)
+
+			await recalculateScore(env, lyricId)
+
+			expect(await hiddenSince(lyricId)).toBeNull()
+			expect(
+				await num(
+					"SELECT COUNT(*)::int n FROM report_cases WHERE lyrics_id = $1 AND source = 'votes' AND status = 'open'",
+					[lyricId]
+				)
+			).toBe(1)
+		})
+
 		it("ends a hide kept only by negative votes that do not score", async () => {
 			const lyricId = await insertLyric(await insertUser(), "vidScoredKeep")
 			await voteAt(lyricId, -1, FROM + 60)

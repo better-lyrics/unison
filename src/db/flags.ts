@@ -324,7 +324,11 @@ async function listFlags(
 		`SELECT c.id, c.source, c.lyrics_id, l.video_id, l.song, l.artist, l.submitter_id,
 				c.opened_at, c.status, c.decided_at,
 				CASE WHEN c.source = 'votes' THEN json_build_object(
-					'up', l.upvotes, 'down', l.downvotes,
+					'up', l.upvotes, 'down', (
+						SELECT COUNT(*) FROM votes v JOIN users u ON u.id = v.user_id
+						WHERE v.lyrics_id = l.id AND v.vote = -1 AND v.is_self_vote = 0
+							AND ${COUNTED_VOTE_PREDICATE}
+					),
 					'standingUp', l.standing_up, 'standingDown', l.standing_down,
 					'effectiveScore', l.effective_score,
 					'downvoters', COALESCE((
