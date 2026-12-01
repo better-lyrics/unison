@@ -14,7 +14,7 @@ const { earlyVoters, minNet, minConfirmers, maxRefreshPasses } = config.standing
 
 const rankedVotes = (
 	lyricFilter: string
-) => `SELECT v.user_id, v.lyrics_id, v.vote, ${countedFrom("v")} AS counted_from,
+) => `SELECT v.user_id, v.lyrics_id, v.vote, v.created_at, ${countedFrom("v")} AS counted_from,
 		ROW_NUMBER() OVER (PARTITION BY v.lyrics_id ORDER BY ${countedFrom("v")}, v.user_id) AS early_rank
 	FROM votes v
 	JOIN users u ON u.id = v.user_id
@@ -28,7 +28,7 @@ const HAS_VERDICT = (l: string) => `(${l}committee_approved_at IS NOT NULL OR ${
 
 const sealCutoff = () =>
 	config.standing.sealCutoff
-		? "AND (vl.committee_approved_at IS NULL OR r.counted_from < vl.committee_approved_at)"
+		? "AND (vl.committee_approved_at IS NULL OR GREATEST(r.counted_from, r.created_at) < vl.committee_approved_at)"
 		: ""
 
 export const confirmedEarlyVotesSql = ({

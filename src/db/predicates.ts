@@ -162,7 +162,7 @@ export const countedFrom = (v: string) =>
 export const COUNTED_VOTE_PREDICATE = `(${COUNTED_VOTER_PREDICATE} AND ${VOTE_COUNTS_NOW} AND NOT ${RIVAL_DOWNVOTE_EXPR})`
 
 const scoresCountedVote = () =>
-	`(v.vote = 1 OR u.standing_at IS NOT NULL OR v.created_at < ${config.standing.scoredVotesFrom})`
+	`(v.vote = 1 OR ${hasStanding("u")} OR v.created_at < ${config.standing.scoredVotesFrom})`
 
 export const scoredVotePredicate = () => `(${COUNTED_VOTE_PREDICATE} AND ${scoresCountedVote()})`
 
