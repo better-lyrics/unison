@@ -1,8 +1,8 @@
 import { config } from "@/config"
 import { setBannedMany } from "@/db/bans"
-import { LOCK_NAMESPACE } from "@/infra/database"
 import { findCohortKeys } from "@/db/vote-cohorts"
 import { recordStrikes, unfinishedCohortBans } from "@/db/vote-strikes"
+import { LOCK_NAMESPACE } from "@/infra/database"
 import { recalculateScore } from "@/jobs/score-updater"
 import {
 	VOTE_INTEGRITY_LOCK,
@@ -425,7 +425,7 @@ describeIntegration("vote cohort detector", () => {
 			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
 		})
 
-		it("regression: keys a failed ban left unbanned are banned by the next run", async () => {
+		it("regression: keys a failed ban left unbanned are banned by the next live run, never a dry one", async () => {
 			const { lyrics } = await curatorWith(12)
 			const keys = await burst(lyrics, {
 				keys: 20,
@@ -450,6 +450,9 @@ describeIntegration("vote cohort detector", () => {
 				await db.pool.query("DROP TRIGGER IF EXISTS cohort_ban_fail ON users")
 				await db.pool.query("DROP FUNCTION IF EXISTS cohort_ban_fail()")
 			}
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+
+			await runCohortDetector(db.env, NOW + MINUTE, { dryRun: true })
 			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
 
 			await detect(NOW + 5 * MINUTE)
@@ -1310,7 +1313,7 @@ describeIntegration("vote cohort detector", () => {
 				[other.rows[0].id, keys[0], NOW]
 			)
 
-			expect(await unfinishedCohortBans(db.env)).toEqual([])
+			expect(await unfinishedCohortBans(db.env, { claimedOnly: false })).toEqual([])
 		})
 
 		it("regression: cohort and clique cases do not stop the first ring backfill", async () => {

@@ -36,6 +36,12 @@ describe("cliqueGroups", () => {
 		])
 	})
 
+	it("regression: a ring of neighbours that overlap a little never chains into one group", () => {
+		const ring: [number, number][] = []
+		for (let i = 0; i < 30; i++) ring.push([i, (i + 1) % 30], [i, (i + 2) % 30])
+		expect(Math.max(...cliqueGroups(ring, 3).map((g) => g.length))).toBeLessThanOrEqual(5)
+	})
+
 	it("regression: a large sparse component is not one group, a large dense one is", () => {
 		const ring: [number, number][] = []
 		for (let i = 0; i < 250; i++) ring.push([i, (i + 1) % 250], [i, (i + 2) % 250])

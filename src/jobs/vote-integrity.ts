@@ -275,7 +275,7 @@ export async function runCohortDetector(
 
 async function detectCohorts(env: Env, now: number, dryRun: boolean): Promise<CohortRun> {
 	await finishCohortUnbans(env)
-	await finishCohortBans(env)
+	await finishCohortBans(env, dryRun)
 	if (!dryRun) await settleLeftoverBans(env)
 	const freshVotes = await alertOnVolume(env, now)
 	const actions: CohortRunAction[] = []
@@ -342,8 +342,8 @@ async function finishCohortUnbans(env: Env): Promise<void> {
 	}
 }
 
-async function finishCohortBans(env: Env): Promise<void> {
-	for (const { strikeId, keyIds } of await unfinishedCohortBans(env)) {
+async function finishCohortBans(env: Env, dryRun: boolean): Promise<void> {
+	for (const { strikeId, keyIds } of await unfinishedCohortBans(env, { claimedOnly: dryRun })) {
 		try {
 			await setBannedMany(env, keyIds, true, { cohortId: strikeId })
 			log.warn("cohort ban finished", { strikeId, keys: keyIds.length })

@@ -529,6 +529,13 @@ export async function undoStrike(
 			.prepare("UPDATE vote_strikes SET undone_at = ?, undone_by = ? WHERE id = ?")
 			.bind(now, actorId, strikeId)
 			.run()
+		const banned = await tx
+			.prepare(
+				`SELECT key_id FROM users WHERE ban_cohort_id = ? AND banned_at IS NOT NULL
+				ORDER BY id FOR NO KEY UPDATE`
+			)
+			.bind(strikeId)
+			.all<{ key_id: string }>()
 		await tx
 			.prepare(
 				"UPDATE vote_strike_holds SET released = TRUE, released_at = COALESCE(released_at, ?) WHERE strike_id = ?"
@@ -539,13 +546,6 @@ export async function undoStrike(
 			.prepare("UPDATE users SET votes_discounted_at = NULL WHERE vote_strike_id = ? RETURNING id")
 			.bind(strikeId)
 			.all<{ id: number }>()
-		const banned = await tx
-			.prepare(
-				`SELECT key_id FROM users WHERE ban_cohort_id = ? AND banned_at IS NOT NULL
-				ORDER BY id FOR NO KEY UPDATE`
-			)
-			.bind(strikeId)
-			.all<{ key_id: string }>()
 		const txEnv = { ...env, DB: tx }
 		await revokeStrikePenaltyXp(txEnv, strikeId)
 		const lifted = await liftLaterRepeats(txEnv, submitter.id, strikeId, strike.detected_at)
@@ -814,12 +814,17 @@ export async function releaseStrikeKeys(tx: D1Compat, userIds: number[]): Promis
 }
 
 export async function unfinishedCohortBans(
-	env: Env
+	env: Env,
+	opts: { claimedOnly: boolean }
 ): Promise<{ strikeId: number; keyIds: string[] }[]> {
+	const claimed = opts.claimedOnly
+		? `AND h.acted_at >= (SELECT MIN(e.created_at) FROM council_events e
+				WHERE e.kind = 'vote_held_ban' AND e.ref_id = s.id)`
+		: ""
 	const res = await env.DB.prepare(
 		`SELECT s.id, array_agg(u.key_id ORDER BY u.id) AS key_ids
 		FROM vote_strikes s
-		JOIN vote_strike_holds h ON h.strike_id = s.id AND h.acted AND NOT h.released
+		JOIN vote_strike_holds h ON h.strike_id = s.id AND h.acted AND NOT h.released ${claimed}
 		JOIN users u ON u.id = h.user_id
 		WHERE s.kind IN ('cohort', 'clique') AND s.undone_at IS NULL
 			AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)

@@ -184,29 +184,35 @@ function maximalCliques(
 	return steps > maxSteps ? null : found
 }
 
+function linksWithin(adjacency: Map<number, Set<number>>, group: Set<number>, key: number) {
+	let links = 0
+	for (const other of adjacency.get(key) ?? []) if (group.has(other)) links++
+	return links
+}
+
+function isDense(adjacency: Map<number, Set<number>>, group: Set<number>): boolean {
+	const floor = config.voteIntegrity.clique.minDensity * (group.size - 1)
+	return [...group].every((k) => linksWithin(adjacency, group, k) >= floor)
+}
+
 function denseCore(
 	component: number[],
 	adjacency: Map<number, Set<number>>,
 	minSize: number
 ): Set<number> | null {
 	const core = new Set(component)
-	const degree = (k: number) => [...(adjacency.get(k) ?? [])].filter((n) => core.has(n)).length
 	let pruned = true
-	while (pruned) {
+	while (pruned && core.size >= minSize) {
 		pruned = false
+		const floor = Math.max(minSize - 1, config.voteIntegrity.clique.minDensity * (core.size - 1))
 		for (const k of core) {
-			if (degree(k) < minSize - 1) {
+			if (linksWithin(adjacency, core, k) < floor) {
 				core.delete(k)
 				pruned = true
 			}
 		}
 	}
-	if (core.size < minSize) return null
-	let ends = 0
-	for (const k of core) ends += degree(k)
-	return ends / (core.size * (core.size - 1)) >= config.voteIntegrity.clique.minDensity
-		? core
-		: null
+	return core.size >= minSize ? core : null
 }
 
 function components(adjacency: Map<number, Set<number>>): number[][] {
@@ -232,17 +238,19 @@ function components(adjacency: Map<number, Set<number>>): number[][] {
 	return out
 }
 
-function mergeOverlapping(cliques: number[][]): Set<number>[] {
+function mergeOverlapping(cliques: number[][], adjacency: Map<number, Set<number>>): Set<number>[] {
 	const groups: Set<number>[] = []
 	for (const clique of cliques) {
 		const overlapping = groups.filter(
 			(g) => 2 * clique.filter((k) => g.has(k)).length > Math.min(clique.length, g.size)
 		)
 		const merged = new Set(clique)
-		for (const g of overlapping) {
-			for (const k of g) merged.add(k)
-			groups.splice(groups.indexOf(g), 1)
+		for (const g of overlapping) for (const k of g) merged.add(k)
+		if (!isDense(adjacency, merged)) {
+			groups.push(new Set(clique))
+			continue
 		}
+		for (const g of overlapping) groups.splice(groups.indexOf(g), 1)
 		groups.push(merged)
 	}
 	return groups
@@ -271,7 +279,7 @@ export function cliqueGroups(
 		const cliques =
 			component.length > maxExactKeys ? null : maximalCliques(local, minSize, maxSteps)
 		if (cliques) {
-			groups.push(...mergeOverlapping(cliques))
+			groups.push(...mergeOverlapping(cliques, local))
 			continue
 		}
 		const core = denseCore(component, adjacency, minSize)
