@@ -119,6 +119,7 @@ Every concept has one owner. Some of them, so you know the pattern:
   `src/utils/tiers.ts`, `src/utils/xp.ts`. Clients read these fields and never recompute them.
 - Voter standing and the early-vote rule: `src/db/standing.ts`. Hides, reputation, consensus XP,
   report qualification and the primary slot all read it.
+  `hasStanding` and `exemptFromAutoAction` live in `src/db/predicates.ts`.
 - Ban settlements: `src/db/ban-settlements.ts`, settled by `settleBans` in `src/jobs/score-updater.ts`.
 - Fresh keys (first-day upload hold and limit, vote hold): `config.freshKey`, helpers in `src/db/predicates.ts`.
 - Cohort case kinds: `src/utils/strike-kinds.ts` (`CASE_EVENT_OF`, SQL lists; the web parity test reads it).

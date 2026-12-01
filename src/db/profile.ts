@@ -160,6 +160,7 @@ export async function hasSubmissionForVideo(
 		`SELECT 1 AS found FROM lyrics l
 		 JOIN users u ON u.id = l.submitter_id
 		 WHERE u.key_id = ? AND l.video_id = ? AND l.deleted_at IS NULL
+		   AND NOT ${heldBySubmitter("l.", "u")}
 		 LIMIT 1`
 	)
 		.bind(keyId, videoId)

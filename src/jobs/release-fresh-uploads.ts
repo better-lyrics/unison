@@ -49,7 +49,8 @@ export function recordReleasedFillsFor(env: Env, userIds: number[]): Promise<num
 	if (userIds.length === 0) return Promise.resolve(0)
 	return recordReleasedFills(
 		env,
-		`${HELD_UPLOADS} AND u.id = ANY(?::int[]) AND ${freshKeyEndsAt("u")} <= ${NOW_EPOCH}`,
+		`${HELD_UPLOADS} AND u.id = ANY(?::int[]) AND ${freshKeyEndsAt("u")} <= ${NOW_EPOCH}
+			AND EXISTS (SELECT 1 FROM lyrics_requests r WHERE r.video_id = l.video_id)`,
 		[userIds]
 	)
 }

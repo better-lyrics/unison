@@ -7,7 +7,12 @@ const log = new Logger("cleanup")
 const BATCH_SIZE = 500
 
 export async function cleanupFulfilledRequests(env: Env): Promise<{ deleted: number }> {
-	await releaseFreshUploads(env)
+	try {
+		await releaseFreshUploads(env)
+	} catch (err) {
+		log.error("release before cleanup failed, skipping cleanup", { error: String(err) })
+		return { deleted: 0 }
+	}
 	let deleted = 0
 
 	while (true) {

@@ -5,6 +5,7 @@ import { lapseUnqualifiedCases, reopenCasesReportedBy } from "@/db/flags"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
+import { freshKeyEndsAt } from "@/db/predicates"
 import { releaseStrikeKeys, releasedKeys } from "@/db/vote-strikes"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import type { D1Compat } from "@/infra/database"
@@ -27,6 +28,8 @@ export async function setBannedMany(
 ): Promise<number> {
 	let count = 0
 	const userIds: number[] = []
+	const releasedWhileBanned: number[] = []
+	const now = Math.floor(Date.now() / 1000)
 	const lyricsIds = new Set<number>()
 	const invalidated = new Set<string>()
 	const { banChunkSize } = config.moderation
@@ -41,6 +44,14 @@ export async function setBannedMany(
 			)
 			count += chunk.users.length
 			userIds.push(...chunk.users.map((u) => u.id))
+			if (!banned) {
+				for (const u of chunk.users) {
+					const until = Number(u.fresh_until)
+					if (u.banned_at !== null && until > Number(u.banned_at) && until <= now) {
+						releasedWhileBanned.push(u.id)
+					}
+				}
+			}
 			for (const user of chunk.users) await invalidateCacheForAccount(env, user.key_id, invalidated)
 			const inFlight = await recordBanSettlements(
 				env.DB,
@@ -56,7 +67,7 @@ export async function setBannedMany(
 				env,
 				[...lyricsIds].sort((a, b) => a - b),
 				invalidated,
-				banned ? [] : userIds
+				releasedWhileBanned
 			)
 		}
 	}
@@ -91,11 +102,12 @@ function banChunk(
 	return env.DB.transaction(async (tx) => {
 		const found = await tx
 			.prepare(
-				`SELECT id, key_id FROM users WHERE key_id = ANY(?::text[])
+				`SELECT id, key_id, banned_at, ${freshKeyEndsAt("users")} AS fresh_until
+				FROM users WHERE key_id = ANY(?::text[])
 				${cohortBansOnly ? "AND ban_cohort_id IS NOT NULL" : ""} ORDER BY id FOR NO KEY UPDATE`
 			)
 			.bind(keyIds)
-			.all<{ id: number; key_id: string }>()
+			.all<{ id: number; key_id: string; banned_at: number | null; fresh_until: number }>()
 		let users = found.results
 		if (banned && cohortId !== null) {
 			if (!(await cohortStillOpen(tx, cohortId))) return { users: [], lyricsIds: [] }

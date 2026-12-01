@@ -288,6 +288,7 @@ describeIntegration("fresh key uploads (integration)", () => {
 		)
 		await setBanned(db.env, "fresh-key", true)
 		await age(fresh, holdSec + config.freshKey.releaseLookbackSec + 3600)
+		await db.pool.query("UPDATE users SET banned_at = created_at + 60 WHERE id = $1", [fresh])
 		await releaseFreshUploads(db.env)
 
 		await setBanned(db.env, "fresh-key", false)

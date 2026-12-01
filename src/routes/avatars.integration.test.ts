@@ -245,6 +245,24 @@ describeIntegration("PUT /avatars/me (integration)", () => {
 				expect(body.code).toBe("SONG_NOT_SUBMITTED")
 			})
 
+			it("rejects a song held from a new key with 403 and shows no cover for it", async () => {
+				await db.pool.query(
+					"UPDATE users SET created_at = EXTRACT(EPOCH FROM NOW())::INTEGER WHERE id = $1",
+					[userId]
+				)
+				await submitSong(userId)
+				await storeArt()
+				const { status, body } = await put({ type: "song", ref: SONG })
+				expect(status).toBe(403)
+				expect(body.code).toBe("SONG_NOT_SUBMITTED")
+
+				await db.pool.query(
+					"UPDATE users SET avatar_type = 'song', avatar_ref = $1 WHERE id = $2",
+					[SONG, userId]
+				)
+				expect(await resolveAvatarUrl(db.env, KEY)).toBeNull()
+			})
+
 			it("rejects a submitted song without a cover with 409", async () => {
 				await submitSong(userId)
 				db.cache.store.set(artworkCacheKey(SONG), "__none__")
