@@ -1,6 +1,8 @@
+import { applyOverrides } from "./utils/config-overrides"
+
 export const COMMUNITY_KEY_ID = "cea10b57de8e060ed1a180a00c2bc717a2ab4f231d88fd33ffa6a50a04f23b6e"
 
-export const config = {
+const defaults = {
 	og: {
 		cacheControl: "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
 		downloadCacheControl: "public, max-age=300",
@@ -602,5 +604,15 @@ export const config = {
 		],
 	},
 } as const
+
+const loaded = applyOverrides(
+	defaults,
+	["voteIntegrity", "freshKey"],
+	"VOTE_INTEGRITY_OVERRIDES",
+	process.env.VOTE_INTEGRITY_OVERRIDES
+)
+
+export const config = loaded.config
+export const configOverridesActive = loaded.active
 
 export type Config = typeof config
