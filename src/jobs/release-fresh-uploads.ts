@@ -1,20 +1,19 @@
 import { config } from "@/config"
 import { recordFulfillment } from "@/db/fulfillments"
 import { invalidateCacheForVideos } from "@/db/lyrics"
-import { AUTO_HIDE_PREDICATE_JOINED, NOW_EPOCH, freshKeyExempt } from "@/db/predicates"
+import { AUTO_HIDE_PREDICATE_JOINED, NOW_EPOCH, freshKeyEndsAt } from "@/db/predicates"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
 
 const log = new Logger("cron")
 
-const { holdSec, releaseLookbackSec } = config.freshKey
+const { releaseLookbackSec } = config.freshKey
 
 const RELEASED = `FROM lyrics l JOIN users u ON u.id = l.submitter_id
 	WHERE l.deleted_at IS NULL
-		AND u.created_at <= ${NOW_EPOCH} - ${holdSec}
-		AND u.created_at > ${NOW_EPOCH} - ${holdSec + releaseLookbackSec}
-		AND l.created_at < u.created_at + ${holdSec}
-		AND NOT ${freshKeyExempt("u")}`
+		AND ${freshKeyEndsAt("u")} <= ${NOW_EPOCH}
+		AND ${freshKeyEndsAt("u")} > ${NOW_EPOCH} - ${releaseLookbackSec}
+		AND l.created_at < ${freshKeyEndsAt("u")}`
 
 export async function releaseFreshUploads(
 	env: Env

@@ -120,6 +120,7 @@ Every concept has one owner. Some of them, so you know the pattern:
 - Voter standing and the early-vote rule: `src/db/standing.ts`. Hides, reputation, consensus XP,
   report qualification and the primary slot all read it.
 - Ban settlements: `src/db/ban-settlements.ts`, settled by `settleBans` in `src/jobs/score-updater.ts`.
+- Fresh keys (first-day upload hold and limit, vote hold): `config.freshKey`, helpers in `src/db/predicates.ts`.
 - Vote budgets: `src/db/vote-budget.ts` holds every vote from a key younger than
   `voteBudget.freshKeyHoldSec` until that age, and spreads downvotes so no 24h counts more than
   `voteBudget.down` (`votes.counts_at`, `vote_budget_ledger`); council members are exempt.

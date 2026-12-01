@@ -8,6 +8,7 @@ import {
 	AUTO_HIDE_WITH_SUBMITTER,
 	BANNED_SUBMITTER_PREDICATE_JOINED,
 	PROVEN_EXPR_JOINED,
+	READABLE_BY_VIEWER,
 	RANKING_EXPR,
 	RANKING_EXPR_JOINED,
 	RANKING_EXPR_VARIANT,
@@ -22,7 +23,7 @@ import {
 import { closeOpenCasesForDeletedLyric, lockLyricCases } from "@/db/report-cases"
 import { updateReputations } from "@/db/reputation"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
-import { LOCK_NAMESPACE, advisoryXactLockIds } from "@/infra/database"
+import { type D1Compat, LOCK_NAMESPACE, advisoryXactLockIds } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env, LyricsRow, LyricsSearchResult, LyricsSubmission } from "@/types"
 import { compress, decompress, isCompressed } from "@/utils/compression"
@@ -553,14 +554,28 @@ export async function searchBySongArtist(
 	return results.results
 }
 
+export async function isLyricReadable(
+	db: D1Compat,
+	id: number,
+	viewerId: number | null
+): Promise<boolean> {
+	const row = await db
+		.prepare(
+			`SELECT 1 FROM lyrics l LEFT JOIN users u ON u.id = l.submitter_id
+			WHERE l.id = ? AND l.deleted_at IS NULL AND ${READABLE_BY_VIEWER}`
+		)
+		.bind(id, viewerId)
+		.first()
+	return row !== null
+}
+
 export async function getLyricsById(
 	env: Env,
 	id: number,
 	viewerId: number | null = null
 ): Promise<LyricsRow | null> {
 	const result = await env.DB.prepare(
-		`${LYRICS_WITH_SUBMITTER} WHERE l.id = ? AND l.deleted_at IS NULL AND NOT ${BANNED_SUBMITTER_PREDICATE_JOINED}
-			AND (NOT ${heldBySubmitter("l.", "u")} OR l.submitter_id = ?)`
+		`${LYRICS_WITH_SUBMITTER} WHERE l.id = ? AND l.deleted_at IS NULL AND ${READABLE_BY_VIEWER}`
 	)
 		.bind(id, viewerId)
 		.first<LyricsRow>()

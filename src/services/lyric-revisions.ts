@@ -27,7 +27,7 @@ import {
 	setRevisionStatus,
 	supersedePending,
 } from "@/db/lyric-revisions"
-import { invalidateCacheForLyric } from "@/db/lyrics"
+import { invalidateCacheForLyric, isLyricReadable } from "@/db/lyrics"
 import { notify } from "@/db/notifications"
 import { type SuggestStanding, suggestStanding } from "@/db/suggest-standing"
 import type { D1Compat } from "@/infra/database"
@@ -716,24 +716,34 @@ export async function withdrawPending(
 	})
 }
 
-async function visibleLyric(env: Env, lyricsId: number): Promise<LyricRevisionState | null> {
+async function visibleLyric(
+	env: Env,
+	lyricsId: number,
+	viewerId: number | null
+): Promise<LyricRevisionState | null> {
+	if (!(await isLyricReadable(env.DB, lyricsId, viewerId))) return null
 	const lyric = await loadLyricState(env.DB, lyricsId, false)
 	if (!lyric || lyric.deleted_at !== null) return null
 	if (lyric.current_revision_id === null) await ensureBaseRevision(env.DB, lyricsId)
 	return lyric
 }
 
-export async function listRevisions(env: Env, lyricsId: number): Promise<RevisionSummary[] | null> {
-	if (!(await visibleLyric(env, lyricsId))) return null
+export async function listRevisions(
+	env: Env,
+	lyricsId: number,
+	viewerId: number | null = null
+): Promise<RevisionSummary[] | null> {
+	if (!(await visibleLyric(env, lyricsId, viewerId))) return null
 	return listRevisionSummaries(env.DB, lyricsId)
 }
 
 export async function getRevisionDetail(
 	env: Env,
 	lyricsId: number,
-	revisionId: number
+	revisionId: number,
+	viewerId: number | null = null
 ): Promise<RevisionDetail | null> {
-	const lyric = await visibleLyric(env, lyricsId)
+	const lyric = await visibleLyric(env, lyricsId, viewerId)
 	if (!lyric) return null
 	const row = await getRevisionRow(env.DB, lyricsId, revisionId)
 	const summary = await getRevisionSummary(env.DB, lyricsId, revisionId)
@@ -752,9 +762,10 @@ export async function diffRevisions(
 	env: Env,
 	lyricsId: number,
 	revisionId: number,
-	againstId: number | null
+	againstId: number | null,
+	viewerId: number | null = null
 ): Promise<RevisionDiff | null> {
-	if (!(await visibleLyric(env, lyricsId))) return null
+	if (!(await visibleLyric(env, lyricsId, viewerId))) return null
 	const target = await getRevisionRow(env.DB, lyricsId, revisionId)
 	if (!target) return null
 	const base =

@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { findSongForVideo } from "@/db/artwork"
 import { getMySubmissions } from "@/db/feed"
 import {
 	countVariantsByVideoId,
@@ -11,6 +12,7 @@ import {
 } from "@/db/lyrics"
 import { getSubmissionsByUser } from "@/db/profile"
 import { releaseFreshUploads } from "@/jobs/release-fresh-uploads"
+import { diffRevisions, getRevisionDetail, listRevisions } from "@/services/lyric-revisions"
 import {
 	type IntegrationDb,
 	describeIntegration,
@@ -81,6 +83,7 @@ describeIntegration("fresh key uploads (integration)", () => {
 		const fresh = await seedKey("fresh-key", 60)
 		const { id: publicId } = await submitLyrics(db.env, submission("Xq3vB7nP0aA"), settled)
 		const { id } = await submitLyrics(db.env, submission("Xq3vB7nP0aA"), fresh)
+		await submitLyrics(db.env, submission("Xq3vB7nP0aG"), fresh)
 
 		expect((await findByVideoId(db.env, "Xq3vB7nP0aA"))?.id).toBe(publicId)
 		expect((await findVariantsByVideoId(db.env, "Xq3vB7nP0aA", 10)).map((r) => r.id)).toEqual([
@@ -89,11 +92,24 @@ describeIntegration("fresh key uploads (integration)", () => {
 		expect(await countVariantsByVideoId(db.env, "Xq3vB7nP0aA")).toBe(1)
 		expect(await getLyricsById(db.env, id)).toBeNull()
 		expect(await getSubmissionsByUser(db.env, "fresh-key", 10, null)).toEqual([])
+		expect(await findSongForVideo(db.env, "Xq3vB7nP0aG")).toBeNull()
 
 		await age(fresh, holdSec + 60)
 		db.cache.store.clear()
 		expect(await countVariantsByVideoId(db.env, "Xq3vB7nP0aA")).toBe(2)
 		expect((await getLyricsById(db.env, id))?.id).toBe(id)
+	})
+
+	it("regression: a held lyric's revisions are readable only by its owner", async () => {
+		const fresh = await seedKey("fresh-key", 60)
+		const { id } = await submitLyrics(db.env, submission("Xq3vB7nP0aF"), fresh)
+		const [base] = (await listRevisions(db.env, id, fresh)) ?? []
+		expect(base).toBeDefined()
+
+		expect(await listRevisions(db.env, id)).toBeNull()
+		expect(await getRevisionDetail(db.env, id, base.id)).toBeNull()
+		expect(await diffRevisions(db.env, id, base.id, null)).toBeNull()
+		expect((await getRevisionDetail(db.env, id, base.id, fresh))?.lyrics).toContain("lanterns")
 	})
 
 	it("shows a held lyric to its owner with the time it is released", async () => {

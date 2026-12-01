@@ -1,3 +1,4 @@
+import { AUTO_HIDE_WITH_SUBMITTER } from "@/db/predicates"
 import type { Env } from "@/types"
 
 export interface StoredArtwork {
@@ -185,7 +186,8 @@ export async function findSongForVideo(env: Env, videoId: string): Promise<Video
 		`SELECT song, artist, isrc FROM (
 		   SELECT l.song, l.artist, l.isrc, 0 AS source, (l.video_id = ?) AS is_primary, l.id
 		   FROM lyrics l
-		   WHERE l.deleted_at IS NULL
+		   LEFT JOIN users u ON u.id = l.submitter_id
+		   WHERE l.deleted_at IS NULL AND NOT ${AUTO_HIDE_WITH_SUBMITTER}
 		     AND (l.video_id = ? OR l.id IN (SELECT lyrics_id FROM lyrics_video_ids WHERE video_id = ?))
 		   UNION ALL
 		   SELECT song, artist, NULL AS isrc, 1 AS source, FALSE AS is_primary, 0 AS id
