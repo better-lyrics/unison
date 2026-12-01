@@ -139,14 +139,22 @@ export function cohortNote(e: CohortEvidence): string {
 		)
 	}
 	if (e.keyCount > 0 && e.heldCount > 0) {
-		lines.push(`${count(e.heldCount, "more key")} ${e.heldCount === 1 ? "waits" : "wait"} for the council.`)
+		lines.push(
+			`${count(e.heldCount, "more key")} ${e.heldCount === 1 ? "waits" : "wait"} for the council.`
+		)
 	}
 	return lines.join(" ")
 }
 
-function maximalCliques(adjacency: Map<number, Set<number>>, minSize: number): number[][] {
+function maximalCliques(
+	adjacency: Map<number, Set<number>>,
+	minSize: number,
+	maxSteps: number
+): number[][] | null {
 	const found: number[][] = []
+	let steps = 0
 	const expand = (r: number[], p: Set<number>, x: Set<number>) => {
+		if (++steps > maxSteps) return
 		if (p.size === 0 && x.size === 0) {
 			if (r.length >= minSize) found.push(r)
 			return
@@ -161,6 +169,7 @@ function maximalCliques(adjacency: Map<number, Set<number>>, minSize: number): n
 			}
 		}
 		for (const v of [...p].filter((v) => !adjacency.get(pivot)?.has(v))) {
+			if (steps > maxSteps) return
 			const neighbours = adjacency.get(v) ?? new Set<number>()
 			expand(
 				[...r, v],
@@ -172,7 +181,32 @@ function maximalCliques(adjacency: Map<number, Set<number>>, minSize: number): n
 		}
 	}
 	expand([], new Set(adjacency.keys()), new Set())
-	return found
+	return steps > maxSteps ? null : found
+}
+
+function denseCore(
+	component: number[],
+	adjacency: Map<number, Set<number>>,
+	minSize: number
+): Set<number> | null {
+	const core = new Set(component)
+	const degree = (k: number) => [...(adjacency.get(k) ?? [])].filter((n) => core.has(n)).length
+	let pruned = true
+	while (pruned) {
+		pruned = false
+		for (const k of core) {
+			if (degree(k) < minSize - 1) {
+				core.delete(k)
+				pruned = true
+			}
+		}
+	}
+	if (core.size < minSize) return null
+	let ends = 0
+	for (const k of core) ends += degree(k)
+	return ends / (core.size * (core.size - 1)) >= config.voteIntegrity.clique.minDensity
+		? core
+		: null
 }
 
 function components(adjacency: Map<number, Set<number>>): number[][] {
@@ -215,7 +249,8 @@ function mergeOverlapping(cliques: number[][]): Set<number>[] {
 export function cliqueGroups(
 	pairs: [number, number][],
 	minSize: number,
-	maxExactKeys = config.voteIntegrity.clique.maxExactKeys
+	maxExactKeys = config.voteIntegrity.clique.maxExactKeys,
+	maxSteps = config.voteIntegrity.clique.maxSearchSteps
 ): number[][] {
 	const adjacency = new Map<number, Set<number>>()
 	const link = (a: number, b: number) => {
@@ -230,13 +265,15 @@ export function cliqueGroups(
 	const groups: Set<number>[] = []
 	for (const component of components(adjacency)) {
 		if (component.length < minSize) continue
-		if (component.length > maxExactKeys) {
-			// Exact search is exponential; a component this large and this dense is one farm.
-			groups.push(new Set(component.filter((k) => (adjacency.get(k)?.size ?? 0) >= minSize - 1)))
+		const local = new Map(component.map((k) => [k, adjacency.get(k) ?? new Set<number>()]))
+		const cliques =
+			component.length > maxExactKeys ? null : maximalCliques(local, minSize, maxSteps)
+		if (cliques) {
+			groups.push(...mergeOverlapping(cliques))
 			continue
 		}
-		const local = new Map(component.map((k) => [k, adjacency.get(k) ?? new Set<number>()]))
-		groups.push(...mergeOverlapping(maximalCliques(local, minSize)))
+		const core = denseCore(component, adjacency, minSize)
+		if (core) groups.push(core)
 	}
 	return groups
 		.filter((g) => g.size >= minSize)

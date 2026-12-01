@@ -25,6 +25,15 @@ describe("cliqueGroups", () => {
 		]
 		expect(cliqueGroups(pairs, 3)).toEqual([[1, 2, 3, 4]])
 	})
+
+	it("regression: a large sparse component is not one group, a large dense one is", () => {
+		const ring: [number, number][] = []
+		for (let i = 0; i < 250; i++) ring.push([i, (i + 1) % 250], [i, (i + 2) % 250])
+		expect(cliqueGroups(ring, 3, 200)).toEqual([])
+		const farm: [number, number][] = []
+		for (let a = 0; a < 250; a++) for (let b = a + 1; b < 250; b++) farm.push([a, b])
+		expect(cliqueGroups(farm, 3, 200)).toEqual([Array.from({ length: 250 }, (_, i) => i)])
+	})
 })
 
 describe("creationClusters", () => {

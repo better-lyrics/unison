@@ -294,6 +294,8 @@ export const config = {
 			minJaccard: 0.5,
 			minKeys: 3,
 			maxExactKeys: 200,
+			maxSearchSteps: 50_000,
+			minDensity: 0.5,
 			dryRunQuietSec: 7 * 86400,
 			readTimeoutMs: 60_000,
 		},
