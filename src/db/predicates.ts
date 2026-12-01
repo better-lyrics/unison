@@ -1,4 +1,5 @@
 import { COMMUNITY_KEY_ID, config } from "@/config"
+import { patchSql } from "@/utils/lyric-patch"
 import { sameFamilySql } from "@/utils/strike-kinds"
 
 export const NOW_EPOCH = "EXTRACT(EPOCH FROM NOW())::INTEGER"
@@ -69,6 +70,10 @@ export const editorsSql = (lyric: string) => `SELECT r.author_id, MAX(r.created_
 		AND NOT ${bannedUserPredicate("r.author_id")}
 	GROUP BY r.author_id`
 
+export const bannedSuggestionSql = (revision: string, lyric: string) =>
+	`(${revision}.status NOT IN ('live', 'past') AND ${patchSql(revision, lyric)}
+		AND ${bannedUserPredicate(`${revision}.author_id`)})`
+
 const buildBannedSubmitterPredicate = (prefix: string) =>
 	bannedUserPredicate(`${prefix}submitter_id`)
 
@@ -102,6 +107,9 @@ export const recentlyReleased = (prefix: string, user: string) =>
 
 const freshKeyPredicate = (user: string) =>
 	`(${user}.created_at > ${NOW_EPOCH} - ${holdSec} AND NOT ${freshKeyExempt(user)})`
+
+export const autoActionable = (user: string) =>
+	`(${freshKeyPredicate(user)} AND NOT ${exemptFromAutoAction(user)} AND ${user}.auto_action_cleared_at IS NULL)`
 
 export const freshKeyUntil = (user: string) =>
 	`CASE WHEN ${freshKeyPredicate(user)} THEN ${freshKeyEndsAt(user)} END`
@@ -203,8 +211,13 @@ export const REPORT_HIDE_PREDICATE = buildReportHidePredicate("")
 
 export const VOTE_HIDE_PREDICATE = buildVoteHidePredicate("")
 
+const buildModeratedPredicate = (prefix: string) =>
+	`(${buildVoteHidePredicate(prefix)} OR ${buildReportHidePredicate(prefix)})`
+
+export const MODERATED_PREDICATE_JOINED = buildModeratedPredicate("l.")
+
 const buildOwnerHidePredicate = (prefix: string) =>
-	`(${buildVoteHidePredicate(prefix)} OR ${buildBannedSubmitterPredicate(prefix)} OR ${buildReportHidePredicate(prefix)})`
+	`(${buildModeratedPredicate(prefix)} OR ${buildBannedSubmitterPredicate(prefix)})`
 
 export const OWNER_HIDE_PREDICATE = buildOwnerHidePredicate("")
 export const OWNER_HIDE_PREDICATE_JOINED = buildOwnerHidePredicate("l.")
@@ -217,9 +230,11 @@ export const AUTO_HIDE_PREDICATE_JOINED = buildAutoHidePredicate("l.")
 
 export const AUTO_HIDE_WITH_SUBMITTER = `(${OWNER_HIDE_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")})`
 
+export const ownedOrPublic = (viewer: string) =>
+	`(l.submitter_id = ${viewer} OR NOT (${BANNED_SUBMITTER_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")}))`
+
 export const readableBy = (viewer: string) =>
-	`(l.submitter_id = ${viewer} OR ${councilMember(viewer)}
-		OR NOT (${BANNED_SUBMITTER_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")}))`
+	`(${ownedOrPublic(viewer)} OR ${councilMember(viewer)})`
 
 export const UNDECIDED_LYRIC_JOINED = `l.deleted_at IS NULL
 	AND l.committee_approved_at IS NULL

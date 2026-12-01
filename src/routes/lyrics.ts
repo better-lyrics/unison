@@ -350,7 +350,7 @@ export const lyricsRoutes = (env: Env) =>
 				const [userVote, fulfilled, revision] = await Promise.all([
 					lyricsUserId ? getUserVote(env, result.id, lyricsUserId) : Promise.resolve(null),
 					getFulfillmentByLyricsId(env, result.id),
-					getRevisionBar(env.DB, result),
+					getRevisionBar(env.DB, result, lyricsBearerUserId),
 				])
 				const marks = await buildSealMarks(env, [result])
 				const actors = await resolveActors(env, peopleIds([result]))

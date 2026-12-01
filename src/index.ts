@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
-import { config } from "@/config"
+import { config, configOverridesActive } from "@/config"
 import { refreshCatalogue } from "@/db/avatar-presets"
 import { pruneKeyOrigins } from "@/db/key-origins"
 import { pruneVoteBudgetLedger } from "@/db/vote-budget"
@@ -25,8 +25,8 @@ import { backfillVideoIds } from "@/jobs/backfill-video-ids"
 import { backfillVideoLinks } from "@/jobs/backfill-video-links"
 import { backfillXp } from "@/jobs/backfill-xp"
 import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
-import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
 import { runDumpJob } from "@/jobs/dump"
+import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
 import { pruneNotifications, queueOwnerReminders } from "@/jobs/notifications"
 import { RELEASE_CRON, releaseFreshUploads } from "@/jobs/release-fresh-uploads"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
@@ -75,6 +75,8 @@ const log = new Logger("app")
 const httpLog = new Logger("http")
 const cronLog = new Logger("cron")
 const erroredRequests = new WeakSet<Request>()
+
+if (configOverridesActive) log.info("config overrides active")
 
 const SPA = loadSpa(resolve(process.cwd(), "web/dist"))
 

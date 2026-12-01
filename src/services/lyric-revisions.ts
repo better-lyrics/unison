@@ -13,6 +13,7 @@ import {
 	getRevisionRow,
 	getRevisionSummary,
 	insertRevision,
+	isPublicRevision,
 	listPendingRevisionRows,
 	listRevisionSummaries,
 	loadLyricState,
@@ -547,9 +548,13 @@ async function pendingTaken(
 	userId: number
 ): Promise<boolean> {
 	if (!isPatch(userId, lyric.submitter_id)) return false
-	if (await isBanned(db, userId)) return true
 	const pending = await getPendingRevisionRow(db, lyric.id)
-	return pending !== null && pending.author_id !== userId
+	if (pending === null || pending.author_id === userId) return false
+	return (
+		pending.author_id === null ||
+		pending.author_id === lyric.submitter_id ||
+		!(await isBanned(db, pending.author_id))
+	)
 }
 
 // Runs before the row lock so a slow TypeSafe call never holds it.
@@ -586,7 +591,6 @@ async function commitRevision(
 	const access = await editAccess(env, lyricsId, userId)
 	if (access === "not_found") return { ok: false, reason: "not_found" }
 	if (!revert) {
-		if (access === "banned") return { ok: false, reason: "pending_taken" }
 		if (access === "needs_lyric") return NEEDS_LYRIC
 	}
 	for (let attempt = 0; ; attempt++) {
@@ -740,7 +744,7 @@ export async function listRevisions(
 	viewerId: number | null = null
 ): Promise<RevisionSummary[] | null> {
 	if (!(await visibleLyric(env, lyricsId, viewerId))) return null
-	return listRevisionSummaries(env.DB, lyricsId)
+	return listRevisionSummaries(env.DB, lyricsId, viewerId)
 }
 
 export async function getRevisionDetail(
@@ -750,7 +754,7 @@ export async function getRevisionDetail(
 	viewerId: number | null = null
 ): Promise<RevisionDetail | null> {
 	const lyric = await visibleLyric(env, lyricsId, viewerId)
-	if (!lyric) return null
+	if (!lyric || !(await isPublicRevision(env.DB, lyricsId, revisionId, viewerId))) return null
 	const row = await getRevisionRow(env.DB, lyricsId, revisionId)
 	const summary = await getRevisionSummary(env.DB, lyricsId, revisionId)
 	if (!row || !summary) return null
@@ -772,6 +776,9 @@ export async function diffRevisions(
 	viewerId: number | null = null
 ): Promise<RevisionDiff | null> {
 	if (!(await visibleLyric(env, lyricsId, viewerId))) return null
+	if (!(await isPublicRevision(env.DB, lyricsId, revisionId, viewerId))) return null
+	if (againstId !== null && !(await isPublicRevision(env.DB, lyricsId, againstId, viewerId)))
+		return null
 	const target = await getRevisionRow(env.DB, lyricsId, revisionId)
 	if (!target) return null
 	const base =
@@ -871,6 +878,8 @@ async function decide(
 				now: Math.floor(Date.now() / 1000),
 			})
 			if (!decision.ok && decision.reason !== "owner_window") return decision
+			if (!(await isPublicRevision(tx, lyricsId, revisionId)))
+				return { ok: false, reason: "not_found" }
 			if (revision.status === "superseded" || revision.status === "withdrawn") {
 				return { ok: false, reason: "stale" }
 			}

@@ -2,7 +2,7 @@ import { config } from "@/config"
 import { isCommittee } from "@/db/committee"
 import { type CouncilSource, recordCouncilEvent } from "@/db/council-events"
 import { type CouncilPerson, type PersonDecor, toCouncilPerson } from "@/db/council-person"
-import { UNDECIDED_LYRIC_JOINED } from "@/db/predicates"
+import { UNDECIDED_LYRIC_JOINED, bannedSuggestionSql } from "@/db/predicates"
 import { type Person, resolvePeople } from "@/db/users"
 import { type D1Compat, advisoryXactLock } from "@/infra/database"
 import type { Env } from "@/types"
@@ -67,7 +67,8 @@ interface BookmarkRow {
 const HELD_ITEM = `EXISTS (SELECT 1 FROM committee_members c WHERE c.user_id = b.user_id)
 	AND CASE WHEN b.item_type = 'seal'
 		THEN EXISTS (SELECT 1 FROM lyrics l WHERE l.id = b.item_id AND ${UNDECIDED_LYRIC_JOINED})
-		ELSE EXISTS (SELECT 1 FROM lyric_revisions r WHERE r.id = b.item_id AND r.status = 'pending')
+		ELSE EXISTS (SELECT 1 FROM lyric_revisions r JOIN lyrics l ON l.id = r.lyrics_id
+			WHERE r.id = b.item_id AND r.status = 'pending' AND NOT ${bannedSuggestionSql("r", "l")})
 	END`
 
 const ACTIVE_SELECT = `SELECT b.id, b.user_id, b.item_type, b.item_id, b.created_at,
@@ -146,7 +147,8 @@ async function itemLyricsId(
 			: await db
 					.prepare(
 						`SELECT r.lyrics_id FROM lyric_revisions r JOIN lyrics l ON l.id = r.lyrics_id
-						 WHERE r.id = ? AND r.status = 'pending' AND NOT ${ownerWindowOpenSql("r", "l")}`
+						 WHERE r.id = ? AND r.status = 'pending' AND NOT ${ownerWindowOpenSql("r", "l")}
+							AND NOT ${bannedSuggestionSql("r", "l")}`
 					)
 					.bind(itemId)
 					.first<{ lyrics_id: number | string }>()

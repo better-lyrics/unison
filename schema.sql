@@ -1016,3 +1016,8 @@ DO $$ BEGIN
         ALTER TABLE key_origins ALTER COLUMN asn TYPE BIGINT;
     END IF;
 END $$;
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_source TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_action_cleared_at INTEGER;
+CREATE INDEX IF NOT EXISTS idx_users_ban_source ON users(ban_source, banned_at) WHERE ban_source IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_reports_user ON reports(user_id);

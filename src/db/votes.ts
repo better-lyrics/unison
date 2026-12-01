@@ -31,19 +31,12 @@ async function castVoteAttempt(
 	vote: 1 | -1,
 	retryOnConflict: boolean
 ): Promise<CastVoteResult> {
-	const lyrics = await env.DB.prepare(
-		`SELECT submitter_id, deleted_at,
-			EXISTS (SELECT 1 FROM users WHERE id = ? AND banned_at IS NOT NULL) AS voter_banned
-		 FROM lyrics WHERE id = ?`
-	)
-		.bind(userId, lyricsId)
-		.first<{ submitter_id: number | null; deleted_at: number | null; voter_banned: boolean }>()
+	const lyrics = await env.DB.prepare("SELECT submitter_id, deleted_at FROM lyrics WHERE id = ?")
+		.bind(lyricsId)
+		.first<{ submitter_id: number | null; deleted_at: number | null }>()
 
 	if (lyrics?.deleted_at != null) {
 		return { success: false, message: "Lyrics no longer available", countsAt: null }
-	}
-	if (lyrics?.voter_banned) {
-		return { success: true, message: "Vote recorded", countsAt: null }
 	}
 
 	const isSelfVote = lyrics?.submitter_id === userId ? 1 : 0

@@ -1,10 +1,9 @@
 import { getPublicKey, registerPublicKey } from "@/db/publicKeys"
-import { getOrCreateUser } from "@/db/users"
 import { Logger } from "@/infra/logger"
+import { resolveCaller } from "@/services/caller"
 import type { Env } from "@/types"
 import { isTimestampFresh, verifyKeyId, verifySignature } from "@/utils/crypto"
 import { ErrorCode, buildError } from "@/utils/errors"
-import { clientOrigin } from "@/utils/read-rate-limit"
 import { bearerToken, getSession } from "@/utils/session"
 import { Elysia, status } from "elysia"
 
@@ -68,11 +67,7 @@ export const eitherAuth = new Elysia({ name: "either-auth" }).derive(
 			if (!record) {
 				return status(401, buildError(ErrorCode.AUTH_REQUIRED))
 			}
-			const user = await getOrCreateUser(
-				env,
-				record.keyId,
-				clientOrigin(ctx.headers, env.EDGE_SHARED_SECRET)
-			)
+			const user = await resolveCaller(env, record.keyId, ctx.request, ctx.headers)
 			log.debug("bearer authenticated", { keyId: record.keyId, userId: user.id })
 			return {
 				keyId: record.keyId,
@@ -125,11 +120,7 @@ export const eitherAuth = new Elysia({ name: "either-auth" }).derive(
 			return status(401, buildError(ErrorCode.INVALID_SIGNATURE))
 		}
 
-		const user = await getOrCreateUser(
-			env,
-			payload.keyId,
-			clientOrigin(ctx.headers, env.EDGE_SHARED_SECRET)
-		)
+		const user = await resolveCaller(env, payload.keyId, ctx.request, ctx.headers)
 		log.debug("authenticated", { keyId: payload.keyId, userId: user.id })
 		return {
 			keyId: payload.keyId,

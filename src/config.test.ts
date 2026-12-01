@@ -1,5 +1,5 @@
 import { config } from "@/config"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 describe("config additions for abuse mitigation", () => {
 	it("exposes autoHide.reputationPenalty", () => {
@@ -74,5 +74,41 @@ describe("voteIntegrity", () => {
 	it("needs more than one upvote to call a key loyal to a submitter", () => {
 		expect(v.loyalMinVotes).toBeGreaterThan(1)
 		expect(Number.isInteger(v.loyalMinVotes)).toBe(true)
+	})
+})
+
+describe("VOTE_INTEGRITY_OVERRIDES", () => {
+	const boot = async (overrides: string) => {
+		vi.stubEnv("VOTE_INTEGRITY_OVERRIDES", overrides)
+		vi.resetModules()
+		return (await import("@/config")).config
+	}
+
+	afterEach(() => {
+		vi.unstubAllEnvs()
+		vi.resetModules()
+	})
+
+	it("fails the boot on an unknown key or a wrong type", async () => {
+		await expect(boot('{"voteIntegrity":{"cohort":{"minKeyz":1234}}}')).rejects.toThrow(
+			"VOTE_INTEGRITY_OVERRIDES"
+		)
+		await expect(boot('{"voteIntegrity":{"cohort":{"minKeys":"1234"}}}')).rejects.toThrow(
+			"VOTE_INTEGRITY_OVERRIDES"
+		)
+		await expect(boot('{"voteIntegrity":{"cohort":{"minKeys":12.5}}}')).rejects.toThrow(
+			"VOTE_INTEGRITY_OVERRIDES"
+		)
+		await expect(boot('{"ranking":{"recencyWeight":1234}}')).rejects.toThrow(
+			"VOTE_INTEGRITY_OVERRIDES"
+		)
+		await expect(boot("{not json")).rejects.toThrow("VOTE_INTEGRITY_OVERRIDES")
+	})
+
+	it("merges an override over the defaults and keeps the keys beside it", async () => {
+		const loaded = await boot('{"voteIntegrity":{"cohort":{"minKeys":1234}}}')
+		expect(loaded.voteIntegrity.cohort.minKeys).toBe(1234)
+		expect(loaded.voteIntegrity.cohort.windowSec).toBe(config.voteIntegrity.cohort.windowSec)
+		expect(loaded.voteIntegrity.clique).toEqual(config.voteIntegrity.clique)
 	})
 })

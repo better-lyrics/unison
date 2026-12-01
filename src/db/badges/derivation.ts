@@ -1,6 +1,6 @@
 import { config } from "@/config"
 import { getFulfillmentStatsBySubmitter } from "@/db/fulfillments"
-import { VOTE_COUNTS_NOW, countedFrom } from "@/db/predicates"
+import { COUNTED_VOTER_PREDICATE, VOTE_COUNTS_NOW, countedFrom } from "@/db/predicates"
 import type { Env } from "@/types"
 import { isLinkBlacklisted } from "@/utils/blacklist"
 import { BADGES } from "./definitions"
@@ -125,10 +125,13 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 			env,
 			`SELECT COUNT(*) AS n FROM votes v
 			 JOIN lyrics l ON l.id = v.lyrics_id
+			 JOIN users u ON u.id = v.user_id
 			 WHERE v.user_id = ? AND v.vote = 1 AND v.is_self_vote = 0 AND ${VOTE_COUNTS_NOW}
+			   AND ${COUNTED_VOTER_PREDICATE}
 			   AND l.deleted_at IS NULL AND l.effective_score >= ?
-			   AND (SELECT COUNT(*) FROM votes v2
-				WHERE v2.lyrics_id = v.lyrics_id AND ${countedFrom("v2")} < ${countedFrom("v")}) < ?`,
+			   AND (SELECT COUNT(*) FROM votes v2 JOIN users u ON u.id = v2.user_id
+				WHERE v2.lyrics_id = v.lyrics_id AND ${COUNTED_VOTER_PREDICATE}
+					AND ${countedFrom("v2")} < ${countedFrom("v")}) < ?`,
 			userId,
 			winnerScore,
 			earlyWindow

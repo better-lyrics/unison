@@ -1,5 +1,6 @@
 import { config } from "@/config"
 import { notify } from "@/db/notifications"
+import { bannedSuggestionSql } from "@/db/predicates"
 import { WAITING_KINDS } from "@/notifications/kinds"
 import type { Env, PendingReason } from "@/types"
 import { ownerlessSql, patchSql, suggestionDecider } from "@/utils/lyric-patch"
@@ -28,7 +29,7 @@ export async function queueOwnerReminders(
 		 FROM lyric_revisions r
 		 JOIN lyrics l ON l.id = r.lyrics_id
 		 WHERE r.status = 'pending'
-			AND ${patchSql("r", "l")}
+			AND ${patchSql("r", "l")} AND NOT ${bannedSuggestionSql("r", "l")}
 			AND l.deleted_at IS NULL
 			AND r.created_at + ? BETWEEN ? AND ?`
 	)

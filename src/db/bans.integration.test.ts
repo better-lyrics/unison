@@ -1,4 +1,5 @@
-import { setBanned, setBannedMany } from "@/db/bans"
+import { config } from "@/config"
+import { liftSourceBans, listSourceBans, setBanned, setBannedMany } from "@/db/bans"
 import { createBoost } from "@/db/boost"
 import { getGlobalFeed } from "@/db/feed"
 import {
@@ -12,12 +13,18 @@ import {
 import { castVote } from "@/db/votes"
 import { recalculateScore, updateScores } from "@/jobs/score-updater"
 import { runVoteIntegrity } from "@/jobs/vote-integrity"
+import { lyricsRoutes } from "@/routes/lyrics"
+import { revisionRoutes } from "@/routes/revisions"
+import { voteRoutes } from "@/routes/votes"
+import { saveRevision } from "@/services/lyric-revisions"
 import {
 	type IntegrationDb,
 	describeIntegration,
 	openIntegrationDb,
+	seedSession,
 	wipeCouncilTables,
 } from "@/test/integration-harness"
+import { readRevisionFixture, swapWords } from "@/test/lyric-fixtures"
 import type { LyricsSubmission } from "@/types"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -702,7 +709,7 @@ describeIntegration("shadowban (integration)", () => {
 			expect(await confidenceXp()).toBe(1)
 		})
 
-		it("accepts a banned user's vote without recording it", async () => {
+		it("records a banned user's vote without counting it", async () => {
 			const banned = await seedUser(BANNED_KEY)
 			const other = await seedUser(OTHER_KEY)
 			const lyric = await submit(other)
@@ -712,7 +719,7 @@ describeIntegration("shadowban (integration)", () => {
 
 			expect(result.success).toBe(true)
 			const votes = await db.pool.query("SELECT 1 FROM votes WHERE lyrics_id = $1", [lyric])
-			expect(votes.rowCount).toBe(0)
+			expect(votes.rowCount).toBe(1)
 			const row = await db.pool.query("SELECT vote_count FROM lyrics WHERE id = $1", [lyric])
 			expect(row.rows[0].vote_count).toBe(0)
 		})
@@ -823,6 +830,320 @@ describeIntegration("shadowban (integration)", () => {
 			expect(calls).toHaveLength(1)
 			const body = JSON.parse(String(calls[0][1]?.body)) as { videoIds: string[] }
 			expect(body.videoIds.sort()).toEqual(["VID00000009", ...voted])
+		})
+	})
+
+	describe("write requests", () => {
+		const EDGE_SECRET = "integration-edge-secret"
+		const LRC = readRevisionFixture("amazing-grace.lrc")
+		const CREATED_AT = Math.floor(Date.now() / 1000) - 3600
+
+		const seedFreshKey = async (keyId: string, token: string): Promise<number> => {
+			seedSession(db, token, keyId)
+			return (
+				await db.pool.query("INSERT INTO users (key_id, created_at) VALUES ($1, $2) RETURNING id", [
+					keyId,
+					CREATED_AT,
+				])
+			).rows[0].id as number
+		}
+
+		const send = async (
+			route: "votes" | "lyrics" | "revisions",
+			method: string,
+			path: string,
+			token: string,
+			body?: unknown,
+			headers: Record<string, string> = {}
+		) => {
+			const app = { votes: voteRoutes, lyrics: lyricsRoutes, revisions: revisionRoutes }[route](
+				db.env
+			)
+			const res = await app.handle(
+				new Request(`http://localhost${path}`, {
+					method,
+					headers: {
+						authorization: `Bearer ${token}`,
+						...(body === undefined ? {} : { "content-type": "application/json" }),
+						...headers,
+					},
+					body: body === undefined ? undefined : JSON.stringify(body),
+				})
+			)
+			return { status: res.status, body: await res.json() }
+		}
+
+		const sameShape = (value: unknown, own: Set<unknown>): unknown => {
+			if (Array.isArray(value)) return value.map((v) => sameShape(v, own))
+			if (value && typeof value === "object") {
+				return Object.fromEntries(
+					Object.entries(value).map(([k, v]) => [
+						k,
+						(typeof v === "string" && own.has(v)) || /(^id$|Id$|At$|^displayName$)/.test(k)
+							? typeof v
+							: sameShape(v, own),
+					])
+				)
+			}
+			return value
+		}
+
+		it("ignores the edge flag without the matching edge secret", async () => {
+			db.env.EDGE_SHARED_SECRET = EDGE_SECRET
+			try {
+				await seedFreshKey(BANNED_KEY, "token-a")
+				const lyric = await submit(await seedUser(OTHER_KEY))
+				await send(
+					"votes",
+					"POST",
+					`/lyrics/${lyric}/vote`,
+					"token-a",
+					{ vote: 1 },
+					{
+						"x-edge-secret": "integration-edge-secreX",
+						"x-edge-verdict": "1",
+					}
+				)
+			} finally {
+				db.env.EDGE_SHARED_SECRET = null
+			}
+
+			const row = await db.pool.query("SELECT banned_at FROM users WHERE key_id = $1", [BANNED_KEY])
+			expect(row.rows[0].banned_at).toBeNull()
+		})
+
+		it("acts on a flagged write, and the council lifts that day's group", async () => {
+			db.env.EDGE_SHARED_SECRET = EDGE_SECRET
+			const edge = { "x-edge-secret": EDGE_SECRET, "x-edge-verdict": "1" }
+			let vote: Awaited<ReturnType<typeof send>>
+			try {
+				await seedFreshKey(BANNED_KEY, "token-a")
+				const lyric = await submit(await seedUser(OTHER_KEY))
+				vote = await send("votes", "POST", `/lyrics/${lyric}/vote`, "token-a", { vote: -1 }, edge)
+			} finally {
+				db.env.EDGE_SHARED_SECRET = null
+			}
+
+			expect(vote.status).toBe(200)
+			const row = await db.pool.query("SELECT banned_at, ban_source FROM users WHERE key_id = $1", [
+				BANNED_KEY,
+			])
+			expect(row.rows[0].banned_at).not.toBeNull()
+			expect(row.rows[0].ban_source).toBe("edge")
+			const groups = await listSourceBans(db.env, "edge")
+			expect(groups.map((g) => g.keys)).toEqual([1])
+
+			expect(await liftSourceBans(db.env, "edge", groups[0].day)).toBe(1)
+			const lifted = await db.pool.query(
+				"SELECT banned_at, ban_source FROM users WHERE key_id = $1",
+				[BANNED_KEY]
+			)
+			expect(lifted.rows[0]).toEqual({ banned_at: null, ban_source: null })
+		})
+
+		it("refuses an auto action on an exempt, older or cleared key even when called directly", async () => {
+			const member = await seedFreshKey("member-key", "token-m")
+			await db.pool.query("INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')", [
+				member,
+			])
+			const older = await seedFreshKey("older-key", "token-o")
+			await db.pool.query("UPDATE users SET created_at = $2 WHERE id = $1", [
+				older,
+				CREATED_AT - config.freshKey.holdSec,
+			])
+			const cleared = await seedFreshKey("cleared-key", "token-c")
+			await db.pool.query("UPDATE users SET auto_action_cleared_at = $2 WHERE id = $1", [
+				cleared,
+				CREATED_AT,
+			])
+
+			const standing = await seedFreshKey("standing-key", "token-s")
+			await db.pool.query("UPDATE users SET standing_at = $2 WHERE id = $1", [standing, CREATED_AT])
+
+			for (const keyId of ["member-key", "older-key", "cleared-key", "standing-key"]) {
+				expect(await setBanned(db.env, keyId, true, { source: "edge" })).toBe(false)
+			}
+			const { rows } = await db.pool.query(
+				"SELECT COUNT(*)::int AS n FROM users WHERE banned_at IS NOT NULL"
+			)
+			expect(rows[0].n).toBe(0)
+		})
+
+		it("keeps a lyric from a banned key out of reach of council votes", async () => {
+			const member = await seedFreshKey("member-key", "token-m")
+			await db.pool.query("INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')", [
+				member,
+			])
+			const lyric = await submit(await seedUser(OTHER_KEY))
+			await setBanned(db.env, OTHER_KEY, true)
+
+			const vote = await send("votes", "POST", `/lyrics/${lyric}/vote`, "token-m", { vote: 1 })
+			expect(vote.status).toBe(404)
+		})
+
+		it("never acts again on a key an admin unbanned", async () => {
+			db.env.EDGE_SHARED_SECRET = EDGE_SECRET
+			const edge = { "x-edge-secret": EDGE_SECRET, "x-edge-verdict": "1" }
+			try {
+				await seedFreshKey(BANNED_KEY, "token-a")
+				const lyric = await submit(await seedUser(OTHER_KEY))
+				await send("votes", "POST", `/lyrics/${lyric}/vote`, "token-a", { vote: -1 }, edge)
+				await setBanned(db.env, BANNED_KEY, true)
+				await setBanned(db.env, BANNED_KEY, false)
+				await send("votes", "POST", `/lyrics/${lyric}/vote`, "token-a", { vote: 1 }, edge)
+			} finally {
+				db.env.EDGE_SHARED_SECRET = null
+			}
+
+			const row = await db.pool.query("SELECT banned_at FROM users WHERE key_id = $1", [BANNED_KEY])
+			expect(row.rows[0].banned_at).toBeNull()
+		})
+
+		it("never acts again on a key the council lifted", async () => {
+			db.env.EDGE_SHARED_SECRET = EDGE_SECRET
+			const edge = { "x-edge-secret": EDGE_SECRET, "x-edge-verdict": "1" }
+			try {
+				await seedFreshKey(BANNED_KEY, "token-a")
+				const lyric = await submit(await seedUser(OTHER_KEY))
+				await send("votes", "POST", `/lyrics/${lyric}/vote`, "token-a", { vote: -1 }, edge)
+				const [group] = await listSourceBans(db.env, "edge")
+				expect(await liftSourceBans(db.env, "edge", group.day)).toBe(1)
+				await send("votes", "POST", `/lyrics/${lyric}/vote`, "token-a", { vote: 1 }, edge)
+			} finally {
+				db.env.EDGE_SHARED_SECRET = null
+			}
+
+			const row = await db.pool.query("SELECT banned_at FROM users WHERE key_id = $1", [BANNED_KEY])
+			expect(row.rows[0].banned_at).toBeNull()
+		})
+
+		it("never acts on a council member", async () => {
+			db.env.EDGE_SHARED_SECRET = EDGE_SECRET
+			try {
+				const member = await seedFreshKey(BANNED_KEY, "token-a")
+				await db.pool.query(
+					"INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')",
+					[member]
+				)
+				const lyric = await submit(await seedUser(OTHER_KEY))
+				await send(
+					"votes",
+					"POST",
+					`/lyrics/${lyric}/vote`,
+					"token-a",
+					{ vote: 1 },
+					{
+						"x-edge-secret": EDGE_SECRET,
+						"x-edge-verdict": "1",
+					}
+				)
+			} finally {
+				db.env.EDGE_SHARED_SECRET = null
+			}
+
+			const row = await db.pool.query("SELECT banned_at FROM users WHERE key_id = $1", [BANNED_KEY])
+			expect(row.rows[0].banned_at).toBeNull()
+		})
+
+		it("never acts on a key older than the new-key window", async () => {
+			db.env.EDGE_SHARED_SECRET = EDGE_SECRET
+			try {
+				const userId = await seedFreshKey(BANNED_KEY, "token-a")
+				await db.pool.query("UPDATE users SET created_at = $2 WHERE id = $1", [
+					userId,
+					Math.floor(Date.now() / 1000) - config.freshKey.holdSec - 60,
+				])
+				const lyric = await submit(await seedUser(OTHER_KEY))
+				await send(
+					"votes",
+					"POST",
+					`/lyrics/${lyric}/vote`,
+					"token-a",
+					{ vote: 1 },
+					{
+						"x-edge-secret": EDGE_SECRET,
+						"x-edge-verdict": "1",
+					}
+				)
+			} finally {
+				db.env.EDGE_SHARED_SECRET = null
+			}
+
+			const row = await db.pool.query("SELECT banned_at FROM users WHERE key_id = $1", [BANNED_KEY])
+			expect(row.rows[0].banned_at).toBeNull()
+		})
+
+		it("returns the standard vote and suggestion responses", async () => {
+			const owner = await seedUser("owner-key")
+			const responses: Record<string, unknown[]> = {}
+			for (const [keyId, token, video, votedVideo, suggestedVideo, ownVideo] of [
+				[OTHER_KEY, "token-n", "VID00000020", "VID00000030", "VID00000040", "VID00000050"],
+				[BANNED_KEY, "token-b", "VID00000021", "VID00000031", "VID00000041", "VID00000051"],
+			] as const) {
+				const userId = await seedFreshKey(keyId, token)
+				await db.pool.query("UPDATE users SET created_at = $2 WHERE id = $1", [
+					userId,
+					CREATED_AT - config.freshKey.holdSec,
+				])
+				const standing = await submit(userId, { videoId: ownVideo })
+				if (keyId === BANNED_KEY) expect(await setBanned(db.env, BANNED_KEY, true)).toBe(true)
+				const voted = await submit(owner, { videoId: votedVideo })
+				const suggested = await submit(owner, {
+					videoId: suggestedVideo,
+					lyrics: LRC,
+					format: "lrc",
+					syncType: "linesync",
+				})
+				const own = new Set<unknown>([keyId, userId, standing, voted, suggested])
+				const steps = [
+					await send("votes", "POST", `/lyrics/${voted}/vote`, token, { vote: -1 }),
+					await send("votes", "POST", `/lyrics/${voted}/vote`, token, { vote: -1 }),
+					await send("votes", "POST", `/lyrics/${voted}/vote`, token, { vote: 1 }),
+					await send("votes", "DELETE", `/lyrics/${voted}/vote`, token),
+					await send("votes", "DELETE", `/lyrics/${voted}/vote`, token),
+					await send("votes", "POST", `/lyrics/${voted}/report`, token, { reason: "wrong_song" }),
+					await send("votes", "POST", `/lyrics/${voted}/report`, token, { reason: "wrong_song" }),
+					await send("lyrics", "POST", "/lyrics/submit", token, {
+						videoId: video,
+						song: "Glue",
+						artist: "Bicep",
+						duration: 200,
+						lyrics: "first line\nsecond line",
+						format: "plain",
+					}),
+					await send("revisions", "POST", `/lyrics/${suggested}/revisions`, token, {
+						lyrics: swapWords(LRC, 1),
+						format: "lrc",
+						language: "en",
+					}),
+				]
+				const mine = (steps[7].body as { data: { id: number } }).data.id
+				const saved = (steps[8].body as { data: { revision: { id: number } } }).data.revision.id
+				steps.push(
+					await send("votes", "POST", `/lyrics/${mine}/vote`, token, { vote: 1 }),
+					await send("votes", "POST", `/lyrics/${mine}/report`, token, { reason: "wrong_song" }),
+					await send("revisions", "GET", `/lyrics/${suggested}/revisions/${saved}`, token),
+					await send("revisions", "GET", `/lyrics/${suggested}/revisions/${saved}/diff`, token),
+					await send("lyrics", "GET", `/lyrics/${suggested}`, token)
+				)
+				const superseded = await saveRevision(db.env, suggested, owner, {
+					lyrics: swapWords(LRC, 2),
+					format: "lrc",
+					language: "en",
+				})
+				expect(superseded.ok).toBe(true)
+				steps.push(
+					await send("revisions", "GET", `/lyrics/${suggested}/revisions`, token),
+					await send("revisions", "GET", `/lyrics/${suggested}/revisions/${saved}`, token),
+					await send("lyrics", "GET", `/lyrics/${suggested}`, token)
+				)
+				responses[keyId] = steps.map((step) => sameShape(step, own))
+			}
+
+			expect(responses[BANNED_KEY]).toEqual(responses[OTHER_KEY])
+			expect(responses[OTHER_KEY]).toContainEqual(
+				expect.objectContaining({ status: 200, body: expect.objectContaining({ success: true }) })
+			)
 		})
 	})
 })
