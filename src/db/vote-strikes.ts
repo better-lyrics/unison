@@ -810,14 +810,20 @@ export async function leftoverCohortBans(env: Env, strikeId: number): Promise<st
 	return res.results.map((r) => r.key_id)
 }
 
-export async function releaseStrikeKeys(tx: D1Compat, userIds: number[]): Promise<void> {
+export async function releaseStrikeKeys(
+	tx: D1Compat,
+	userIds: number[],
+	opts: { banCohortFamilyOnly: boolean }
+): Promise<void> {
 	if (userIds.length === 0) return
 	await tx
 		.prepare(
-			`UPDATE vote_strike_holds SET released = TRUE, released_at = ${NOW_EPOCH}
-			WHERE user_id = ANY(?::int[]) AND NOT released`
+			`UPDATE vote_strike_holds h SET released = TRUE, released_at = ${NOW_EPOCH}
+			FROM users u
+			WHERE u.id = h.user_id AND h.user_id = ANY(?::int[]) AND NOT h.released
+				AND (NOT ? OR (u.ban_cohort_id IS NOT NULL AND ${sameFamilySql("h.strike_id", "u.ban_cohort_id")}))`
 		)
-		.bind(userIds)
+		.bind(userIds, opts.banCohortFamilyOnly)
 		.run()
 }
 

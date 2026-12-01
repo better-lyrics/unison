@@ -1491,6 +1491,84 @@ describeIntegration("vote cohort detector", () => {
 			)
 		})
 
+		const holdBlockedBans = async (keys: number[]) => {
+			await db.pool.query(
+				`CREATE OR REPLACE FUNCTION cohort_ban_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.id = ANY('{${keys.join(",")}}'::int[]) AND NEW.banned_at IS NOT NULL THEN
+						RAISE EXCEPTION 'blocked';
+					END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await db.pool.query(
+				"CREATE TRIGGER cohort_ban_fail BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION cohort_ban_fail()"
+			)
+		}
+
+		const dropBanBlock = async () => {
+			await db.pool.query("DROP TRIGGER IF EXISTS cohort_ban_fail ON users")
+			await db.pool.query("DROP FUNCTION IF EXISTS cohort_ban_fail()")
+		}
+
+		it("regression: undoing an upload case keeps the same keys' vote case hold open", async () => {
+			const keys = await uploadRing(12, (k) => [1, 2, 3, 10 + (k % 4)])
+			const { lyrics } = await curatorWith(12, NOW - 2 * DAY)
+			for (const [k, key] of keys.entries()) {
+				for (let i = 0; i < 12; i++)
+					await vote(key, lyrics[i], 1, NOW - 10 * MINUTE + k * 2 + i * 5)
+			}
+			await detect()
+			const all = await strikes()
+			const voteCase = all.find((s) => s.kind === "cohort")
+			const uploadCase = all.find((s) => s.kind === "upload_cohort")
+			expect(voteCase?.evidence[0].action).toBe("hold")
+			expect(uploadCase?.evidence[0].action).toBe("ban")
+			const admin = await seedCouncilMember(db, `upload-undo-${process.pid}`)
+
+			expect(await undoVoteStrike(db.env, uploadCase?.id ?? 0, admin)).toBe("undone")
+
+			expect(await holds(voteCase?.id ?? 0)).toEqual(keys)
+			expect(await banHeldVoters(db.env, voteCase?.id ?? 0, admin)).toBe("banned")
+			expect(
+				(await userState(keys)).every((u) => u.banned && u.ban_cohort_id === voteCase?.id)
+			).toBe(true)
+		})
+
+		it("regression: undoing a vote cohort ban leaves the key to a standing upload case ban", async () => {
+			const keys = await uploadRing(20, (k) => [1, 2, 3, 10 + (k % 4)])
+			await holdBlockedBans(keys)
+			try {
+				await detect()
+			} finally {
+				await dropBanBlock()
+			}
+			const [uploadCase] = await strikes()
+			expect(uploadCase.kind).toBe("upload_cohort")
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+
+			const { lyrics } = await curatorWith(12)
+			for (const [k, key] of keys.entries()) {
+				for (let i = 0; i < 12; i++)
+					await vote(key, lyrics[i], -1, NOW - 5 * MINUTE + k * 2 + i * 4)
+			}
+			await runCohortDetector(db.env, NOW + MINUTE, { dryRun: false, uploadDryRun: true })
+			const voteCase = (await strikes()).find((s) => s.kind === "cohort")
+			expect(
+				(await userState(keys)).every((u) => u.banned && u.ban_cohort_id === voteCase?.id)
+			).toBe(true)
+
+			const admin = await seedCouncilMember(db, `vote-undo-${process.pid}`)
+			expect(await undoVoteStrike(db.env, voteCase?.id ?? 0, admin)).toBe("undone")
+			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+
+			await detect(NOW + 2 * MINUTE)
+
+			expect(
+				(await userState(keys)).every((u) => u.banned && u.ban_cohort_id === uploadCase.id)
+			).toBe(true)
+		})
+
 		it("opens a council case for keys created together that each take a different song", async () => {
 			const keys = await uploadRing(20, (k) => [100 + k])
 

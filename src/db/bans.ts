@@ -100,7 +100,9 @@ function banChunk(
 		}
 		const ids = users.map((u) => u.id)
 		if (banned) for (const user of users) await lockRevisionAuthor(tx, user.id)
-		if (!banned || cohortId === null) await releaseStrikeKeys(tx, ids)
+		if (!banned || cohortId === null) {
+			await releaseStrikeKeys(tx, ids, { banCohortFamilyOnly: cohortBansOnly })
+		}
 		await tx
 			.prepare(
 				`UPDATE users SET ban_cohort_id = CASE WHEN ? AND banned_at IS NOT NULL AND ?::int IS NOT NULL
