@@ -1,14 +1,25 @@
 import { readFileSync } from "node:fs"
+import { config } from "@/config"
 import { submitLyrics } from "@/db/lyrics"
 import { D1Compat } from "@/infra/database"
 import type { Env, LyricsFormat } from "@/types"
 import { validateLyricContent } from "@/utils/validate-lyrics"
 import pg from "pg"
-import { describe } from "vitest"
+import { afterAll, beforeAll, describe } from "vitest"
 
 export const describeIntegration = process.env.RUN_INTEGRATION === "1" ? describe : describe.skip
 
 export const BOT_SECRET = "integration-bot-secret"
+
+export function scoreEveryCountedVote(): void {
+	const from = config.standing.scoredVotesFrom
+	beforeAll(() => {
+		Object.assign(config.standing, { scoredVotesFrom: 2_147_483_647 })
+	})
+	afterAll(() => {
+		Object.assign(config.standing, { scoredVotesFrom: from })
+	})
+}
 
 export function makeMemoryCache() {
 	const store = new Map<string, string>()

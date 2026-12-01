@@ -15,6 +15,7 @@ import {
 } from "@/jobs/vote-integrity"
 import {
 	type IntegrationDb,
+	scoreEveryCountedVote,
 	describeIntegration,
 	openIntegrationDb,
 	seedCouncilMember,
@@ -243,6 +244,8 @@ describeIntegration("vote cohort detector", () => {
 	})
 
 	describe("downvote cohorts", () => {
+		scoreEveryCountedVote()
+
 		it("bans a burst of fresh keys downvoting one curator and recounts the lyrics", async () => {
 			const { curator, lyrics } = await curatorWith(20)
 			const keys = await burst(lyrics, {

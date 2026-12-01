@@ -224,8 +224,9 @@ describeIntegration("loyal-only lyrics", () => {
 			const submitter = await seedKey()
 			const targets = await lyrics(submitter, loyalMinVotes)
 			await loyalKeys(targets, 1)
-			await vote(await seedKey(), targets[0], -1)
-			await vote(await seedKey(), targets[0], -1)
+			const critics = [await seedKey(), await seedKey()]
+			await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = ANY($1::int[])", [critics])
+			for (const critic of critics) await vote(critic, targets[0], -1)
 			await recalc(targets)
 
 			const r = await row(targets[0])

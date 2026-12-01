@@ -8,6 +8,7 @@ import { castVote } from "@/db/votes"
 import { recalculateScore } from "@/jobs/score-updater"
 import {
 	type IntegrationDb,
+	scoreEveryCountedVote,
 	describeIntegration,
 	openIntegrationDb,
 	seedCouncilMember,
@@ -28,6 +29,8 @@ describeIntegration("vote cases (integration)", () => {
 	let submitter: number
 	let lyricsId: number
 	let council: number[]
+
+	scoreEveryCountedVote()
 
 	beforeAll(async () => {
 		db = await openIntegrationDb()

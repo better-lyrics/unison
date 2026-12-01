@@ -101,6 +101,7 @@ describeIntegration("vote budgets (integration)", () => {
 
 		await mature(up, voter)
 		await mature(down, voter)
+		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [voter])
 		await resyncVoteCounts(db.env)
 		expect(await counts(up)).toMatchObject({ upvotes: 1 })
 		expect(await counts(down)).toMatchObject({ downvotes: 1 })

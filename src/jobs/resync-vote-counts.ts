@@ -1,5 +1,5 @@
 import { config } from "@/config"
-import { COUNTED_VOTE_PREDICATE, NOW_EPOCH } from "@/db/predicates"
+import { NOW_EPOCH, scoredVotePredicate } from "@/db/predicates"
 import { Logger } from "@/infra/logger"
 import { recalculateScore } from "@/jobs/score-updater"
 import type { Env } from "@/types"
@@ -8,7 +8,7 @@ const log = new Logger("cron")
 
 const counted = (vote: 1 | -1) =>
 	`(SELECT COUNT(*) FROM votes v JOIN users u ON u.id = v.user_id
-		WHERE v.lyrics_id = lyrics.id AND v.vote = ${vote} AND ${COUNTED_VOTE_PREDICATE})`
+		WHERE v.lyrics_id = lyrics.id AND v.vote = ${vote} AND ${scoredVotePredicate()})`
 
 export async function resyncVoteCounts(
 	env: Env,

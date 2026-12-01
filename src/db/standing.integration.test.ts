@@ -234,6 +234,7 @@ describeIntegration("standing (integration)", () => {
 		for (let k = 0; k < 20; k++) {
 			const key = `burst-${++seq}`
 			const id = await seedUser(db, key)
+			await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [id])
 			burst.push(key)
 			for (const target of targets) await vote(target, id, -1, T0 + 9000 + k)
 		}
@@ -299,7 +300,9 @@ describeIntegration("standing (integration)", () => {
 		}
 		const against = await lyric(await user())
 		await vote(against, voter, 1, T0 - 10)
-		await consensusOn(against, [await user(), await user(), await user(), await user()], -1)
+		const crowd = [await user(), await user(), await user(), await user()]
+		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = ANY($1::int[])", [crowd])
+		await consensusOn(against, crowd, -1)
 
 		await refreshStanding(db.env)
 
