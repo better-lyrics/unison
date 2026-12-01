@@ -121,7 +121,7 @@ Every concept has one owner. Some of them, so you know the pattern:
   report qualification and the primary slot all read it.
   `hasStanding` and `exemptFromAutoAction` live in `src/db/predicates.ts`.
 - Ban settlements: `src/db/ban-settlements.ts`, settled by `settleBans` in `src/jobs/score-updater.ts`.
-- Fresh keys (first-day upload hold and limit, vote hold): `config.freshKey`, helpers in `src/db/predicates.ts`.
+- Fresh keys (first-day upload hold and limit, vote hold): `config.freshKey`, helpers in `src/db/predicates.ts`, release in `src/jobs/release-fresh-uploads.ts`.
 - Cohort case kinds: `src/utils/strike-kinds.ts` (`CASE_EVENT_OF`, SQL lists; the web parity test reads it).
 - Vote budgets: `src/db/vote-budget.ts` holds every vote from a key younger than
   `config.freshKey.holdSec` until that age, and spreads downvotes so no 24h counts more than

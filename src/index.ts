@@ -242,8 +242,8 @@ const app = new Elysia({ adapter: node() })
 			async run() {
 				try {
 					const released = await releaseFreshUploads(env)
-					if (released.evicted + released.fulfilled > 0) {
-						cronLog.info("fresh uploads released", released)
+					if (released.videosEvicted + released.fulfilled > 0) {
+						cronLog.info("release pass complete", released)
 					}
 				} catch (err) {
 					cronLog.error("fresh upload release failed", { error: (err as Error).message })

@@ -1,6 +1,6 @@
 import { config } from "@/config"
 import { recordFulfillment } from "@/db/fulfillments"
-import { invalidateCacheForVideos } from "@/db/lyrics"
+import { invalidateCacheForVideos, primaryCacheKey } from "@/db/lyrics"
 import {
 	AUTO_HIDE_PREDICATE_JOINED,
 	NOW_EPOCH,
@@ -65,8 +65,8 @@ export const RELEASE_CRON = `*/${releaseIntervalSec / 60} * * * *`
 
 export async function releaseFreshUploads(
 	env: Env,
-	windowSec = 2 * releaseIntervalSec
-): Promise<{ evicted: number; fulfilled: number }> {
+	windowSec = 4 * releaseIntervalSec
+): Promise<{ videosEvicted: number; fulfilled: number }> {
 	const scope = `${HELD_UPLOADS} AND ${releasedWithin("l.", "u", windowSec)}`
 	const found = await env.DB.prepare(`SELECT l.id ${scope}`).all<{ id: number }>()
 	const unseen: number[] = []
@@ -74,7 +74,7 @@ export async function releaseFreshUploads(
 		if ((await env.CACHE.get(releasedMarker(id))) === null) unseen.push(id)
 	}
 
-	let evicted = 0
+	let videosEvicted = 0
 	if (unseen.length > 0) {
 		const videos = await env.DB.prepare(
 			`SELECT video_id FROM lyrics WHERE id = ANY(?::int[])
@@ -83,20 +83,23 @@ export async function releaseFreshUploads(
 		)
 			.bind(unseen, unseen)
 			.all<{ video_id: string }>()
-		await invalidateCacheForVideos(
-			env,
-			videos.results.map((r) => r.video_id)
-		)
-		for (const id of unseen) {
-			await env.CACHE.put(releasedMarker(id), "1", { expirationTtl: releaseLookbackSec })
+		const videoIds = videos.results.map((r) => r.video_id)
+		await invalidateCacheForVideos(env, videoIds)
+		const lingering = await Promise.all(videoIds.map((v) => env.CACHE.get(primaryCacheKey(v))))
+		if (lingering.every((value) => value === null)) {
+			for (const id of unseen) {
+				await env.CACHE.put(releasedMarker(id), "1", { expirationTtl: releaseLookbackSec })
+			}
 		}
-		evicted = videos.results.length
+		videosEvicted = videoIds.length
 	}
 
 	const fulfilled = await recordReleasedFills(env, `${scope} AND ${UNCREDITED_WITH_DEMAND}`, [])
-	return { evicted, fulfilled }
+	return { videosEvicted, fulfilled }
 }
 
-export function releaseMissedUploads(env: Env): Promise<{ evicted: number; fulfilled: number }> {
+export function releaseMissedUploads(
+	env: Env
+): Promise<{ videosEvicted: number; fulfilled: number }> {
 	return releaseFreshUploads(env, releaseLookbackSec)
 }

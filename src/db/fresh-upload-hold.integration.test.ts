@@ -211,11 +211,11 @@ describeIntegration("fresh key uploads (integration)", () => {
 		expect(db.cache.store.has("v:Xq3vB7nP0aC")).toBe(true)
 
 		await age(fresh, holdSec + 60)
-		expect((await releaseFreshUploads(db.env)).evicted).toBe(1)
+		expect((await releaseFreshUploads(db.env)).videosEvicted).toBe(1)
 		expect(db.cache.store.has("v:Xq3vB7nP0aC")).toBe(false)
 
 		await findByVideoId(db.env, "Xq3vB7nP0aC")
-		expect(await releaseFreshUploads(db.env)).toEqual({ evicted: 0, fulfilled: 0 })
+		expect(await releaseFreshUploads(db.env)).toEqual({ videosEvicted: 0, fulfilled: 0 })
 		expect(db.cache.store.has("v:Xq3vB7nP0aC")).toBe(true)
 	})
 

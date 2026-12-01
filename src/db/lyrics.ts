@@ -73,12 +73,14 @@ async function hydrateSubmitter(env: Env, row: LyricsRow): Promise<void> {
 	}
 }
 
+export const primaryCacheKey = (videoId: string) => `v:${videoId}`
+
 const SERVABLE_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_WITH_SUBMITTER}`
 const OWN_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${OWNER_HIDE_PREDICATE_JOINED}`
 const PRIMARY_ORDER = `ORDER BY (CASE WHEN ${PROVEN_EXPR_JOINED} THEN 1 ELSE 0 END) DESC, ${RANKING_EXPR_VARIANT} DESC`
 
 async function getPrimary(env: Env, videoId: string): Promise<LyricsRow | null> {
-	const cached = await env.CACHE.get(`v:${videoId}`)
+	const cached = await env.CACHE.get(primaryCacheKey(videoId))
 	if (cached) {
 		try {
 			const row = JSON.parse(cached) as LyricsRow
@@ -86,15 +88,15 @@ async function getPrimary(env: Env, videoId: string): Promise<LyricsRow | null> 
 				row.lyrics = await decompress(row.lyrics)
 			}
 			await hydrateSubmitter(env, row)
-			cacheLog.debug("hit", { key: `v:${videoId}` })
+			cacheLog.debug("hit", { key: primaryCacheKey(videoId) })
 			return row
 		} catch {
-			cacheLog.warn("corrupt entry, evicting", { key: `v:${videoId}` })
-			await env.CACHE.delete(`v:${videoId}`)
+			cacheLog.warn("corrupt entry, evicting", { key: primaryCacheKey(videoId) })
+			await env.CACHE.delete(primaryCacheKey(videoId))
 		}
 	}
 
-	cacheLog.debug("miss", { key: `v:${videoId}` })
+	cacheLog.debug("miss", { key: primaryCacheKey(videoId) })
 	const result = await env.DB.prepare(
 		`${LYRICS_WITH_SUBMITTER} WHERE ${SERVABLE_FOR_VIDEO} ${PRIMARY_ORDER} LIMIT 1`
 	)
@@ -594,7 +596,7 @@ export async function getLyricsById(
 async function cacheResult(env: Env, result: LyricsRow, videoId: string): Promise<void> {
 	const cacheTtl = Number.parseInt(env.CACHE_TTL_SECONDS) || config.cache.ttlSeconds
 	const cacheData = { ...result, lyrics: await compress(result.lyrics) }
-	await env.CACHE.put(`v:${videoId}`, JSON.stringify(cacheData), {
+	await env.CACHE.put(primaryCacheKey(videoId), JSON.stringify(cacheData), {
 		expirationTtl: cacheTtl,
 	})
 }
@@ -608,7 +610,7 @@ export async function invalidateCacheForVideos(
 	videoIds: string[],
 	sink?: Set<string>
 ): Promise<void> {
-	await Promise.all(videoIds.map((videoId) => env.CACHE.delete(`v:${videoId}`)))
+	await Promise.all(videoIds.map((videoId) => env.CACHE.delete(primaryCacheKey(videoId))))
 	if (sink) for (const videoId of videoIds) sink.add(videoId)
 	else notifyLyricsInvalidated(env, videoIds)
 }

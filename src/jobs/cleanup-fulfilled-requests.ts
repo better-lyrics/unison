@@ -8,7 +8,7 @@ const BATCH_SIZE = 500
 
 export async function cleanupFulfilledRequests(env: Env): Promise<{ deleted: number }> {
 	try {
-		await releaseMissedUploads(env)
+		log.info("release pass complete", await releaseMissedUploads(env))
 	} catch (err) {
 		log.error("release before cleanup failed, skipping cleanup", { error: String(err) })
 		return { deleted: 0 }
