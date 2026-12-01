@@ -211,13 +211,14 @@ export async function undoVoteStrike(
 	if (undone.result === "already_undone") {
 		const leftover = await leftoverCohortBans(env, strikeId)
 		if (leftover.length === 0) return undone.result
-		await setBannedMany(env, leftover, false)
+		await setBannedMany(env, leftover, false, { cohortBansOnly: true })
 		log.info("vote strike undo finished", { strikeId, actorId, keys: leftover.length })
 		return "undone"
 	}
 	if (undone.result !== "undone" || undone.submitterId === null) return undone.result
 
-	if (undone.bannedKeyIds.length > 0) await setBannedMany(env, undone.bannedKeyIds, false)
+	if (undone.bannedKeyIds.length > 0)
+		await setBannedMany(env, undone.bannedKeyIds, false, { cohortBansOnly: true })
 
 	await refreshVotedLyrics(env, undone.submitterId, undone.keyIds)
 	if (undone.repeatChanged && undone.submitterKeyId !== null) {
@@ -335,7 +336,7 @@ async function finishCohortUnbans(env: Env): Promise<void> {
 	try {
 		const keys = await unfinishedCohortUnbans(env)
 		if (keys.length === 0) return
-		await setBannedMany(env, keys, false)
+		await setBannedMany(env, keys, false, { cohortBansOnly: true })
 		log.warn("cohort undo finished", { keys: keys.length })
 	} catch (err) {
 		log.error("cohort undo retry failed", { error: String(err) })
@@ -508,9 +509,11 @@ async function holdCohort(
 	plan: CohortPlan,
 	now: number
 ): Promise<CohortRunAction | null> {
+	const evidence = await evidenceFor(env, plan, now)
 	const held = await openHolds(
 		env,
-		plan.keys.map((k) => k.userId)
+		plan.keys.map((k) => k.userId),
+		evidenceTarget(evidence, plan)
 	)
 	const fresh = plan.keys.filter((k) => !held.has(k.userId))
 	if (fresh.length === 0) return null
@@ -524,7 +527,6 @@ async function holdCohort(
 		)
 		return null
 	}
-	const evidence = await evidenceFor(env, plan, now)
 	const strikeId = await recordCohortStrike(env, {
 		kind: "cohort",
 		submitterId: evidenceTarget(evidence, plan),

@@ -107,14 +107,18 @@ export async function keyTargetVotes(
 	}))
 }
 
-export async function openHolds(env: Env, userIds: number[]): Promise<Map<number, number>> {
+export async function openHolds(
+	env: Env,
+	userIds: number[],
+	targetId: number
+): Promise<Map<number, number>> {
 	const res = await env.DB.prepare(
 		`SELECT DISTINCT ON (h.user_id) h.user_id, h.strike_id FROM vote_strike_holds h
 		JOIN vote_strikes s ON s.id = h.strike_id
-		WHERE h.user_id = ANY(?::int[]) AND s.kind = 'cohort' AND NOT h.acted
+		WHERE h.user_id = ANY(?::int[]) AND s.kind = 'cohort' AND s.submitter_id = ? AND NOT h.acted
 		ORDER BY h.user_id, s.undone_at IS NULL DESC, h.strike_id DESC`
 	)
-		.bind(userIds)
+		.bind(userIds, targetId)
 		.all<{ user_id: number; strike_id: number }>()
 	return new Map(res.results.map((r) => [r.user_id, r.strike_id]))
 }

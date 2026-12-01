@@ -22,7 +22,7 @@ export async function setBannedMany(
 	env: Env,
 	keyIds: string[],
 	banned: boolean,
-	opts: { cohortId?: number } = {}
+	opts: { cohortId?: number; cohortBansOnly?: boolean } = {}
 ): Promise<number> {
 	let count = 0
 	const userIds: number[] = []
@@ -35,7 +35,8 @@ export async function setBannedMany(
 				env,
 				keyIds.slice(start, start + banChunkSize),
 				banned,
-				opts.cohortId ?? null
+				opts.cohortId ?? null,
+				opts.cohortBansOnly ?? false
 			)
 			count += chunk.users.length
 			userIds.push(...chunk.users.map((u) => u.id))
@@ -72,11 +73,18 @@ async function finishBan(env: Env, lyricsIds: number[], invalidated: Set<string>
 	notifyLyricsInvalidated(env, [...invalidated])
 }
 
-function banChunk(env: Env, keyIds: string[], banned: boolean, cohortId: number | null) {
+function banChunk(
+	env: Env,
+	keyIds: string[],
+	banned: boolean,
+	cohortId: number | null,
+	cohortBansOnly: boolean
+) {
 	return env.DB.transaction(async (tx) => {
 		const found = await tx
 			.prepare(
-				"SELECT id, key_id FROM users WHERE key_id = ANY(?::text[]) ORDER BY id FOR NO KEY UPDATE"
+				`SELECT id, key_id FROM users WHERE key_id = ANY(?::text[])
+				${cohortBansOnly ? "AND ban_cohort_id IS NOT NULL" : ""} ORDER BY id FOR NO KEY UPDATE`
 			)
 			.bind(keyIds)
 			.all<{ id: number; key_id: string }>()
