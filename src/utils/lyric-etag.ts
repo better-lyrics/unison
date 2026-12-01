@@ -3,7 +3,16 @@ import type { LyricsResponse } from "@/types"
 
 type LyricIdentity = Pick<
 	LyricsResponse,
-	"id" | "videoId" | "song" | "artist" | "album" | "isrc" | "language" | "format" | "lyrics"
+	| "id"
+	| "videoId"
+	| "song"
+	| "artist"
+	| "album"
+	| "isrc"
+	| "language"
+	| "format"
+	| "lyrics"
+	| "heldUntil"
 > & {
 	submitter?: { keyId: string; displayName: string }
 	editors?: { keyId: string; displayName: string }[]
@@ -16,6 +25,7 @@ export function lyricEtag(lyric: LyricIdentity): string {
 	const { videoId, song, artist, album, isrc, language, format, lyrics, variant, matchedBy } = lyric
 	const credit: unknown[] = [lyric.submitter?.keyId, lyric.submitter?.displayName]
 	if (lyric.editors?.length) credit.push(lyric.editors.map((e) => [e.keyId, e.displayName]))
+	if (lyric.heldUntil !== undefined) credit.push(lyric.heldUntil)
 	const hash = createHash("sha1")
 		.update(
 			JSON.stringify([

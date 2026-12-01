@@ -743,7 +743,7 @@ describe("getLyricsById", () => {
 		const sql = db.calls[0].sql
 		expect(sql).toMatch(/LEFT\s+JOIN\s+users\s+u/i)
 		expect(sql).toMatch(/WHERE\s+l\.id\s*=/i)
-		expect(db.calls[0].params).toEqual([42, null])
+		expect(db.calls[0].params).toEqual([42, null, null])
 	})
 
 	it("returns submitter info for the resolved row", async () => {

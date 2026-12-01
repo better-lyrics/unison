@@ -42,6 +42,11 @@ describe("lyricEtag", () => {
 		expect(lyricEtag({ ...base, editors: [] })).toBe(lyricEtag(base))
 		expect(lyricEtag({ ...base, editors: [editor] })).not.toBe(lyricEtag(base))
 	})
+
+	it("regression: changes the owner's tag when a held lyric is released, keeping public tags", () => {
+		expect(lyricEtag({ ...lyric, heldUntil: undefined })).toBe(lyricEtag(lyric))
+		expect(lyricEtag({ ...lyric, heldUntil: 1_800_000_000 })).not.toBe(lyricEtag(lyric))
+	})
 })
 
 describe("matchesEtag", () => {

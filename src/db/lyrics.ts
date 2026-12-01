@@ -8,7 +8,6 @@ import {
 	AUTO_HIDE_WITH_SUBMITTER,
 	BANNED_SUBMITTER_PREDICATE_JOINED,
 	PROVEN_EXPR_JOINED,
-	READABLE_BY_VIEWER,
 	RANKING_EXPR,
 	RANKING_EXPR_JOINED,
 	RANKING_EXPR_VARIANT,
@@ -18,6 +17,7 @@ import {
 	fuzzyMatch,
 	heldBySubmitter,
 	heldUntil,
+	readableBy,
 	videoServesExpr,
 } from "@/db/predicates"
 import { closeOpenCasesForDeletedLyric, lockLyricCases } from "@/db/report-cases"
@@ -562,9 +562,9 @@ export async function isLyricReadable(
 	const row = await db
 		.prepare(
 			`SELECT 1 FROM lyrics l LEFT JOIN users u ON u.id = l.submitter_id
-			WHERE l.id = ? AND l.deleted_at IS NULL AND ${READABLE_BY_VIEWER}`
+			WHERE l.id = ? AND l.deleted_at IS NULL AND ${readableBy("?::INTEGER")}`
 		)
-		.bind(id, viewerId)
+		.bind(id, viewerId, viewerId)
 		.first()
 	return row !== null
 }
@@ -575,9 +575,9 @@ export async function getLyricsById(
 	viewerId: number | null = null
 ): Promise<LyricsRow | null> {
 	const result = await env.DB.prepare(
-		`${LYRICS_WITH_SUBMITTER} WHERE l.id = ? AND l.deleted_at IS NULL AND ${READABLE_BY_VIEWER}`
+		`${LYRICS_WITH_SUBMITTER} WHERE l.id = ? AND l.deleted_at IS NULL AND ${readableBy("?::INTEGER")}`
 	)
-		.bind(id, viewerId)
+		.bind(id, viewerId, viewerId)
 		.first<LyricsRow>()
 
 	if (result && isCompressed(result.lyrics)) {

@@ -304,6 +304,7 @@ async function assess(
 ): Promise<{ ok: true; assessment: Assessment } | AccessFailure> {
 	const initial = await loadLyricState(db, lyricsId, lock)
 	if (!initial || initial.deleted_at !== null) return { ok: false, reason: "not_found" }
+	if (!(await isLyricReadable(db, lyricsId, userId))) return { ok: false, reason: "not_found" }
 	const patch = isPatch(userId, initial.submitter_id)
 	if (revert && patch) return { ok: false, reason: "not_owner" }
 	if (initial.current_revision_id === null) await ensureBaseRevision(db, lyricsId)

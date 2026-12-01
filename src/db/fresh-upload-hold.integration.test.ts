@@ -12,7 +12,12 @@ import {
 } from "@/db/lyrics"
 import { getSubmissionsByUser } from "@/db/profile"
 import { releaseFreshUploads } from "@/jobs/release-fresh-uploads"
-import { diffRevisions, getRevisionDetail, listRevisions } from "@/services/lyric-revisions"
+import {
+	diffRevisions,
+	getRevisionDetail,
+	listRevisions,
+	previewRevision,
+} from "@/services/lyric-revisions"
 import {
 	type IntegrationDb,
 	describeIntegration,
@@ -110,6 +115,38 @@ describeIntegration("fresh key uploads (integration)", () => {
 		expect(await getRevisionDetail(db.env, id, base.id)).toBeNull()
 		expect(await diffRevisions(db.env, id, base.id, null)).toBeNull()
 		expect((await getRevisionDetail(db.env, id, base.id, fresh))?.lyrics).toContain("lanterns")
+	})
+
+	it("regression: another key cannot preview an edit of a held lyric", async () => {
+		const settled = await seedKey("settled-key", 30 * 86400)
+		await submitLyrics(db.env, submission("Xq3vB7nP0aH"), settled)
+		const fresh = await seedKey("fresh-key", 60)
+		const { id } = await submitLyrics(db.env, submission("Xq3vB7nP0aI"), fresh)
+
+		expect(
+			await previewRevision(db.env, id, settled, { lyrics: "a brand new line", format: "plain" })
+		).toEqual({ ok: false, reason: "not_found" })
+	})
+
+	it("regression: a council member reads a pending revision on a banned lyric", async () => {
+		const owner = await seedKey("owner-key", 30 * 86400)
+		const suggester = await seedKey("suggester-key", 30 * 86400)
+		const member = await seedCouncilMember(db, "member-key")
+		const { id } = await submitLyrics(db.env, submission("Xq3vB7nP0aJ"), owner)
+		const pending = (
+			await db.pool.query(
+				`INSERT INTO lyric_revisions (lyrics_id, rev_no, lyrics, format, sync_type, language,
+					content_hash, author_id, status)
+				SELECT lyrics_id, 2, lyrics, format, sync_type, language, 'changed', $2, 'pending'
+				FROM lyric_revisions WHERE lyrics_id = $1 AND rev_no = 1
+				RETURNING id`,
+				[id, suggester]
+			)
+		).rows[0].id as number
+		await db.pool.query("UPDATE users SET banned_at = 1 WHERE id = $1", [owner])
+
+		expect(await diffRevisions(db.env, id, pending, null)).toBeNull()
+		expect(await diffRevisions(db.env, id, pending, null, member)).not.toBeNull()
 	})
 
 	it("shows a held lyric to its owner with the time it is released", async () => {

@@ -73,10 +73,16 @@ const buildBannedSubmitterPredicate = (prefix: string) =>
 
 const { holdSec } = config.freshKey
 
+export const councilMember = (userId: string) =>
+	`${userId} IN (SELECT user_id FROM committee_members)`
+
 export const freshKeyExempt = (user: string) =>
-	`(${user}.key_id = '${COMMUNITY_KEY_ID}' OR ${user}.id IN (SELECT user_id FROM committee_members))`
+	`(${user}.key_id = '${COMMUNITY_KEY_ID}' OR ${councilMember(`${user}.id`)})`
 
 export const freshKeyEndsAt = (user: string) => `(${user}.created_at + ${holdSec})`
+
+export const freshKeyEndedBetween = (user: string, from: string, to: string) =>
+	`(${user}.created_at > ${from} - ${holdSec} AND ${user}.created_at <= ${to} - ${holdSec})`
 
 const freshKeyPredicate = (user: string) =>
 	`(${user}.created_at > ${NOW_EPOCH} - ${holdSec} AND NOT ${freshKeyExempt(user)})`
@@ -186,7 +192,9 @@ export const AUTO_HIDE_PREDICATE_JOINED = buildAutoHidePredicate("l.")
 
 export const AUTO_HIDE_WITH_SUBMITTER = `(${OWNER_HIDE_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")})`
 
-export const READABLE_BY_VIEWER = `(l.submitter_id = ? OR NOT (${BANNED_SUBMITTER_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")}))`
+export const readableBy = (viewer: string) =>
+	`(l.submitter_id = ${viewer} OR ${councilMember(viewer)}
+		OR NOT (${BANNED_SUBMITTER_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")}))`
 
 export const UNDECIDED_LYRIC_JOINED = `l.deleted_at IS NULL
 	AND l.committee_approved_at IS NULL
