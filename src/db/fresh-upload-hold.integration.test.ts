@@ -299,6 +299,35 @@ describeIntegration("fresh key uploads (integration)", () => {
 		expect(fills.rows[0].n).toBe(1)
 	})
 
+	it("regression: credits the fill on unban when the ban landed just after the hold ended", async () => {
+		const fresh = await seedKey("fresh-key", 60)
+		await db.pool.query(
+			"INSERT INTO requested_songs (video_id, song, artist) VALUES ('Xq3vB7nP0aN', 's', 'a')"
+		)
+		await db.pool.query(
+			"INSERT INTO lyrics_requests (video_id, requester_id, requester_type) VALUES ('Xq3vB7nP0aN', 'asker', 'extension')"
+		)
+		await submitLyrics(
+			db.env,
+			{ ...submission("Xq3vB7nP0aN"), lyrics: SYNCED_LRC, format: "lrc", syncType: "linesync" },
+			fresh
+		)
+		await setBanned(db.env, "fresh-key", true)
+		await age(fresh, holdSec + config.freshKey.releaseLookbackSec + 3600)
+		await db.pool.query("UPDATE users SET banned_at = created_at + $2 WHERE id = $1", [
+			fresh,
+			holdSec + 600,
+		])
+		await releaseFreshUploads(db.env)
+
+		await setBanned(db.env, "fresh-key", false)
+		const fills = await db.pool.query(
+			"SELECT count(*)::int AS n FROM contribution_events WHERE user_id = $1 AND kind = 'request-filled'",
+			[fresh]
+		)
+		expect(fills.rows[0].n).toBe(1)
+	})
+
 	it("refuses a new key's upload past the first-day limit, counting deleted ones", async () => {
 		const fresh = await seedKey("fresh-key", 60)
 		const ids: number[] = []

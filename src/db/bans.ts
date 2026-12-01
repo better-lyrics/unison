@@ -47,7 +47,11 @@ export async function setBannedMany(
 			if (!banned) {
 				for (const u of chunk.users) {
 					const until = Number(u.fresh_until)
-					if (u.banned_at !== null && until > Number(u.banned_at) && until <= now) {
+					if (
+						u.banned_at !== null &&
+						until > Number(u.banned_at) - config.freshKey.releaseLookbackSec &&
+						until <= now
+					) {
 						releasedWhileBanned.push(u.id)
 					}
 				}
