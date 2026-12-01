@@ -9,6 +9,7 @@ import { releaseStrikeKeys, releasedKeys } from "@/db/vote-strikes"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
+import { recordReleasedFillsFor } from "@/jobs/release-fresh-uploads"
 import { settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 
@@ -54,16 +55,23 @@ export async function setBannedMany(
 			await finishBan(
 				env,
 				[...lyricsIds].sort((a, b) => a - b),
-				invalidated
+				invalidated,
+				banned ? [] : userIds
 			)
 		}
 	}
 	return count
 }
 
-async function finishBan(env: Env, lyricsIds: number[], invalidated: Set<string>): Promise<void> {
+async function finishBan(
+	env: Env,
+	lyricsIds: number[],
+	invalidated: Set<string>,
+	unbannedIds: number[]
+): Promise<void> {
 	const steps: [string, () => Promise<unknown>][] = [
 		["settle", () => settleBans(env, lyricsIds, invalidated)],
+		["released fills", () => recordReleasedFillsFor(env, unbannedIds)],
 		["feed eviction", () => evictFeedCaches(env)],
 		["leaderboard eviction", () => invalidateCuratorLeaderboardCache(env)],
 	]

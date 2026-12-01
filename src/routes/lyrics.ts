@@ -12,6 +12,7 @@ import {
 	softDeleteLyrics,
 	submitLyrics,
 } from "@/db/lyrics"
+import { userIdByKeyId } from "@/db/users"
 import { getUserVote, getUserVotesForIds } from "@/db/votes"
 import { Logger } from "@/infra/logger"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
@@ -66,10 +67,7 @@ export const lyricsRoutes = (env: Env) =>
 					lyricsKeyId: null as string | null,
 				}
 			}
-			const user = await env.DB.prepare("SELECT id FROM users WHERE key_id = ?")
-				.bind(keyId)
-				.first<{ id: number }>()
-			const userId = user?.id ?? null
+			const userId = await userIdByKeyId(env, keyId)
 			return {
 				lyricsUserId: userId,
 				lyricsBearerUserId: bearerVerified ? userId : null,

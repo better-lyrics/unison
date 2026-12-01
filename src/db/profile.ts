@@ -1,4 +1,4 @@
-import { AUTO_HIDE_PREDICATE_JOINED, heldBySubmitter, heldUntil } from "@/db/predicates"
+import { OWNER_HIDE_PREDICATE_JOINED, heldBySubmitter, heldUntil } from "@/db/predicates"
 import type { Confidence, Env, LyricsFormat } from "@/types"
 
 export interface SubmissionRow {
@@ -122,7 +122,7 @@ export async function getSubmissionsByUser(
 		`SELECT l.id, l.video_id, l.song, l.artist, l.album, l.duration,
 		        l.format, l.sync_type, l.language, l.effective_score,
 		        l.vote_count, l.confidence, l.created_at,
-		        ${AUTO_HIDE_PREDICATE_JOINED} AS hidden, ${heldUntil("l.", "u")} AS held_until
+		        ${OWNER_HIDE_PREDICATE_JOINED} AS hidden, ${heldUntil("l.", "u")} AS held_until
 		 FROM lyrics l
 		 JOIN users u ON u.id = l.submitter_id
 		 WHERE ${where}

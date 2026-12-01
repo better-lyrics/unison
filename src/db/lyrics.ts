@@ -53,7 +53,7 @@ const exploreLog = new Logger("explore")
 const LYRICS_WITH_SUBMITTER = `
 	SELECT l.*, u.key_id AS submitter_key_id, u.reputation AS submitter_reputation,
 		u.nickname AS submitter_nickname,
-		${AUTO_HIDE_WITH_SUBMITTER} AS hidden,
+		${OWNER_HIDE_PREDICATE_JOINED} AS hidden,
 		${heldUntil("l.", "u")} AS held_until,
 		(SELECT array_agg(e.author_id ORDER BY e.last_at DESC, e.author_id)
 			FROM (${editorsSql("l")} ORDER BY last_at DESC, author_id LIMIT ${config.revisions.editorCreditLimit}) e

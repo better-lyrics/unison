@@ -48,6 +48,15 @@ describeIntegration("profile settings (integration)", () => {
 		expect((await getProfileExtras(db.env, KEY, null)).banner).toBeUndefined()
 	})
 
+	it("never shows a song held from a new key as its banner", async () => {
+		const userId = await seedUser(db, KEY, Math.floor(Date.now() / 1000))
+		await seedLyric(db, userId, { lyrics: "[00:01.00]Morning comes in grey", format: "lrc" })
+		db.cache.store.set(artworkCacheKey(VIDEO), "https://lh3.googleusercontent.com/cover=w544-h544")
+
+		await setProfileSettings(db.env, KEY, { banner: VIDEO })
+		expect((await getProfileExtras(db.env, KEY, null)).banner).toBeUndefined()
+	})
+
 	it("changes only the field it is given", async () => {
 		await seedUser(db, KEY)
 		await setProfileSettings(db.env, KEY, { banner: VIDEO })

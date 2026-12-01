@@ -82,6 +82,12 @@ export const freshKeyExempt = (user: string) =>
 
 export const voteBudgetExempt = (user: string) => councilMember(`${user}.id`)
 
+export const hasStanding = (user: string) =>
+	`(${user}.standing_at IS NOT NULL OR ${councilMember(`${user}.id`)})`
+
+export const exemptFromAutoAction = (user: string) =>
+	`(${user}.standing_at IS NOT NULL OR ${freshKeyExempt(user)})`
+
 export const freshKeyEndsAt = (user: string) => `(${user}.created_at + ${holdSec})`
 
 export const freshKeyEndedBetween = (user: string, from: string, to: string) =>
@@ -188,6 +194,7 @@ export const VOTE_HIDE_PREDICATE = buildVoteHidePredicate("")
 const buildOwnerHidePredicate = (prefix: string) =>
 	`(${buildVoteHidePredicate(prefix)} OR ${buildBannedSubmitterPredicate(prefix)} OR ${buildReportHidePredicate(prefix)})`
 
+export const OWNER_HIDE_PREDICATE = buildOwnerHidePredicate("")
 export const OWNER_HIDE_PREDICATE_JOINED = buildOwnerHidePredicate("l.")
 
 const buildAutoHidePredicate = (prefix: string) =>
@@ -269,7 +276,7 @@ export const PROVEN_EXPR_JOINED = `(
 export const inConsensus = (prefix = "") =>
 	`(ABS(${prefix}effective_score) > 0.5 AND ${prefix}vote_count >= ${config.reputation.minVotesForConfidence})`
 
-export const CLAIMABLE_HOLD = `u.banned_at IS NULL AND u.standing_at IS NULL
+export const CLAIMABLE_HOLD = `u.banned_at IS NULL
 	AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released
 		AND ${sameFamilySql("r.strike_id", "h.strike_id")})
-	AND NOT ${freshKeyExempt("u")}`
+	AND NOT ${exemptFromAutoAction("u")}`

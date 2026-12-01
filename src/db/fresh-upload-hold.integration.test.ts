@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { setBanned } from "@/db/bans"
 import { findSongForVideo } from "@/db/artwork"
 import { getMySubmissions } from "@/db/feed"
 import {
@@ -179,7 +180,10 @@ describeIntegration("fresh key uploads (integration)", () => {
 		expect(submitted.heldUntil).toBe(until)
 
 		const own = await findServedByVideoId(db.env, "Xq3vB7nP0aD", "fresh-key")
-		expect(own).toMatchObject({ variant: "own", row: { id: submitted.id, held_until: until } })
+		expect(own).toMatchObject({
+			variant: "own",
+			row: { id: submitted.id, hidden: false, held_until: until },
+		})
 		expect(await findServedByVideoId(db.env, "Xq3vB7nP0aD", "other-key")).toBeNull()
 		expect(await getLyricsById(db.env, submitted.id, fresh)).toMatchObject({ held_until: until })
 		expect(await getMySubmissions(db.env, fresh, 10)).toMatchObject([{ held_until: until }])
@@ -262,6 +266,31 @@ describeIntegration("fresh key uploads (integration)", () => {
 		await age(fresh, holdSec + 60)
 
 		await cleanupFulfilledRequests(db.env)
+		const fills = await db.pool.query(
+			"SELECT count(*)::int AS n FROM contribution_events WHERE user_id = $1 AND kind = 'request-filled'",
+			[fresh]
+		)
+		expect(fills.rows[0].n).toBe(1)
+	})
+
+	it("credits a held lyric's request fill when its submitter is unbanned after the release window", async () => {
+		const fresh = await seedKey("fresh-key", 60)
+		await db.pool.query(
+			"INSERT INTO requested_songs (video_id, song, artist) VALUES ('Xq3vB7nP0aM', 's', 'a')"
+		)
+		await db.pool.query(
+			"INSERT INTO lyrics_requests (video_id, requester_id, requester_type) VALUES ('Xq3vB7nP0aM', 'asker', 'extension')"
+		)
+		await submitLyrics(
+			db.env,
+			{ ...submission("Xq3vB7nP0aM"), lyrics: SYNCED_LRC, format: "lrc", syncType: "linesync" },
+			fresh
+		)
+		await setBanned(db.env, "fresh-key", true)
+		await age(fresh, holdSec + config.freshKey.releaseLookbackSec + 3600)
+		await releaseFreshUploads(db.env)
+
+		await setBanned(db.env, "fresh-key", false)
 		const fills = await db.pool.query(
 			"SELECT count(*)::int AS n FROM contribution_events WHERE user_id = $1 AND kind = 'request-filled'",
 			[fresh]

@@ -41,6 +41,13 @@ export async function getUserById(env: Env, userId: number): Promise<User | null
 	return env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<User>()
 }
 
+export async function userIdByKeyId(env: Env, keyId: string): Promise<number | null> {
+	const row = await env.DB.prepare("SELECT id FROM users WHERE key_id = ?")
+		.bind(keyId)
+		.first<{ id: number }>()
+	return row?.id ?? null
+}
+
 export async function getUserByKeyId(env: Env, keyId: string): Promise<User | null> {
 	return env.DB.prepare("SELECT * FROM users WHERE key_id = ?").bind(keyId).first<User>()
 }

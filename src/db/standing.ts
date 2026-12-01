@@ -1,5 +1,12 @@
-import { COMMUNITY_KEY_ID, config } from "@/config"
-import { COUNTED_VOTE_PREDICATE, NOW_EPOCH, countedFrom, inConsensus } from "@/db/predicates"
+import { config } from "@/config"
+import {
+	COUNTED_VOTE_PREDICATE,
+	NOW_EPOCH,
+	councilMember,
+	countedFrom,
+	hasStanding,
+	inConsensus,
+} from "@/db/predicates"
 import type { D1Compat } from "@/infra/database"
 import type { Env } from "@/types"
 
@@ -13,11 +20,7 @@ const rankedVotes = (
 	JOIN users u ON u.id = v.user_id
 	WHERE v.is_self_vote = 0 AND ${COUNTED_VOTE_PREDICATE} AND ${lyricFilter}`
 
-const COUNCIL = "SELECT user_id FROM committee_members"
-const HAS_STANDING = `(u.standing_at IS NOT NULL OR u.id IN (${COUNCIL}))`
-
-export const exemptFromAutoAction = (u: string) =>
-	`(${u}.standing_at IS NOT NULL OR ${u}.id IN (${COUNCIL}) OR ${u}.key_id = '${COMMUNITY_KEY_ID}')`
+const HAS_STANDING = hasStanding("u")
 
 const VERDICT =
 	"CASE WHEN vl.committee_approved_at IS NOT NULL THEN 1 ELSE SIGN(vl.effective_score)::int END"
@@ -39,7 +42,7 @@ export const confirmedEarlyVotesSql = ({
 		) >= ${minConfirmers})`
 
 const earnedSql = `WITH early AS (${confirmedEarlyVotesSql({
-	confirmer: `(u.id = ANY(?::int[]) OR u.id IN (${COUNCIL}))`,
+	confirmer: `(u.id = ANY(?::int[]) OR ${councilMember("u.id")})`,
 })})
 	SELECT user_id FROM early
 	GROUP BY user_id
@@ -67,7 +70,7 @@ function writeStanding(env: Env, granted: number[]): Promise<number[]> {
 		const flipped = await tx
 			.prepare(
 				`WITH target AS (
-					SELECT u.id, ((u.id = ANY(?::int[]) OR u.id IN (${COUNCIL}))
+					SELECT u.id, ((u.id = ANY(?::int[]) OR ${councilMember("u.id")})
 						AND u.banned_at IS NULL AND u.votes_discounted_at IS NULL) AS has_standing
 					FROM users u
 				)

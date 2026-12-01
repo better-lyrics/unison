@@ -6,10 +6,10 @@ import {
 	hasAnyFilter,
 } from "@/db/feed-filters"
 import {
-	AUTO_HIDE_PREDICATE,
 	BANNED_SUBMITTER_PREDICATE,
 	FRESH_SUBMITTER_PREDICATE,
 	RANKING_EXPR,
+	OWNER_HIDE_PREDICATE,
 	REPORT_HIDE_PREDICATE,
 	heldUntilOf,
 } from "@/db/predicates"
@@ -139,7 +139,7 @@ export async function getMySubmissions(
 	const orderBy = buildOrderByClause(filters, "created_at DESC, id DESC")
 
 	const sql = `
-		SELECT ${FEED_COLUMNS}, ${AUTO_HIDE_PREDICATE} AS hidden, ${heldUntilOf("lyrics.")} AS held_until
+		SELECT ${FEED_COLUMNS}, ${OWNER_HIDE_PREDICATE} AS hidden, ${heldUntilOf("lyrics.")} AS held_until
 		FROM lyrics
 		WHERE ${conditions.join(" AND ")}
 		ORDER BY ${orderBy}

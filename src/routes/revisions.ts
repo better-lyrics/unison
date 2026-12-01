@@ -21,7 +21,7 @@ import { isAuthorizedBot } from "@/utils/bot-auth"
 import { allowCouncilWrite, parseCouncilNote, parseNote } from "@/utils/council-input"
 import { eitherAuth } from "@/utils/either-auth"
 import { ErrorCode, type SubmissionErrorBody, buildError } from "@/utils/errors"
-import { bearerKeyId } from "@/utils/session"
+import { bearerUserId } from "@/utils/session"
 import { Elysia, t } from "elysia"
 
 const EDIT_NOT_OWNER_HINT =
@@ -93,22 +93,13 @@ const DECISION_ERROR: Record<
 	owner_window: { status: 409, code: ErrorCode.OWNER_WINDOW_OPEN },
 }
 
-async function bearerViewerId(env: Env, authorization: string | undefined): Promise<number | null> {
-	const keyId = await bearerKeyId(env, authorization)
-	return keyId ? ((await getUserByKeyId(env, keyId))?.id ?? null) : null
-}
-
 export const revisionRoutes = (env: Env) =>
 	new Elysia({ prefix: "/lyrics" })
 		.decorate("env", env)
 		.get("/:id/revisions", async ({ params, headers, env, status }) => {
 			const id = parseId(params.id)
 			if (id === null) return status(400, buildError(ErrorCode.INVALID_ID))
-			const revisions = await listRevisions(
-				env,
-				id,
-				await bearerViewerId(env, headers.authorization)
-			)
+			const revisions = await listRevisions(env, id, await bearerUserId(env, headers.authorization))
 			if (!revisions) return status(404, buildError(ErrorCode.NOT_FOUND))
 			return { success: true, data: { revisions } }
 		})
@@ -116,7 +107,7 @@ export const revisionRoutes = (env: Env) =>
 			const id = parseId(params.id)
 			const revId = parseId(params.revId)
 			if (id === null || revId === null) return status(400, buildError(ErrorCode.INVALID_ID))
-			const viewerId = await bearerViewerId(env, headers.authorization)
+			const viewerId = await bearerUserId(env, headers.authorization)
 			const revision = await getRevisionDetail(env, id, revId, viewerId)
 			if (!revision) return status(404, buildError(ErrorCode.NOT_FOUND))
 			return { success: true, data: revision }
@@ -130,7 +121,7 @@ export const revisionRoutes = (env: Env) =>
 				if (id === null || revId === null || against === null) {
 					return status(400, buildError(ErrorCode.INVALID_ID))
 				}
-				const viewerId = await bearerViewerId(env, headers.authorization)
+				const viewerId = await bearerUserId(env, headers.authorization)
 				const diff = await diffRevisions(env, id, revId, against ?? null, viewerId)
 				if (!diff) return status(404, buildError(ErrorCode.NOT_FOUND))
 				return { success: true, data: diff }
