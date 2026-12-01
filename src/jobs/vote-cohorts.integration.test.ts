@@ -1381,12 +1381,17 @@ describeIntegration("vote cohort detector", () => {
 	describe("upload cohorts", () => {
 		const songVideo = (n: number) => `upVid${String(n).padStart(6, "0")}`
 
-		const upload = (userId: number, videoId: string, at: number) =>
+		const upload = (
+			userId: number,
+			videoId: string,
+			at: number,
+			song: { title: string; artist: string } = { title: videoId.toLowerCase(), artist: "artist" }
+		) =>
 			db.pool.query(
 				`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format,
 					sync_type, submitter_id, created_at)
-				VALUES ($1, 'Song', 'Artist', 180, 'song', 'artist', 'gz', 'lrc', 'linesync', $2, $3)`,
-				[videoId, userId, at]
+				VALUES ($1, $4, $5, 180, $4, $5, 'gz', 'lrc', 'linesync', $2, $3)`,
+				[videoId, userId, at, song.title, song.artist]
 			)
 
 		async function uploadRing(keys: number, videosFor: (k: number) => number[]): Promise<number[]> {
@@ -1403,7 +1408,7 @@ describeIntegration("vote cohort detector", () => {
 		}
 
 		it("bans keys created together that upload the same songs, and undo brings them back", async () => {
-			const keys = await uploadRing(10, (k) => [k < 4 ? 1 : k < 7 ? 2 : 3])
+			const keys = await uploadRing(10, (k) => [k < 4 ? 1 : k < 7 ? 2 : 3, 10 + (k % 3)])
 
 			const result = await detect()
 
@@ -1413,8 +1418,8 @@ describeIntegration("vote cohort detector", () => {
 			expect(strike.evidence[0]).toMatchObject({
 				action: "ban",
 				keyCount: 10,
-				lyricCount: 10,
-				uploads: { songs: 3, sameSongKeys: 4 },
+				lyricCount: 20,
+				uploads: { songs: 6, sameSongKeys: 4 },
 			})
 			expect((await userState(keys)).every((u) => u.banned && u.ban_cohort_id === strike.id)).toBe(
 				true
@@ -1428,13 +1433,13 @@ describeIntegration("vote cohort detector", () => {
 		})
 
 		it("opens a council case for keys created together that each take a different song", async () => {
-			const keys = await uploadRing(6, (k) => [100 + k])
+			const keys = await uploadRing(20, (k) => [100 + k])
 
 			await detect()
 
 			const [strike] = await strikes()
 			expect(strike).toMatchObject({ kind: "upload_cohort", key_count: 0 })
-			expect(strike.evidence[0]).toMatchObject({ action: "hold", heldCount: 6 })
+			expect(strike.evidence[0]).toMatchObject({ action: "hold", heldCount: 20 })
 			expect(await holds(strike.id)).toEqual(keys)
 			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
 			expect((await detect(NOW + 5 * MINUTE)).actions).toEqual([])
@@ -1448,13 +1453,36 @@ describeIntegration("vote cohort detector", () => {
 		})
 
 		it("in dry run, reports an upload cohort and changes nothing", async () => {
-			const keys = await uploadRing(10, (k) => [k < 5 ? 1 : 2])
+			const keys = await uploadRing(10, (k) => [k < 5 ? 1 : 2, 3])
 
 			const result = await runCohortDetector(db.env, NOW, { dryRun: true })
 
 			expect(result.actions).toMatchObject([{ kind: "upload_cohort", action: "ban", keys: 10 }])
 			expect(await strikes()).toEqual([])
 			expect((await userState(keys)).some((u) => u.banned)).toBe(false)
+		})
+
+		it("links the same song uploaded under different videos", async () => {
+			const start = NOW - 20 * MINUTE
+			const keys: number[] = []
+			for (let k = 0; k < 10; k++) {
+				const key = await seedKey(start + k * 5)
+				await upload(key, songVideo(500 + k), start + 2 * MINUTE + k, {
+					title: "paper harbour nova lights",
+					artist: "nova lights",
+				})
+				await upload(key, songVideo(600 + k), start + 3 * MINUTE + k, {
+					title: "glass orchard",
+					artist: "nova lights",
+				})
+				keys.push(key)
+			}
+
+			const result = await detect()
+
+			expect(result.actions).toMatchObject([{ kind: "upload_cohort", action: "ban", keys: 10 }])
+			const [strike] = await strikes()
+			expect(strike.evidence[0]).toMatchObject({ uploads: { songs: 2, sameSongKeys: 10 } })
 		})
 
 		it("regression: new users uploading through an ordinary hour and busy curators trigger nothing", async () => {

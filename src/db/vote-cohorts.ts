@@ -1,9 +1,15 @@
 import { COMMUNITY_KEY_ID, config } from "@/config"
 import { STRIKE_EVENT_KINDS_SQL } from "@/db/council-events"
+import { songTitleKey } from "@/db/predicates"
 import { exemptFromAutoAction } from "@/db/standing"
 import type { Env } from "@/types"
 import { COHORT_STRIKE_KINDS_SQL, type CohortStrikeKind } from "@/utils/strike-kinds"
-import type { CohortDirection, EvidenceCurator, UploadCohortKey } from "@/utils/vote-cohort"
+import type {
+	CohortDirection,
+	EvidenceCurator,
+	UploadCohortKey,
+	UploadedLyric,
+} from "@/utils/vote-cohort"
 
 export interface CohortKey {
 	userId: number
@@ -86,18 +92,27 @@ export async function findUploadCohortKeys(
 	now: number
 ): Promise<UploadCohortCandidate[]> {
 	const { windowSec, freshKeySec, readTimeoutMs } = config.voteIntegrity.cohort
+	const title = songTitleKey("l")
 	return env.DB.transaction(async (tx) => {
 		await tx.prepare(`SET LOCAL statement_timeout = ${Math.floor(readTimeoutMs)}`).run()
 		const res = await tx
 			.prepare(`
-				WITH per_key AS (
+				WITH recent AS (
+					SELECT l.id, l.submitter_id, l.created_at,
+						ARRAY(SELECT l.video_id UNION
+							SELECT lv.video_id FROM lyrics_video_ids lv WHERE lv.lyrics_id = l.id) AS video_ids,
+						CASE WHEN ${title} <> '' THEN l.artist_norm || '|' || ${title} END AS title
+					FROM lyrics l
+					WHERE l.created_at >= ?::int AND l.created_at <= ?::int AND l.submitter_id IS NOT NULL
+				),
+				per_key AS (
 					SELECT submitter_id AS user_id, MIN(created_at) AS first_upload,
-						array_agg(id ORDER BY id) AS lyrics_ids, array_agg(DISTINCT video_id) AS video_ids
-					FROM lyrics
-					WHERE created_at >= ?::int AND created_at <= ?::int AND submitter_id IS NOT NULL
+						array_agg(id ORDER BY id) AS lyrics_ids,
+						json_agg(json_build_object('videoIds', video_ids, 'title', title) ORDER BY id) AS uploads
+					FROM recent
 					GROUP BY submitter_id
 				)
-				SELECT k.user_id, u.key_id, u.created_at, k.lyrics_ids, k.video_ids, o.ip_hash,
+				SELECT k.user_id, u.key_id, u.created_at, k.lyrics_ids, k.uploads, o.ip_hash,
 					${exemptFromAutoAction("u")} AS exempt
 				FROM per_key k
 				JOIN users u ON u.id = k.user_id
@@ -113,7 +128,7 @@ export async function findUploadCohortKeys(
 				key_id: string
 				created_at: number
 				lyrics_ids: number[]
-				video_ids: string[]
+				uploads: UploadedLyric[]
 				ip_hash: string | null
 				exempt: boolean
 			}>()
@@ -122,8 +137,7 @@ export async function findUploadCohortKeys(
 			keyId: r.key_id,
 			createdAt: r.created_at,
 			exempt: r.exempt,
-			videoIds: r.video_ids,
-			lyricsCount: r.lyrics_ids.length,
+			uploads: r.uploads,
 			lyricsIds: r.lyrics_ids,
 			ipHash: r.ip_hash,
 		}))

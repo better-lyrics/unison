@@ -73,7 +73,7 @@ const buildBannedSubmitterPredicate = (prefix: string) =>
 
 export const COUNTED_VOTER_PREDICATE = "(u.banned_at IS NULL AND u.votes_discounted_at IS NULL)"
 
-const titleKey = (l: string) => `CASE
+export const songTitleKey = (l: string) => `CASE
 	WHEN ${l}.artist_norm <> '' AND right(${l}.song_norm, length(${l}.artist_norm) + 1) = ' ' || ${l}.artist_norm
 		THEN left(${l}.song_norm, length(${l}.song_norm) - length(${l}.artist_norm) - 1)
 	ELSE ${l}.song_norm
@@ -95,8 +95,8 @@ export const RIVAL_DOWNVOTE_EXPR = `(v.vote = -1 AND EXISTS (
 		AND rv_own.id <> rv_t.id
 	WHERE rv_t.id = v.lyrics_id AND rv_t.submitter_id IS DISTINCT FROM v.user_id
 		AND (
-			(rv_own.artist_norm = rv_t.artist_norm AND ${titleKey("rv_own")} <> ''
-				AND ${titleKey("rv_own")} = ${titleKey("rv_t")})
+			(rv_own.artist_norm = rv_t.artist_norm AND ${songTitleKey("rv_own")} <> ''
+				AND ${songTitleKey("rv_own")} = ${songTitleKey("rv_t")})
 			OR ${bridgedExpr("rv_own", "rv_t")}
 		)
 ))`
