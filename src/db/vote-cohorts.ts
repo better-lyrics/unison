@@ -1,6 +1,6 @@
 import { COMMUNITY_KEY_ID, config } from "@/config"
 import { STRIKE_EVENT_KINDS_SQL } from "@/db/council-events"
-import { exemptFromAutoAction, songIdentity } from "@/db/predicates"
+import { COUNTED_VOTER_PREDICATE, exemptFromAutoAction, songIdentity } from "@/db/predicates"
 import type { Env } from "@/types"
 import {
 	COHORT_STRIKE_KINDS_SQL,
@@ -268,7 +268,8 @@ export async function freshKeyVotes(env: Env, now: number): Promise<number> {
 	const { windowSec, freshKeySec } = config.voteIntegrity.cohort
 	const row = await env.DB.prepare(
 		`SELECT COUNT(*) AS n FROM votes v JOIN users u ON u.id = v.user_id
-		WHERE v.created_at >= ?::int AND v.created_at <= ?::int AND u.created_at >= v.created_at - ?::int`
+		WHERE v.created_at >= ?::int AND v.created_at <= ?::int AND u.created_at >= v.created_at - ?::int
+			AND ${COUNTED_VOTER_PREDICATE}`
 	)
 		.bind(now - windowSec, now, freshKeySec)
 		.first<{ n: number | string }>()

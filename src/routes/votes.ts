@@ -80,7 +80,7 @@ export const voteRoutes = (env: Env) =>
 					return status(429, buildError(ErrorCode.RATE_LIMITED))
 				}
 
-				const lyrics = await getLyricsById(env, id)
+				const lyrics = await getLyricsById(env, id, userId, { councilReads: false })
 				if (!lyrics) {
 					return status(404, buildError(ErrorCode.NOT_FOUND))
 				}
@@ -113,7 +113,7 @@ export const voteRoutes = (env: Env) =>
 					return status(429, buildError(ErrorCode.RATE_LIMITED))
 				}
 
-				const lyrics = await getLyricsById(env, id)
+				const lyrics = await getLyricsById(env, id, userId, { councilReads: false })
 				if (!lyrics) {
 					return status(404, buildError(ErrorCode.NOT_FOUND))
 				}
@@ -135,7 +135,7 @@ export const voteRoutes = (env: Env) =>
 					return status(400, buildError(ErrorCode.INVALID_ID))
 				}
 
-				const lyrics = await getLyricsById(env, id)
+				const lyrics = await getLyricsById(env, id, userId, { councilReads: false })
 				if (!lyrics) {
 					return status(404, buildError(ErrorCode.NOT_FOUND))
 				}

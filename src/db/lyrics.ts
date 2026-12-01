@@ -7,16 +7,17 @@ import {
 	AUTO_HIDE_PREDICATE,
 	AUTO_HIDE_WITH_SUBMITTER,
 	BANNED_SUBMITTER_PREDICATE_JOINED,
+	OWNER_HIDE_PREDICATE_JOINED,
 	PROVEN_EXPR_JOINED,
 	RANKING_EXPR,
 	RANKING_EXPR_JOINED,
 	RANKING_EXPR_VARIANT,
-	OWNER_HIDE_PREDICATE_JOINED,
 	editorsSql,
 	freshKeyUntil,
 	fuzzyMatch,
 	heldBySubmitter,
 	heldUntil,
+	ownedOrPublic,
 	readableBy,
 	videoServesExpr,
 } from "@/db/predicates"
@@ -578,12 +579,14 @@ export async function isLyricReadable(
 export async function getLyricsById(
 	env: Env,
 	id: number,
-	viewerId: number | null = null
+	viewerId: number | null = null,
+	{ councilReads = true }: { councilReads?: boolean } = {}
 ): Promise<LyricsRow | null> {
 	const result = await env.DB.prepare(
-		`${LYRICS_WITH_SUBMITTER} WHERE l.id = ? AND l.deleted_at IS NULL AND ${readableBy("?::INTEGER")}`
+		`${LYRICS_WITH_SUBMITTER} WHERE l.id = ? AND l.deleted_at IS NULL
+		AND ${councilReads ? readableBy("?::INTEGER") : ownedOrPublic("?::INTEGER")}`
 	)
-		.bind(id, viewerId, viewerId)
+		.bind(id, ...(councilReads ? [viewerId, viewerId] : [viewerId]))
 		.first<LyricsRow>()
 
 	if (result && isCompressed(result.lyrics)) {

@@ -217,9 +217,11 @@ export const AUTO_HIDE_PREDICATE_JOINED = buildAutoHidePredicate("l.")
 
 export const AUTO_HIDE_WITH_SUBMITTER = `(${OWNER_HIDE_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")})`
 
+export const ownedOrPublic = (viewer: string) =>
+	`(l.submitter_id = ${viewer} OR NOT (${BANNED_SUBMITTER_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")}))`
+
 export const readableBy = (viewer: string) =>
-	`(l.submitter_id = ${viewer} OR ${councilMember(viewer)}
-		OR NOT (${BANNED_SUBMITTER_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")}))`
+	`(${ownedOrPublic(viewer)} OR ${councilMember(viewer)})`
 
 export const UNDECIDED_LYRIC_JOINED = `l.deleted_at IS NULL
 	AND l.committee_approved_at IS NULL
