@@ -1,5 +1,5 @@
 import { config } from "@/config"
-import { NOW_EPOCH, freshKeyEndsAt, freshKeyExempt } from "@/db/predicates"
+import { NOW_EPOCH, freshKeyEndsAt, voteBudgetExempt } from "@/db/predicates"
 import { type D1Compat, LOCK_NAMESPACE, advisoryXactLockIds } from "@/infra/database"
 import type { Env } from "@/types"
 
@@ -17,7 +17,7 @@ export async function spendVoteBudget(
 	const voter = await tx
 		.prepare(
 			`SELECT ${NOW_EPOCH} AS now, ${freshKeyEndsAt("u")} AS fresh_until,
-				${freshKeyExempt("u")} AS exempt,
+				${voteBudgetExempt("u")} AS exempt,
 				b.user_id IS NOT NULL AS spent, b.counts_at AS spent_counts_at
 			FROM users u
 			LEFT JOIN vote_budget_ledger b ON b.user_id = u.id AND b.lyrics_id = ? AND b.direction = ?

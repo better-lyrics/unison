@@ -79,6 +79,8 @@ export const councilMember = (userId: string) =>
 export const freshKeyExempt = (user: string) =>
 	`(${user}.key_id = '${COMMUNITY_KEY_ID}' OR ${councilMember(`${user}.id`)})`
 
+export const voteBudgetExempt = (user: string) => councilMember(`${user}.id`)
+
 export const freshKeyEndsAt = (user: string) => `(${user}.created_at + ${holdSec})`
 
 export const freshKeyEndedBetween = (user: string, from: string, to: string) =>
@@ -265,4 +267,4 @@ export const inConsensus = (prefix = "") =>
 
 export const CLAIMABLE_HOLD = `u.banned_at IS NULL AND u.standing_at IS NULL
 	AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)
-	AND u.key_id <> '${COMMUNITY_KEY_ID}' AND u.id NOT IN (SELECT user_id FROM committee_members)`
+	AND NOT ${freshKeyExempt("u")}`

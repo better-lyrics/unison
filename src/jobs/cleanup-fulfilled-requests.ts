@@ -1,11 +1,13 @@
 import { servableSyncedVariantServes } from "@/db/predicates"
 import { Logger } from "@/infra/logger"
+import { releaseFreshUploads } from "@/jobs/release-fresh-uploads"
 import type { Env } from "@/types"
 
 const log = new Logger("cleanup")
 const BATCH_SIZE = 500
 
 export async function cleanupFulfilledRequests(env: Env): Promise<{ deleted: number }> {
+	await releaseFreshUploads(env)
 	let deleted = 0
 
 	while (true) {

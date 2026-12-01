@@ -1,5 +1,9 @@
 import { awardRequestFilledXp } from "@/db/contribution-events"
-import { AUTO_HIDE_PREDICATE, AUTO_HIDE_PREDICATE_JOINED, videoServesExpr } from "@/db/predicates"
+import {
+	AUTO_HIDE_PREDICATE_JOINED,
+	AUTO_HIDE_WITH_SUBMITTER,
+	videoServesExpr,
+} from "@/db/predicates"
 import { windowCutoff } from "@/db/requests"
 import { advisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
@@ -35,12 +39,13 @@ export async function recordFulfillment(
 
 		const priorServable = await tx
 			.prepare(
-				`SELECT 1 FROM lyrics
-				 WHERE ${videoServesExpr()}
-				   AND id != ?
-				   AND sync_type IN ('linesync', 'richsync')
-				   AND deleted_at IS NULL
-				   AND NOT ${AUTO_HIDE_PREDICATE}
+				`SELECT 1 FROM lyrics l
+				 LEFT JOIN users u ON u.id = l.submitter_id
+				 WHERE ${videoServesExpr("l.")}
+				   AND l.id != ?
+				   AND l.sync_type IN ('linesync', 'richsync')
+				   AND l.deleted_at IS NULL
+				   AND NOT ${AUTO_HIDE_WITH_SUBMITTER}
 				 LIMIT 1`
 			)
 			.bind(params.videoId, params.videoId, params.lyricsId)

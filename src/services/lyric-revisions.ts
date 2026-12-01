@@ -304,7 +304,6 @@ async function assess(
 ): Promise<{ ok: true; assessment: Assessment } | AccessFailure> {
 	const initial = await loadLyricState(db, lyricsId, lock)
 	if (!initial || initial.deleted_at !== null) return { ok: false, reason: "not_found" }
-	if (!(await isLyricReadable(db, lyricsId, userId))) return { ok: false, reason: "not_found" }
 	const patch = isPatch(userId, initial.submitter_id)
 	if (revert && patch) return { ok: false, reason: "not_owner" }
 	if (initial.current_revision_id === null) await ensureBaseRevision(db, lyricsId)
@@ -434,14 +433,11 @@ export async function compareWithLive(
 	userId: number,
 	input: RevisionInput
 ): Promise<{ ok: true; same: boolean } | AccessFailure | SuggestRefusal> {
+	const access = await editAccess(env, lyricsId, userId)
+	if (access === "not_found") return { ok: false, reason: "not_found" }
+	if (access === "needs_lyric") return NEEDS_LYRIC
 	const initial = await loadLyricState(env.DB, lyricsId, false)
 	if (!initial || initial.deleted_at !== null) return { ok: false, reason: "not_found" }
-	if (
-		isPatch(userId, initial.submitter_id) &&
-		(await suggestStanding(env, userId)) === "needs_lyric"
-	) {
-		return NEEDS_LYRIC
-	}
 	if (initial.current_revision_id === null) await ensureBaseRevision(env.DB, lyricsId)
 	const lyric =
 		initial.current_revision_id === null ? await loadLyricState(env.DB, lyricsId, false) : initial
@@ -469,9 +465,15 @@ export async function compareWithLive(
 	return { ok: true, same: await matchesLive(candidate, live, current) }
 }
 
-async function standingOn(env: Env, lyricsId: number, userId: number): Promise<SuggestStanding> {
+async function editAccess(
+	env: Env,
+	lyricsId: number,
+	userId: number
+): Promise<SuggestStanding | "not_found"> {
 	const lyric = await loadLyricState(env.DB, lyricsId, false)
-	if (!lyric || lyric.deleted_at !== null || !isPatch(userId, lyric.submitter_id)) return "allowed"
+	if (!lyric || lyric.deleted_at !== null) return "not_found"
+	if (!(await isLyricReadable(env.DB, lyricsId, userId))) return "not_found"
+	if (!isPatch(userId, lyric.submitter_id)) return "allowed"
 	return suggestStanding(env, userId)
 }
 
@@ -481,7 +483,9 @@ export async function previewRevision(
 	userId: number,
 	input: RevisionInput
 ): Promise<{ ok: true; preview: PreviewResult } | AccessFailure | SuggestRefusal> {
-	if ((await standingOn(env, lyricsId, userId)) === "needs_lyric") return NEEDS_LYRIC
+	const access = await editAccess(env, lyricsId, userId)
+	if (access === "not_found") return { ok: false, reason: "not_found" }
+	if (access === "needs_lyric") return NEEDS_LYRIC
 	const result = await assess(env.DB, lyricsId, userId, input, false, null, JEV_SKIPPED)
 	if (!result.ok) return result
 	const a = result.assessment
@@ -579,10 +583,11 @@ async function commitRevision(
 	input: RevisionInput,
 	revert: RevertSource | null
 ): Promise<SaveResult> {
+	const access = await editAccess(env, lyricsId, userId)
+	if (access === "not_found") return { ok: false, reason: "not_found" }
 	if (!revert) {
-		const standing = await standingOn(env, lyricsId, userId)
-		if (standing === "banned") return { ok: false, reason: "pending_taken" }
-		if (standing === "needs_lyric") return NEEDS_LYRIC
+		if (access === "banned") return { ok: false, reason: "pending_taken" }
+		if (access === "needs_lyric") return NEEDS_LYRIC
 	}
 	for (let attempt = 0; ; attempt++) {
 		const jev = await checkWithJev(env, lyricsId, userId, input, revert)

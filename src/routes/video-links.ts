@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { isLyricReadable } from "@/db/lyrics"
 import { linkVideoForOwner, listVideoLinks, unlinkVideoForOwner } from "@/db/video-links"
 import {
 	type SongForSuggestions,
@@ -61,6 +62,7 @@ export const videoLinkRoutes = (env: Env) =>
 		.get("/:id/videos", async ({ params, env, status }) => {
 			const id = Number(params.id)
 			if (Number.isNaN(id)) return status(400, buildError(ErrorCode.INVALID_ID))
+			if (!(await isLyricReadable(env.DB, id, null))) return { success: true, data: { videos: [] } }
 			return { success: true, data: { videos: await listVideoLinks(env, id) } }
 		})
 		.use(eitherAuth)

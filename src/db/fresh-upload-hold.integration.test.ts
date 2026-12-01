@@ -11,8 +11,12 @@ import {
 	submitLyrics,
 } from "@/db/lyrics"
 import { getSubmissionsByUser } from "@/db/profile"
+import { submitReport } from "@/db/reports"
+import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
 import { releaseFreshUploads } from "@/jobs/release-fresh-uploads"
+import { videoLinkRoutes } from "@/routes/video-links"
 import {
+	compareWithLive,
 	diffRevisions,
 	getRevisionDetail,
 	listRevisions,
@@ -117,7 +121,7 @@ describeIntegration("fresh key uploads (integration)", () => {
 		expect((await getRevisionDetail(db.env, id, base.id, fresh))?.lyrics).toContain("lanterns")
 	})
 
-	it("regression: another key cannot preview an edit of a held lyric", async () => {
+	it("regression: another key cannot preview or compare an edit of a held lyric", async () => {
 		const settled = await seedKey("settled-key", 30 * 86400)
 		await submitLyrics(db.env, submission("Xq3vB7nP0aH"), settled)
 		const fresh = await seedKey("fresh-key", 60)
@@ -126,6 +130,23 @@ describeIntegration("fresh key uploads (integration)", () => {
 		expect(
 			await previewRevision(db.env, id, settled, { lyrics: "a brand new line", format: "plain" })
 		).toEqual({ ok: false, reason: "not_found" })
+		expect(
+			await compareWithLive(db.env, id, settled, { lyrics: "a brand new line", format: "plain" })
+		).toEqual({ ok: false, reason: "not_found" })
+	})
+
+	it("regression: video links and reports do not answer for a held lyric", async () => {
+		const settled = await seedKey("settled-key", 30 * 86400)
+		const fresh = await seedKey("fresh-key", 60)
+		const { id } = await submitLyrics(db.env, submission("Xq3vB7nP0aK"), fresh)
+
+		const res = await videoLinkRoutes(db.env).handle(
+			new Request(`http://localhost/lyrics/${id}/videos`)
+		)
+		expect(await res.json()).toEqual({ success: true, data: { videos: [] } })
+		expect(await submitReport(db.env, id, settled, { reason: "spam" })).toMatchObject({
+			success: false,
+		})
 	})
 
 	it("regression: a council member reads a pending revision on a banned lyric", async () => {
@@ -223,6 +244,29 @@ describeIntegration("fresh key uploads (integration)", () => {
 				(r) => r.lyrics_id
 			)
 		).toEqual([id])
+	})
+
+	it("credits a released lyric's request fill before the startup cleanup deletes the requests", async () => {
+		const fresh = await seedKey("fresh-key", 60)
+		await db.pool.query(
+			"INSERT INTO requested_songs (video_id, song, artist) VALUES ('Xq3vB7nP0aL', 's', 'a')"
+		)
+		await db.pool.query(
+			"INSERT INTO lyrics_requests (video_id, requester_id, requester_type) VALUES ('Xq3vB7nP0aL', 'asker', 'extension')"
+		)
+		await submitLyrics(
+			db.env,
+			{ ...submission("Xq3vB7nP0aL"), lyrics: SYNCED_LRC, format: "lrc", syncType: "linesync" },
+			fresh
+		)
+		await age(fresh, holdSec + 60)
+
+		await cleanupFulfilledRequests(db.env)
+		const fills = await db.pool.query(
+			"SELECT count(*)::int AS n FROM contribution_events WHERE user_id = $1 AND kind = 'request-filled'",
+			[fresh]
+		)
+		expect(fills.rows[0].n).toBe(1)
 	})
 
 	it("refuses a new key's upload past the first-day limit, counting deleted ones", async () => {
