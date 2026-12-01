@@ -976,8 +976,14 @@ ALTER TABLE vote_strike_holds ADD COLUMN IF NOT EXISTS released_at INTEGER;
 CREATE TABLE IF NOT EXISTS key_origins (
     key_id TEXT PRIMARY KEY,
     ip_hash TEXT,
-    asn INTEGER,
+    asn BIGINT,
     edge BOOLEAN,
     seen_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER)
 );
 CREATE INDEX IF NOT EXISTS idx_key_origins_seen ON key_origins(seen_at);
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'key_origins' AND column_name = 'asn' AND data_type = 'integer') THEN
+        ALTER TABLE key_origins ALTER COLUMN asn TYPE BIGINT;
+    END IF;
+END $$;
