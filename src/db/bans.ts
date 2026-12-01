@@ -93,13 +93,16 @@ function banChunk(
 			if (!(await cohortStillOpen(tx, cohortId))) return { users: [], lyricsIds: [] }
 			const released = await releasedKeys(
 				tx,
-				users.map((u) => u.id)
+				users.map((u) => u.id),
+				cohortId
 			)
 			users = users.filter((u) => !released.has(u.id))
 		}
 		const ids = users.map((u) => u.id)
 		if (banned) for (const user of users) await lockRevisionAuthor(tx, user.id)
-		if (!banned || cohortId === null) await releaseStrikeKeys(tx, ids)
+		if (!banned || cohortId === null) {
+			await releaseStrikeKeys(tx, ids, { banCohortFamilyOnly: cohortBansOnly })
+		}
 		await tx
 			.prepare(
 				`UPDATE users SET ban_cohort_id = CASE WHEN ? AND banned_at IS NOT NULL AND ?::int IS NOT NULL

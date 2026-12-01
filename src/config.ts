@@ -291,6 +291,18 @@ export const config = {
 			volumeAlert: { freshVotesPerHour: 300, quietSec: 3600 },
 			alertHistorySec: 86400,
 		},
+		uploadCohort: {
+			dryRun: true,
+			clusterSec: 600,
+			minKeys: 5,
+			banClusterSec: 120,
+			banMinKeys: 8,
+			banMinSharedSongs: 3,
+			banMinSharedSongsWithIp: 2,
+			banSongShare: 0.5,
+			minSharedKeys: 3,
+			unlinkedHoldMinKeys: 20,
+		},
 		clique: {
 			schedule: "50 5 * * *",
 			windowSec: 30 * 86400,

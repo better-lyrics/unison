@@ -1,6 +1,7 @@
 import { ME, NOW, OLA, councilEvent } from "@/test/council-fixtures"
 import { describe, expect, it } from "vitest"
-import { EVENT_WORDS, canBanHeld, canUndo, groupByDay } from "./council-activity"
+import { CASE_EVENT_KINDS } from "../../../src/utils/strike-kinds"
+import { CASE_KINDS, EVENT_WORDS, canBanHeld, canUndo, groupByDay } from "./council-activity"
 
 const HOUR = 3600
 const DAY = 86400
@@ -110,7 +111,7 @@ describe("canUndo on a vote strike", () => {
   })
 
   it("treats cohort and clique cases like strikes", () => {
-    for (const kind of ["vote_cohort", "vote_clique"] as const) {
+    for (const kind of ["vote_cohort", "vote_clique", "upload_cohort"] as const) {
       expect(canUndo(strike({ kind }), ME.keyId, NOW, true)).toBe(true)
       expect(canUndo(strike({ kind }), ME.keyId, NOW, false)).toBe(false)
     }
@@ -119,6 +120,7 @@ describe("canUndo on a vote strike", () => {
   it("offers the held-key ban only on an open clique or cohort case with held keys, to admins", () => {
     expect(canBanHeld(strike({ kind: "vote_clique", heldCount: 3 }), true)).toBe(true)
     expect(canBanHeld(strike({ kind: "vote_cohort", heldCount: 12 }), true)).toBe(true)
+    expect(canBanHeld(strike({ kind: "upload_cohort", heldCount: 27 }), true)).toBe(true)
     expect(canBanHeld(strike({ kind: "vote_cohort", heldCount: 0 }), true)).toBe(false)
     expect(canBanHeld(strike({ kind: "vote_cohort" }), true)).toBe(false)
     expect(canBanHeld(strike({ kind: "vote_clique", heldCount: 3 }), false)).toBe(false)
@@ -184,5 +186,11 @@ describe("EVENT_WORDS", () => {
         .map(([kind]) => kind)
       expect(onLyric).toEqual(["seal", "unseal", "reject", "unreject", "edit_approve", "edit_reject"])
     })
+  })
+})
+
+describe("case kind parity with the server", () => {
+  it("lists exactly the server's case event kinds", () => {
+    expect([...CASE_KINDS].sort()).toEqual([...CASE_EVENT_KINDS].sort())
   })
 })

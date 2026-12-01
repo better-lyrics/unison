@@ -1,4 +1,5 @@
 import { COMMUNITY_KEY_ID, config } from "@/config"
+import { sameFamilySql } from "@/utils/strike-kinds"
 
 export const NOW_EPOCH = "EXTRACT(EPOCH FROM NOW())::INTEGER"
 
@@ -109,10 +110,14 @@ export const heldUntilOf = (prefix: string) =>
 
 export const COUNTED_VOTER_PREDICATE = "(u.banned_at IS NULL AND u.votes_discounted_at IS NULL)"
 
-const titleKey = (l: string) => `CASE
+const songTitleKey = (l: string) => `CASE
 	WHEN ${l}.artist_norm <> '' AND right(${l}.song_norm, length(${l}.artist_norm) + 1) = ' ' || ${l}.artist_norm
 		THEN left(${l}.song_norm, length(${l}.song_norm) - length(${l}.artist_norm) - 1)
 	ELSE ${l}.song_norm
+END`
+
+export const songIdentity = (l: string) => `CASE
+	WHEN ${l}.artist_norm <> '' AND ${songTitleKey(l)} <> '' THEN ${l}.artist_norm || '|' || ${songTitleKey(l)}
 END`
 
 // Every lyric serves its home video through lyrics_video_ids, so a bridge of one also covers a shared video.
@@ -131,8 +136,7 @@ export const RIVAL_DOWNVOTE_EXPR = `(v.vote = -1 AND EXISTS (
 		AND rv_own.id <> rv_t.id
 	WHERE rv_t.id = v.lyrics_id AND rv_t.submitter_id IS DISTINCT FROM v.user_id
 		AND (
-			(rv_own.artist_norm = rv_t.artist_norm AND ${titleKey("rv_own")} <> ''
-				AND ${titleKey("rv_own")} = ${titleKey("rv_t")})
+			${songIdentity("rv_own")} = ${songIdentity("rv_t")}
 			OR ${bridgedExpr("rv_own", "rv_t")}
 		)
 ))`
@@ -266,5 +270,6 @@ export const inConsensus = (prefix = "") =>
 	`(ABS(${prefix}effective_score) > 0.5 AND ${prefix}vote_count >= ${config.reputation.minVotesForConfidence})`
 
 export const CLAIMABLE_HOLD = `u.banned_at IS NULL AND u.standing_at IS NULL
-	AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)
+	AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released
+		AND ${sameFamilySql("r.strike_id", "h.strike_id")})
 	AND NOT ${freshKeyExempt("u")}`

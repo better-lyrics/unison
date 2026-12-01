@@ -1070,6 +1070,20 @@ describeIntegration("rival downvotes", () => {
 		expect(await downvotesOf(target)).toBe(1)
 	})
 
+	it("regression: an empty artist is never a rival match", async () => {
+		const voter = await seedKey(RIVAL_NOW - 30 * DAY)
+		const own = await versionOn("rvAvid00009", voter)
+		const target = await versionOn("rvAvid00010", await seedKey(RIVAL_NOW - 30 * DAY))
+		await db.pool.query(
+			"UPDATE lyrics SET song_norm = 'feat', artist_norm = '' WHERE id IN ($1, $2)",
+			[own, target]
+		)
+		await downvote(voter, target)
+		await recalculateScore(db.env, target)
+
+		expect(await downvotesOf(target)).toBe(1)
+	})
+
 	it("strikes a rival downvoter and settles the strike", async () => {
 		const offender = await seedKey(RIVAL_NOW - 30 * DAY)
 		await versionOn("rvAvid00002", offender)

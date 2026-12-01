@@ -15,12 +15,20 @@ import {
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
+import {
+	CASE_EVENT_OF,
+	COHORT_STRIKE_KINDS_SQL,
+	type CohortStrikeKind,
+	holdInFamilySql,
+	sameFamilySql,
+} from "@/utils/strike-kinds"
 import { type CohortEvidence, cohortNote } from "@/utils/vote-cohort"
 
 const log = new Logger("db")
 
 const CLEARED_UNTIL = `SELECT user_id, MAX(COALESCE(released_at, acted_at)) AS until
-	FROM vote_strike_holds WHERE acted OR released GROUP BY user_id`
+	FROM vote_strike_holds WHERE (acted OR released) AND ${holdInFamilySql("vote_strike_holds", "vote")}
+	GROUP BY user_id`
 
 export interface SuspectKey {
 	userId: number
@@ -232,7 +240,7 @@ export async function recordRivalStrikes(
 	return recorded
 }
 
-type StrikeKind = "ring" | "serial" | "both" | "rival" | "cohort" | "clique"
+type StrikeKind = "ring" | "serial" | "both" | "rival" | CohortStrikeKind
 
 export interface RecordedStrike {
 	strikeId: number
@@ -286,8 +294,8 @@ interface StrikeWrite {
 	now: number
 }
 
-const MERGE_CLASS = "CASE WHEN kind IN ('rival', 'cohort', 'clique') THEN kind ELSE 'ring' END"
-const COUNTS_TOWARD_REPEAT = "kind NOT IN ('cohort', 'clique')"
+const MERGE_CLASS = `CASE WHEN kind IN ('rival', ${COHORT_STRIKE_KINDS_SQL}) THEN kind ELSE 'ring' END`
+const COUNTS_TOWARD_REPEAT = `kind NOT IN (${COHORT_STRIKE_KINDS_SQL})`
 
 type WrittenStrike = Omit<RecordedStrike, "submitterId" | "keyIds">
 
@@ -694,7 +702,7 @@ async function recordStrikeKeys(
 }
 
 export interface CohortStrikeWrite {
-	kind: "cohort" | "clique"
+	kind: CohortStrikeKind
 	submitterId: number
 	keyCount: number
 	voteCount: number
@@ -728,7 +736,7 @@ export async function recordCohortStrike(env: Env, w: CohortStrikeWrite): Promis
 		await recordStrikeKeys(tx, inserted.id, w.actedIds, true)
 		await recordCouncilEvent(tx, {
 			actorId: null,
-			kind: w.kind === "clique" ? "vote_clique" : "vote_cohort",
+			kind: CASE_EVENT_OF[w.kind],
 			source: "system",
 			subjectUserId: w.submitterId,
 			refId: inserted.id,
@@ -802,35 +810,43 @@ export async function leftoverCohortBans(env: Env, strikeId: number): Promise<st
 	return res.results.map((r) => r.key_id)
 }
 
-export async function releaseStrikeKeys(tx: D1Compat, userIds: number[]): Promise<void> {
+export async function releaseStrikeKeys(
+	tx: D1Compat,
+	userIds: number[],
+	opts: { banCohortFamilyOnly: boolean }
+): Promise<void> {
 	if (userIds.length === 0) return
 	await tx
 		.prepare(
-			`UPDATE vote_strike_holds SET released = TRUE, released_at = ${NOW_EPOCH}
-			WHERE user_id = ANY(?::int[]) AND NOT released`
+			`UPDATE vote_strike_holds h SET released = TRUE, released_at = ${NOW_EPOCH}
+			FROM users u
+			WHERE u.id = h.user_id AND h.user_id = ANY(?::int[]) AND NOT h.released
+				AND (NOT ? OR (u.ban_cohort_id IS NOT NULL AND ${sameFamilySql("h.strike_id", "u.ban_cohort_id")}))`
 		)
-		.bind(userIds)
+		.bind(userIds, opts.banCohortFamilyOnly)
 		.run()
 }
 
 export async function unfinishedCohortBans(
 	env: Env,
-	opts: { claimedOnly: boolean }
+	opts: { liveKinds: CohortStrikeKind[] }
 ): Promise<{ strikeId: number; keyIds: string[] }[]> {
-	const claimed = opts.claimedOnly
-		? `AND EXISTS (SELECT 1 FROM council_events e WHERE e.kind = 'vote_held_ban' AND e.ref_id = s.id)`
-		: ""
 	const res = await env.DB.prepare(
 		`SELECT s.id, array_agg(u.key_id ORDER BY u.id) AS key_ids
 		FROM vote_strikes s
-		JOIN vote_strike_holds h ON h.strike_id = s.id AND h.acted AND NOT h.released ${claimed}
+		JOIN vote_strike_holds h ON h.strike_id = s.id AND h.acted AND NOT h.released
+			AND (s.kind = ANY(?::text[])
+				OR EXISTS (SELECT 1 FROM council_events e WHERE e.kind = 'vote_held_ban' AND e.ref_id = s.id))
 		JOIN users u ON u.id = h.user_id
-		WHERE s.kind IN ('cohort', 'clique') AND s.undone_at IS NULL
-			AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)
+		WHERE s.kind IN (${COHORT_STRIKE_KINDS_SQL}) AND s.undone_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released
+				AND ${sameFamilySql("r.strike_id", "s.id")})
 			AND u.banned_at IS NULL
 		GROUP BY s.id
 		ORDER BY s.id`
-	).all<{ id: number; key_ids: string[] }>()
+	)
+		.bind(opts.liveKinds)
+		.all<{ id: number; key_ids: string[] }>()
 	return res.results.map((r) => ({ strikeId: r.id, keyIds: r.key_ids }))
 }
 
@@ -844,12 +860,17 @@ export async function unfinishedCohortUnbans(env: Env): Promise<string[]> {
 	return res.results.map((r) => r.key_id)
 }
 
-export async function releasedKeys(tx: D1Compat, userIds: number[]): Promise<Set<number>> {
+export async function releasedKeys(
+	tx: D1Compat,
+	userIds: number[],
+	strikeId: number
+): Promise<Set<number>> {
 	const res = await tx
 		.prepare(
-			"SELECT DISTINCT user_id FROM vote_strike_holds WHERE released AND user_id = ANY(?::int[])"
+			`SELECT DISTINCT user_id FROM vote_strike_holds
+			WHERE released AND user_id = ANY(?::int[]) AND ${sameFamilySql("strike_id", "?::int")}`
 		)
-		.bind(userIds)
+		.bind(userIds, strikeId)
 		.all<{ user_id: number }>()
 	return new Set(res.results.map((r) => r.user_id))
 }
@@ -864,11 +885,11 @@ export async function addStrikeHolds(
 		await lockStrikeSubmitter(tx, strikeId)
 		const strike = await tx
 			.prepare(
-				`SELECT submitter_id, evidence -> 0 AS evidence FROM vote_strikes
+				`SELECT submitter_id, kind, evidence -> 0 AS evidence FROM vote_strikes
 				WHERE id = ? AND undone_at IS NULL FOR UPDATE`
 			)
 			.bind(strikeId)
-			.first<{ submitter_id: number; evidence: CohortEvidence | null }>()
+			.first<{ submitter_id: number; kind: CohortStrikeKind; evidence: CohortEvidence | null }>()
 		if (!strike?.evidence) return
 		await recordStrikeKeys(tx, strikeId, userIds, false)
 		const held = await tx
@@ -884,7 +905,7 @@ export async function addStrikeHolds(
 			.run()
 		await recordCouncilEvent(tx, {
 			actorId: null,
-			kind: "vote_cohort",
+			kind: CASE_EVENT_OF[strike.kind],
 			source: "system",
 			subjectUserId: strike.submitter_id,
 			refId: strikeId,

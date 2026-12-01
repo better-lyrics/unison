@@ -201,6 +201,7 @@ export type CouncilEventKind =
   | "vote_cohort"
   | "vote_clique"
   | "vote_held_ban"
+  | "upload_cohort"
 
 export type CouncilSource = "web" | "discord" | "admin" | "system"
 
