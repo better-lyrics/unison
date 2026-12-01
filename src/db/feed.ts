@@ -6,10 +6,12 @@ import {
 	hasAnyFilter,
 } from "@/db/feed-filters"
 import {
-	AUTO_HIDE_PREDICATE,
 	BANNED_SUBMITTER_PREDICATE,
+	FRESH_SUBMITTER_PREDICATE,
 	RANKING_EXPR,
+	OWNER_HIDE_PREDICATE,
 	REPORT_HIDE_PREDICATE,
+	heldUntilOf,
 } from "@/db/predicates"
 import { Logger } from "@/infra/logger"
 import type { Env, FeedItem } from "@/types"
@@ -70,6 +72,7 @@ export async function getGlobalFeed(
 		"effective_score > 0",
 		"deleted_at IS NULL",
 		`NOT ${BANNED_SUBMITTER_PREDICATE}`,
+		`NOT ${FRESH_SUBMITTER_PREDICATE}`,
 		`NOT ${REPORT_HIDE_PREDICATE}`,
 	]
 	const params: (number | string)[] = []
@@ -136,7 +139,7 @@ export async function getMySubmissions(
 	const orderBy = buildOrderByClause(filters, "created_at DESC, id DESC")
 
 	const sql = `
-		SELECT ${FEED_COLUMNS}, ${AUTO_HIDE_PREDICATE} AS hidden
+		SELECT ${FEED_COLUMNS}, ${OWNER_HIDE_PREDICATE} AS hidden, ${heldUntilOf("lyrics.")} AS held_until
 		FROM lyrics
 		WHERE ${conditions.join(" AND ")}
 		ORDER BY ${orderBy}
@@ -191,6 +194,7 @@ export async function getPersonalizedFeed(
 		"effective_score > 0",
 		"deleted_at IS NULL",
 		`NOT ${BANNED_SUBMITTER_PREDICATE}`,
+		`NOT ${FRESH_SUBMITTER_PREDICATE}`,
 		`NOT ${REPORT_HIDE_PREDICATE}`,
 		...fragments.conditions,
 	]

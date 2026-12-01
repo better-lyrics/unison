@@ -1,4 +1,5 @@
 import type { DiscordLink } from "@/db/discordLinks"
+import { heldBySubmitter } from "@/db/predicates"
 import { resolveArtwork } from "@/services/artwork"
 import type { Env } from "@/types"
 
@@ -30,12 +31,7 @@ export async function setProfileSettings(
 		 WHERE key_id = ?
 		 RETURNING banner_video_id, show_discord`
 	)
-		.bind(
-			change.banner !== undefined,
-			change.banner ?? null,
-			change.showDiscord ?? null,
-			keyId
-		)
+		.bind(change.banner !== undefined, change.banner ?? null, change.showDiscord ?? null, keyId)
 		.first<{ banner_video_id: string | null; show_discord: boolean }>()
 	return row ? { banner: row.banner_video_id, showDiscord: row.show_discord } : null
 }
@@ -50,6 +46,7 @@ export async function getProfileExtras(
 			EXISTS (
 				SELECT 1 FROM lyrics l
 				WHERE l.submitter_id = u.id AND l.video_id = u.banner_video_id AND l.deleted_at IS NULL
+					AND NOT ${heldBySubmitter("l.", "u")}
 			) AS banner_live
 		 FROM users u WHERE u.key_id = ?`
 	)

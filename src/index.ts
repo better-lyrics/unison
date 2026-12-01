@@ -28,6 +28,7 @@ import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
 import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
 import { runDumpJob } from "@/jobs/dump"
 import { pruneNotifications, queueOwnerReminders } from "@/jobs/notifications"
+import { RELEASE_CRON, releaseFreshUploads } from "@/jobs/release-fresh-uploads"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { prepareStanding, settleBans, updateScores } from "@/jobs/score-updater"
 import { auditThresholds } from "@/jobs/threshold-audit"
@@ -229,6 +230,23 @@ const app = new Elysia({ adapter: node() })
 					if (repaired > 0) cronLog.info("matured votes counted", { repaired })
 				} catch (err) {
 					cronLog.error("matured votes failed", { error: (err as Error).message })
+				}
+			},
+		})
+	)
+	.use(
+		cron({
+			name: "fresh-upload-release",
+			pattern: RELEASE_CRON,
+			timezone: "UTC",
+			async run() {
+				try {
+					const released = await releaseFreshUploads(env)
+					if (released.videosEvicted + released.fulfilled > 0) {
+						cronLog.info("release pass complete", released)
+					}
+				} catch (err) {
+					cronLog.error("fresh upload release failed", { error: (err as Error).message })
 				}
 			},
 		})

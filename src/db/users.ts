@@ -2,6 +2,7 @@ import { AVATAR_COLUMNS, AVATAR_JOINS, type AvatarRow, avatarUrlForRow } from "@
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { recordKeyOrigin } from "@/db/key-origins"
 import { invalidateCacheForSubmitter } from "@/db/lyrics"
+import { freshKeyUntil } from "@/db/predicates"
 import { isUniqueViolation } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env, User } from "@/types"
@@ -39,6 +40,26 @@ export async function getOrCreateUser(
 
 export async function getUserById(env: Env, userId: number): Promise<User | null> {
 	return env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<User>()
+}
+
+export async function userIdByKeyId(env: Env, keyId: string): Promise<number | null> {
+	const row = await env.DB.prepare("SELECT id FROM users WHERE key_id = ?")
+		.bind(keyId)
+		.first<{ id: number }>()
+	return row?.id ?? null
+}
+
+export async function keyAccount(
+	env: Env,
+	keyId: string
+): Promise<{ id: number; freshUntil: number | null } | null> {
+	const row = await env.DB.prepare(
+		`SELECT u.id, ${freshKeyUntil("u")} AS fresh_until FROM users u WHERE u.key_id = ?`
+	)
+		.bind(keyId)
+		.first<{ id: number; fresh_until: number | null }>()
+	if (!row) return null
+	return { id: row.id, freshUntil: row.fresh_until == null ? null : Number(row.fresh_until) }
 }
 
 export async function getUserByKeyId(env: Env, keyId: string): Promise<User | null> {

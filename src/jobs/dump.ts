@@ -8,6 +8,8 @@ import { config } from "@/config"
 import {
 	BANNED_SUBMITTER_PREDICATE,
 	BANNED_SUBMITTER_PREDICATE_JOINED,
+	FRESH_SUBMITTER_PREDICATE,
+	FRESH_SUBMITTER_PREDICATE_JOINED,
 	editorsSql,
 } from "@/db/predicates"
 import { D1Compat } from "@/infra/database"
@@ -103,7 +105,7 @@ export async function materializeDumpSchema(env: Env): Promise<void> {
 					(SELECT u.key_id FROM public.users u WHERE u.id = lyrics.submitter_id) AS submitter_key_id,
 					? || video_id || ? || id AS url
 				FROM public.lyrics
-				WHERE NOT ${BANNED_SUBMITTER_PREDICATE}`
+				WHERE NOT ${BANNED_SUBMITTER_PREDICATE} AND NOT ${FRESH_SUBMITTER_PREDICATE}`
 				)
 				.bind(`${SITE}/song/`, "?variantId="),
 			tx.prepare(
@@ -127,7 +129,7 @@ export async function materializeDumpSchema(env: Env): Promise<void> {
 				FROM public.lyrics l
 				CROSS JOIN LATERAL (${editorsSql("l")}) e
 				JOIN public.users u ON u.id = e.author_id
-				WHERE NOT ${BANNED_SUBMITTER_PREDICATE_JOINED}`
+				WHERE NOT ${BANNED_SUBMITTER_PREDICATE_JOINED} AND NOT ${FRESH_SUBMITTER_PREDICATE_JOINED}`
 			),
 			tx.prepare("CREATE INDEX ON public_dump.lyric_editors (lyrics_id)"),
 			tx.prepare("CREATE INDEX ON public_dump.lyric_editors (key_id)"),

@@ -1,6 +1,6 @@
 import { config } from "@/config"
 import { insertVideoArtworkIfAbsent } from "@/db/artwork"
-import { AUTO_HIDE_PREDICATE, videoServesExpr } from "@/db/predicates"
+import { AUTO_HIDE_WITH_SUBMITTER, videoServesExpr } from "@/db/predicates"
 import type { Env } from "@/types"
 import { isAlbumArtUrl, normalizeArtworkUrl } from "@/utils/artwork"
 
@@ -19,11 +19,12 @@ export function windowCutoff(): number {
 
 async function hasServableSyncedVariant(env: Env, videoId: string): Promise<boolean> {
 	const row = await env.DB.prepare(
-		`SELECT 1 FROM lyrics
-		 WHERE ${videoServesExpr()}
-		   AND sync_type IN ('linesync', 'richsync')
-		   AND deleted_at IS NULL
-		   AND NOT ${AUTO_HIDE_PREDICATE}
+		`SELECT 1 FROM lyrics l
+		 LEFT JOIN users u ON u.id = l.submitter_id
+		 WHERE ${videoServesExpr("l.")}
+		   AND l.sync_type IN ('linesync', 'richsync')
+		   AND l.deleted_at IS NULL
+		   AND NOT ${AUTO_HIDE_WITH_SUBMITTER}
 		 LIMIT 1`
 	)
 		.bind(videoId, videoId)

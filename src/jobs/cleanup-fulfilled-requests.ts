@@ -1,11 +1,18 @@
 import { servableSyncedVariantServes } from "@/db/predicates"
 import { Logger } from "@/infra/logger"
+import { releaseMissedUploads } from "@/jobs/release-fresh-uploads"
 import type { Env } from "@/types"
 
 const log = new Logger("cleanup")
 const BATCH_SIZE = 500
 
 export async function cleanupFulfilledRequests(env: Env): Promise<{ deleted: number }> {
+	try {
+		log.info("release pass complete", await releaseMissedUploads(env))
+	} catch (err) {
+		log.error("release before cleanup failed, skipping cleanup", { error: String(err) })
+		return { deleted: 0 }
+	}
 	let deleted = 0
 
 	while (true) {

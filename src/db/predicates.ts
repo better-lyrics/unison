@@ -72,6 +72,55 @@ export const editorsSql = (lyric: string) => `SELECT r.author_id, MAX(r.created_
 const buildBannedSubmitterPredicate = (prefix: string) =>
 	bannedUserPredicate(`${prefix}submitter_id`)
 
+const { holdSec } = config.freshKey
+
+export const councilMember = (userId: string) =>
+	`${userId} IN (SELECT user_id FROM committee_members)`
+
+export const freshKeyExempt = (user: string) =>
+	`(${user}.key_id = '${COMMUNITY_KEY_ID}' OR ${councilMember(`${user}.id`)})`
+
+export const voteBudgetExempt = (user: string) => councilMember(`${user}.id`)
+
+export const hasStanding = (user: string) =>
+	`(${user}.standing_at IS NOT NULL OR ${councilMember(`${user}.id`)})`
+
+export const exemptFromAutoAction = (user: string) =>
+	`(${user}.standing_at IS NOT NULL OR ${freshKeyExempt(user)})`
+
+export const freshKeyEndsAt = (user: string) => `(${user}.created_at + ${holdSec})`
+
+export const freshKeyEndedBetween = (user: string, from: string, to: string) =>
+	`(${user}.created_at > ${from} - ${holdSec} AND ${user}.created_at <= ${to} - ${holdSec})`
+
+export const releasedWithin = (prefix: string, user: string, windowSec: number) =>
+	`(${prefix}created_at < ${freshKeyEndsAt(user)}
+		AND ${freshKeyEndedBetween(user, `${NOW_EPOCH} - ${windowSec}`, NOW_EPOCH)})`
+
+export const recentlyReleased = (prefix: string, user: string) =>
+	releasedWithin(prefix, user, config.freshKey.releaseLookbackSec)
+
+const freshKeyPredicate = (user: string) =>
+	`(${user}.created_at > ${NOW_EPOCH} - ${holdSec} AND NOT ${freshKeyExempt(user)})`
+
+export const freshKeyUntil = (user: string) =>
+	`CASE WHEN ${freshKeyPredicate(user)} THEN ${freshKeyEndsAt(user)} END`
+
+// A lyric under a day old is the only kind a fresh key can own, so the key set is built only for those.
+const youngLyric = (prefix: string) => `${prefix}created_at > ${NOW_EPOCH} - ${holdSec}`
+
+const buildFreshSubmitterPredicate = (prefix: string) =>
+	`(${youngLyric(prefix)} AND COALESCE(${prefix}submitter_id IN (SELECT fk.id FROM users fk WHERE ${freshKeyPredicate("fk")}), FALSE))`
+
+export const heldBySubmitter = (prefix: string, user: string) =>
+	`COALESCE(${youngLyric(prefix)} AND ${freshKeyPredicate(user)}, FALSE)`
+
+export const heldUntil = (prefix: string, user: string) =>
+	`CASE WHEN ${youngLyric(prefix)} THEN ${freshKeyUntil(user)} END`
+
+export const heldUntilOf = (prefix: string) =>
+	`(SELECT ${heldUntil(prefix, "hu")} FROM users hu WHERE hu.id = ${prefix}submitter_id)`
+
 export const COUNTED_VOTER_PREDICATE = "(u.banned_at IS NULL AND u.votes_discounted_at IS NULL)"
 
 const songTitleKey = (l: string) => `CASE
@@ -139,6 +188,9 @@ export const LOYAL_ONLY_EXPR_JOINED = `COALESCE((
 export const BANNED_SUBMITTER_PREDICATE = buildBannedSubmitterPredicate("")
 export const BANNED_SUBMITTER_PREDICATE_JOINED = buildBannedSubmitterPredicate("l.")
 
+export const FRESH_SUBMITTER_PREDICATE = buildFreshSubmitterPredicate("")
+export const FRESH_SUBMITTER_PREDICATE_JOINED = buildFreshSubmitterPredicate("l.")
+
 const buildReportHidePredicate = (prefix: string) =>
 	`${prefix}id IN (SELECT lyrics_id FROM report_cases WHERE status = 'open' AND source = 'reports')`
 
@@ -146,11 +198,23 @@ export const REPORT_HIDE_PREDICATE = buildReportHidePredicate("")
 
 export const VOTE_HIDE_PREDICATE = buildVoteHidePredicate("")
 
-const buildAutoHidePredicate = (prefix: string) =>
+const buildOwnerHidePredicate = (prefix: string) =>
 	`(${buildVoteHidePredicate(prefix)} OR ${buildBannedSubmitterPredicate(prefix)} OR ${buildReportHidePredicate(prefix)})`
+
+export const OWNER_HIDE_PREDICATE = buildOwnerHidePredicate("")
+export const OWNER_HIDE_PREDICATE_JOINED = buildOwnerHidePredicate("l.")
+
+const buildAutoHidePredicate = (prefix: string) =>
+	`(${buildOwnerHidePredicate(prefix)} OR ${buildFreshSubmitterPredicate(prefix)})`
 
 export const AUTO_HIDE_PREDICATE = buildAutoHidePredicate("")
 export const AUTO_HIDE_PREDICATE_JOINED = buildAutoHidePredicate("l.")
+
+export const AUTO_HIDE_WITH_SUBMITTER = `(${OWNER_HIDE_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")})`
+
+export const readableBy = (viewer: string) =>
+	`(l.submitter_id = ${viewer} OR ${councilMember(viewer)}
+		OR NOT (${BANNED_SUBMITTER_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")}))`
 
 export const UNDECIDED_LYRIC_JOINED = `l.deleted_at IS NULL
 	AND l.committee_approved_at IS NULL
@@ -219,7 +283,7 @@ export const PROVEN_EXPR_JOINED = `(
 export const inConsensus = (prefix = "") =>
 	`(ABS(${prefix}effective_score) > 0.5 AND ${prefix}vote_count >= ${config.reputation.minVotesForConfidence})`
 
-export const CLAIMABLE_HOLD = `u.banned_at IS NULL AND u.standing_at IS NULL
+export const CLAIMABLE_HOLD = `u.banned_at IS NULL
 	AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released
 		AND ${sameFamilySql("r.strike_id", "h.strike_id")})
-	AND u.key_id <> '${COMMUNITY_KEY_ID}' AND u.id NOT IN (SELECT user_id FROM committee_members)`
+	AND NOT ${exemptFromAutoAction("u")}`

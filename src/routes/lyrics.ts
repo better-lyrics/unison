@@ -12,6 +12,7 @@ import {
 	softDeleteLyrics,
 	submitLyrics,
 } from "@/db/lyrics"
+import { keyAccount } from "@/db/users"
 import { getUserVote, getUserVotesForIds } from "@/db/votes"
 import { Logger } from "@/infra/logger"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
@@ -64,21 +65,21 @@ export const lyricsRoutes = (env: Env) =>
 					lyricsUserId: null as number | null,
 					lyricsBearerUserId: null as number | null,
 					lyricsKeyId: null as string | null,
+					lyricsKeyFresh: false,
 				}
 			}
-			const user = await env.DB.prepare("SELECT id FROM users WHERE key_id = ?")
-				.bind(keyId)
-				.first<{ id: number }>()
-			const userId = user?.id ?? null
+			const account = await keyAccount(env, keyId)
+			const userId = account?.id ?? null
 			return {
 				lyricsUserId: userId,
 				lyricsBearerUserId: bearerVerified ? userId : null,
 				lyricsKeyId: keyId,
+				lyricsKeyFresh: account?.freshUntil != null,
 			}
 		})
 		.get(
 			"/",
-			async ({ query, headers, env, lyricsUserId, lyricsKeyId, set, status }) => {
+			async ({ query, headers, env, lyricsUserId, lyricsKeyId, lyricsKeyFresh, set, status }) => {
 				// CORS sends `vary: *`, which Cloudflare never caches; the allowed origin still varies.
 				set.headers.vary = "Origin"
 				const withEtag = <T extends LyricsResponse>(data: T) => {
@@ -93,7 +94,7 @@ export const lyricsRoutes = (env: Env) =>
 					return { success: true, data }
 				}
 				if (query.v) {
-					const served = await findServedByVideoId(env, query.v, lyricsKeyId)
+					const served = await findServedByVideoId(env, query.v, lyricsKeyId, lyricsKeyFresh)
 					if (!served) {
 						return status(404, buildError(ErrorCode.NOT_FOUND))
 					}
@@ -237,7 +238,7 @@ export const lyricsRoutes = (env: Env) =>
 			async ({ params, query, env, lyricsBearerUserId, status }) => {
 				const parsed = query.limit ? Number(query.limit) : 10
 				const limit = Math.min(Math.max(1, Number.isNaN(parsed) ? 10 : parsed), 50)
-				const results = await findVariantsByVideoId(env, params.videoId, limit)
+				const results = await findVariantsByVideoId(env, params.videoId, limit, lyricsBearerUserId)
 				if (results.length === 0) {
 					return status(
 						404,
@@ -335,13 +336,13 @@ export const lyricsRoutes = (env: Env) =>
 		})
 		.get(
 			"/:id",
-			async ({ params, env, lyricsUserId, status }) => {
+			async ({ params, env, lyricsUserId, lyricsBearerUserId, status }) => {
 				const id = Number(params.id)
 				if (Number.isNaN(id)) {
 					return status(400, buildError(ErrorCode.INVALID_ID))
 				}
 
-				const result = await getLyricsById(env, id)
+				const result = await getLyricsById(env, id, lyricsBearerUserId)
 				if (!result) {
 					return status(404, buildError(ErrorCode.NOT_FOUND))
 				}
@@ -367,7 +368,7 @@ export const lyricsRoutes = (env: Env) =>
 			}
 		)
 		.use(eitherAuth)
-		.post("/submit", async ({ env, keyId, userId, body, status }) => {
+		.post("/submit", async ({ env, keyId, userId, body, set, status }) => {
 			const { success } = await env.RATE_LIMITER.limit({ key: keyId })
 			if (!success) {
 				return status(429, buildError(ErrorCode.RATE_LIMITED))
@@ -455,6 +456,11 @@ export const lyricsRoutes = (env: Env) =>
 
 			const result = await submitLyrics(env, submission, userId)
 
+			if (result.refused === "new_key_limit") {
+				const now = Math.floor(Date.now() / 1000)
+				set.headers["retry-after"] = String(Math.max(1, (result.heldUntil ?? now) - now))
+				return status(429, buildError(ErrorCode.NEW_KEY_UPLOAD_LIMIT))
+			}
 			if (!result.created) {
 				return status(409, buildError(ErrorCode.VARIANT_CAP_REACHED))
 			}

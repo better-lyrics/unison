@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { isLyricReadable } from "@/db/lyrics"
 import { linkVideoForOwner, listVideoLinks, unlinkVideoForOwner } from "@/db/video-links"
 import {
 	type SongForSuggestions,
@@ -8,6 +9,7 @@ import {
 import type { Env } from "@/types"
 import { eitherAuth } from "@/utils/either-auth"
 import { ErrorCode, buildError } from "@/utils/errors"
+import { bearerUserId } from "@/utils/session"
 import { VIDEO_ID_HINT, isVideoId, videoIdFromInput } from "@/utils/video-id"
 import { Elysia } from "elysia"
 
@@ -58,9 +60,12 @@ function limitSuggestions(env: Env, keyId: string) {
 export const videoLinkRoutes = (env: Env) =>
 	new Elysia({ prefix: "/lyrics" })
 		.decorate("env", env)
-		.get("/:id/videos", async ({ params, env, status }) => {
+		.get("/:id/videos", async ({ params, headers, env, status }) => {
 			const id = Number(params.id)
 			if (Number.isNaN(id)) return status(400, buildError(ErrorCode.INVALID_ID))
+			const viewerId = await bearerUserId(env, headers.authorization)
+			if (!(await isLyricReadable(env.DB, id, viewerId)))
+				return { success: true, data: { videos: [] } }
 			return { success: true, data: { videos: await listVideoLinks(env, id) } }
 		})
 		.use(eitherAuth)

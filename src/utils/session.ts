@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { userIdByKeyId } from "@/db/users"
 import type { Env } from "@/types"
 
 interface SessionRecord {
@@ -55,6 +56,14 @@ export async function bearerKeyId(
 	const token = bearerToken(authorization)
 	if (!token) return null
 	return (await getSession(env, token))?.keyId ?? null
+}
+
+export async function bearerUserId(
+	env: Env,
+	authorization: string | undefined
+): Promise<number | null> {
+	const keyId = await bearerKeyId(env, authorization)
+	return keyId ? userIdByKeyId(env, keyId) : null
 }
 
 export async function deleteSession(env: Env, token: string): Promise<void> {

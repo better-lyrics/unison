@@ -117,7 +117,7 @@ describe("GET /lyrics/:id/videos (public)", () => {
 			{ videoId: "9bZkp7q19f0", isPrimary: false },
 		])
 		const cache = makeMockCache()
-		const app = videoLinkRoutes(makeEnv(makeMockDB([]), cache))
+		const app = videoLinkRoutes(makeEnv(makeMockDB([{ "1": 1 }]), cache))
 		const res = await app.handle(new Request("http://localhost/lyrics/7/videos"))
 		expect(res.status).toBe(200)
 		expect(await res.json()).toEqual({

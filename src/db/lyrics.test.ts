@@ -201,6 +201,17 @@ describe("findByVideoId", () => {
 		expect(cache.putCalls).toHaveLength(0)
 	})
 
+	it("regression: a keyed miss from a settled key runs only the primary query", async () => {
+		const db = createMockDB([null, null])
+		const env = createEnv(db, createMockCache())
+
+		expect(await findByVideoId(env, "missing", "k1")).toBeNull()
+		expect(db.calls).toHaveLength(1)
+
+		expect(await findByVideoId(env, "missing", "k1", true)).toBeNull()
+		expect(db.calls).toHaveLength(3)
+	})
+
 	it("issues a JOIN against users so submitter info is available", async () => {
 		const db = createMockDB([null])
 		const cache = createMockCache()
@@ -728,7 +739,7 @@ describe("findVariantsByVideoId", () => {
 
 		await findVariantsByVideoId(env, "vid", 7)
 
-		expect(db.calls[0].params).toEqual(["vid", "vid", 7])
+		expect(db.calls[0].params).toEqual(["vid", "vid", null, 7])
 	})
 })
 
@@ -743,7 +754,7 @@ describe("getLyricsById", () => {
 		const sql = db.calls[0].sql
 		expect(sql).toMatch(/LEFT\s+JOIN\s+users\s+u/i)
 		expect(sql).toMatch(/WHERE\s+l\.id\s*=/i)
-		expect(db.calls[0].params).toEqual([42])
+		expect(db.calls[0].params).toEqual([42, null, null])
 	})
 
 	it("returns submitter info for the resolved row", async () => {
@@ -1665,9 +1676,12 @@ describe("submitLyrics fulfillment integration", () => {
 		const db = createMockDB([
 			{ count: 0 },
 			null,
+			{ fresh_until: null },
 			{ id: 555 },
 			null, // INSERT INTO lyrics_video_ids (primary link)
 			{ key_id: "k1" },
+			null,
+			null,
 			null,
 			null,
 			{ demand: 4, request_count: 2 },
@@ -1686,7 +1700,7 @@ describe("submitLyrics fulfillment integration", () => {
 	})
 
 	it("skips fulfillment for plain submissions", async () => {
-		const db = createMockDB([{ count: 0 }, null, { id: 556 }])
+		const db = createMockDB([{ count: 0 }, null, { fresh_until: null }, { id: 556 }])
 		const cache = createMockCache()
 		const env = createEnv(db, cache)
 
@@ -1700,9 +1714,12 @@ describe("submitLyrics fulfillment integration", () => {
 		const db = createMockDB([
 			{ count: 0 },
 			null,
+			{ fresh_until: null },
 			{ id: 557 },
 			null, // INSERT INTO lyrics_video_ids (primary link)
 			{ key_id: "k1" },
+			null,
+			null,
 			null,
 			{ "1": 1 },
 		])
@@ -1723,7 +1740,7 @@ describe("submitLyrics language detection", () => {
 	})
 
 	it("uses submitter-provided language and marks the source as 'submitter'", async () => {
-		const db = createMockDB([{ count: 0 }, null, { id: 1001 }])
+		const db = createMockDB([{ count: 0 }, null, { fresh_until: null }, { id: 1001 }])
 		const cache = createMockCache()
 		const env = createEnv(db, cache)
 		const fetchSpy = vi.fn()
@@ -1741,7 +1758,7 @@ describe("submitLyrics language detection", () => {
 	})
 
 	it("detects the language in-process when the submitter omits it", async () => {
-		const db = createMockDB([{ count: 0 }, null, { id: 1002 }])
+		const db = createMockDB([{ count: 0 }, null, { fresh_until: null }, { id: 1002 }])
 		const cache = createMockCache()
 		const env = createEnv(db, cache)
 
@@ -1765,7 +1782,7 @@ describe("submitLyrics language detection", () => {
 	})
 
 	it("stamps null language with the current version when the text is undetectable", async () => {
-		const db = createMockDB([{ count: 0 }, null, { id: 1003 }])
+		const db = createMockDB([{ count: 0 }, null, { fresh_until: null }, { id: 1003 }])
 		const cache = createMockCache()
 		const env = createEnv(db, cache)
 

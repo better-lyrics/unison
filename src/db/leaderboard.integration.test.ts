@@ -84,9 +84,10 @@ describeIntegration("curator leaderboard (integration)", () => {
 		effectiveScore: number
 	): Promise<{ id: number; keyId: string }> {
 		const keyId = i.toString(16).padStart(64, "0")
-		const user = await one<{ id: number }>("INSERT INTO users (key_id) VALUES ($1) RETURNING id", [
-			keyId,
-		])
+		const user = await one<{ id: number }>(
+			"INSERT INTO users (key_id, created_at) VALUES ($1, 1700000000) RETURNING id",
+			[keyId]
+		)
 		await insertLyric(user.id, `vid${i}`, effectiveScore, 5)
 		return { id: user.id, keyId }
 	}
@@ -110,7 +111,7 @@ describeIntegration("curator leaderboard (integration)", () => {
 		await seedXp(curators[4].id, 50, 1)
 
 		const community = await one<{ id: number }>(
-			"INSERT INTO users (key_id) VALUES ($1) RETURNING id",
+			"INSERT INTO users (key_id, created_at) VALUES ($1, 1700000000) RETURNING id",
 			[COMMUNITY_KEY_ID]
 		)
 		await insertLyric(community.id, "vidCommunity", 1_000_000, 999)

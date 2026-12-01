@@ -70,9 +70,10 @@ describeIntegration("badge derivation (integration)", () => {
 	async function seedUser(): Promise<number> {
 		userSeq++
 		const keyId = userSeq.toString(16).padStart(64, "0")
-		const row = await one<{ id: number }>("INSERT INTO users (key_id) VALUES ($1) RETURNING id", [
-			keyId,
-		])
+		const row = await one<{ id: number }>(
+			"INSERT INTO users (key_id, created_at) VALUES ($1, 1700000000) RETURNING id",
+			[keyId]
+		)
 		return row.id
 	}
 
@@ -376,7 +377,7 @@ describeIntegration("badge derivation (integration)", () => {
 
 		it("community earns only for the shared community key", async () => {
 			const community = await one<{ id: number }>(
-				"INSERT INTO users (key_id) VALUES ($1) RETURNING id",
+				"INSERT INTO users (key_id, created_at) VALUES ($1, 1700000000) RETURNING id",
 				[COMMUNITY_KEY_ID]
 			)
 			const earned = await run("community", community.id)

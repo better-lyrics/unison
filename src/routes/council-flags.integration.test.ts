@@ -73,7 +73,7 @@ describeIntegration("council flag routes (integration)", () => {
 		for (let i = 0; i < 3; i++) {
 			await db.pool.query(
 				"INSERT INTO votes (lyrics_id, user_id, vote, is_self_vote) VALUES ($1, $2, -1, 0)",
-				[target, await seedUser(db, kid(from + i))]
+				[target, await seedUser(db, kid(from + i), Math.floor(Date.now() / 1000))]
 			)
 		}
 		await recalculateScore(db.env, target, { waitForLock: true })

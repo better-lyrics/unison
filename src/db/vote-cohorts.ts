@@ -1,7 +1,6 @@
 import { COMMUNITY_KEY_ID, config } from "@/config"
 import { STRIKE_EVENT_KINDS_SQL } from "@/db/council-events"
-import { songIdentity } from "@/db/predicates"
-import { exemptFromAutoAction } from "@/db/standing"
+import { exemptFromAutoAction, songIdentity } from "@/db/predicates"
 import type { Env } from "@/types"
 import {
 	COHORT_STRIKE_KINDS_SQL,

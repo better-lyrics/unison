@@ -71,7 +71,7 @@ describeIntegration("seal marks (integration)", () => {
 		reputation = 1.0
 	): Promise<number> {
 		const row = await one<{ id: number }>(
-			"INSERT INTO users (key_id, nickname, reputation) VALUES ($1, $2, $3) RETURNING id",
+			"INSERT INTO users (key_id, nickname, reputation, created_at) VALUES ($1, $2, $3, 1700000000) RETURNING id",
 			[keyId, nickname, reputation]
 		)
 		return row.id

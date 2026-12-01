@@ -8,12 +8,13 @@ import {
 	hasSubmissionForVideo,
 } from "@/db/profile"
 import { type ProfileSettingsChange, setProfileSettings } from "@/db/profile-settings"
-import { resolveKeyIdByHandle } from "@/db/users"
+import { resolveKeyIdByHandle, userIdByKeyId } from "@/db/users"
 import { resolveArtwork } from "@/services/artwork"
 import type { Env } from "@/types"
 import { eitherAuth } from "@/utils/either-auth"
 import { ErrorCode, buildError } from "@/utils/errors"
 import { readRateLimit } from "@/utils/read-rate-limit"
+import { bearerKeyId } from "@/utils/session"
 import { isVideoId } from "@/utils/video-id"
 import { Elysia, t } from "elysia"
 
@@ -51,17 +52,21 @@ export const userRoutes = (env: Env) =>
 		)
 		.get(
 			"/:keyId/submissions",
-			async ({ params, query, env }) => {
+			async ({ params, query, headers, env }) => {
 				const limit = query.limit ?? DEFAULT_LIMIT
 				const cursor = query.cursor ? decodeSubmissionCursor(query.cursor) : null
 				const sort = query.sort ?? "newest"
 				const search = query.q?.trim()
 
-				const rows = await getSubmissionsByUser(env, params.keyId, limit + 1, cursor, {
-					search: search ? search : undefined,
-					syncType: query.syncType,
-					sort,
-				})
+				const viewer = await bearerKeyId(env, headers.authorization)
+				const rows = await getSubmissionsByUser(
+					env,
+					params.keyId,
+					limit + 1,
+					cursor,
+					{ search: search ? search : undefined, syncType: query.syncType, sort },
+					viewer === params.keyId
+				)
 
 				const hasMore = rows.length > limit
 				const submissions = hasMore ? rows.slice(0, limit) : rows
@@ -99,13 +104,11 @@ export const userRoutes = (env: Env) =>
 		.get(
 			"/:keyId/stats",
 			async ({ params, env, status }) => {
-				const user = await env.DB.prepare("SELECT id FROM users WHERE key_id = ?")
-					.bind(params.keyId)
-					.first<{ id: number }>()
-				if (!user) {
+				const userId = await userIdByKeyId(env, params.keyId)
+				if (userId === null) {
 					return status(404, buildError(ErrorCode.NOT_FOUND))
 				}
-				const stats = await getFulfillmentStatsBySubmitter(env, user.id)
+				const stats = await getFulfillmentStatsBySubmitter(env, userId)
 				return { success: true, data: stats }
 			},
 			{ params: t.Object({ keyId: t.String({ pattern: "^[0-9a-fA-F]{64}$" }) }) }

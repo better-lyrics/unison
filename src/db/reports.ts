@@ -1,6 +1,6 @@
 import { evictFeedCaches } from "@/db/feed"
 import { openCaseIfQualified } from "@/db/flags"
-import { invalidateCacheForLyric } from "@/db/lyrics"
+import { invalidateCacheForLyric, isLyricReadable } from "@/db/lyrics"
 import { Logger } from "@/infra/logger"
 import type { Env, ReportRequest } from "@/types"
 
@@ -12,11 +12,7 @@ export async function submitReport(
 	userId: number,
 	report: ReportRequest
 ): Promise<{ success: boolean; message: string }> {
-	const lyrics = await env.DB.prepare("SELECT deleted_at FROM lyrics WHERE id = ?")
-		.bind(lyricsId)
-		.first<{ deleted_at: number | null }>()
-
-	if (!lyrics || lyrics.deleted_at != null) {
+	if (!(await isLyricReadable(env.DB, lyricsId, userId))) {
 		return { success: false, message: "Lyrics no longer available" }
 	}
 

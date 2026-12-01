@@ -1,7 +1,7 @@
 import type { Env } from "@/types"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { evictFeedCaches, getGlobalFeed, getMySubmissions, getPersonalizedFeed } from "./feed"
-import { AUTO_HIDE_PREDICATE } from "./predicates"
+import { OWNER_HIDE_PREDICATE } from "./predicates"
 
 // -- Mocks -----------------------------------------------------------------
 
@@ -542,12 +542,12 @@ describe("getMySubmissions", () => {
 		expect(db.calls[0].params).toEqual([42, 20])
 	})
 
-	it("selects the auto-hide predicate as a hidden column", async () => {
+	it("selects the owner's hide predicate as a hidden column", async () => {
 		const db = createMockDB([[]])
 		await getMySubmissions(createEnv(db), 42, 20)
 		const sql = db.calls[0].sql
 		expect(sql).toMatch(/AS\s+hidden/i)
-		expect(sql).toContain(AUTO_HIDE_PREDICATE)
+		expect(sql).toContain(OWNER_HIDE_PREDICATE)
 	})
 
 	it("sort=most-voted changes ORDER BY with desc tiebreaker", async () => {

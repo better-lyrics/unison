@@ -165,10 +165,14 @@ export async function wipeRevisionData(db: IntegrationDb): Promise<void> {
 	db.cache.store.clear()
 }
 
-export async function seedUser(db: IntegrationDb, keyId: string): Promise<number> {
+export async function seedUser(
+	db: IntegrationDb,
+	keyId: string,
+	createdAt = 1_700_000_000
+): Promise<number> {
 	const { rows } = await db.pool.query<{ id: number }>(
-		"INSERT INTO users (key_id) VALUES ($1) RETURNING id",
-		[keyId]
+		"INSERT INTO users (key_id, created_at) VALUES ($1, $2) RETURNING id",
+		[keyId, createdAt]
 	)
 	return rows[0].id
 }

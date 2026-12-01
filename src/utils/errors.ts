@@ -15,6 +15,7 @@ export const ErrorCode = {
 	TTML_ZERO_DURATION_WORDS: "TTML_ZERO_DURATION_WORDS",
 	RATE_LIMITED: "RATE_LIMITED",
 	VARIANT_CAP_REACHED: "VARIANT_CAP_REACHED",
+	NEW_KEY_UPLOAD_LIMIT: "NEW_KEY_UPLOAD_LIMIT",
 	AUTH_REQUIRED: "AUTH_REQUIRED",
 	INVALID_ID: "INVALID_ID",
 	NOT_OWNER: "NOT_OWNER",
@@ -137,6 +138,10 @@ const TEMPLATES: Record<ErrorCode, Template> = {
 	VARIANT_CAP_REACHED: {
 		error: "Maximum variants reached",
 		hint: "You've already submitted the maximum number of versions for this song. Delete one of your existing submissions to add a new one.",
+	},
+	NEW_KEY_UPLOAD_LIMIT: {
+		error: "New account upload limit reached",
+		hint: `New accounts can submit up to ${config.freshKey.dailyUploads} lyrics in their first day. You can submit more once your account is a day old.`,
 	},
 	AUTH_REQUIRED: {
 		error: "Authentication required",
