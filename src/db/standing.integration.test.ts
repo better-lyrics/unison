@@ -232,6 +232,26 @@ describeIntegration("standing (integration)", () => {
 		expect(await hasStanding(voter)).toBe(false)
 	})
 
+	it("regression: a confirmer after a late vote change does not turn the miss into credit", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			await consensusOn(await lyric(await user()), [voter, await user(), await user()], 1)
+		}
+		const changed = await lyric(await user())
+		await vote(changed, voter, -1, T0)
+		await consensusOn(changed, [await user(), await user(), await user(), await user()], 1, T0 + 1)
+		await db.pool.query(
+			"UPDATE votes SET vote = 1, created_at = $3 WHERE lyrics_id = $1 AND user_id = $2",
+			[changed, voter, T0 + 6000]
+		)
+		await vote(changed, await seedCouncilMember(db, `council-${++seq}`), 1, T0 + 7000)
+		await recalculateScore(db.env, changed)
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
 	it("grows standing outward from the council in one refresh", async () => {
 		const first = await user()
 		const second = await user()

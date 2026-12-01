@@ -31,16 +31,18 @@ const sealCutoff = () =>
 		? "AND (vl.committee_approved_at IS NULL OR r.counted_from < vl.committee_approved_at)"
 		: ""
 
-const confirmers = (after: string, confirmer: string) => `(
+const confirmers = (confirmer: string, after: string, before?: string) => `(
 	SELECT COUNT(*) FROM votes v
 	JOIN users u ON u.id = v.user_id
 	WHERE v.lyrics_id = r.lyrics_id AND v.user_id <> r.user_id AND v.is_self_vote = 0
-		AND ${countedFrom("v")} > ${after} AND v.vote = ${VERDICT} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
+		AND ${countedFrom("v")} > ${after} ${before ? `AND ${countedFrom("v")} < ${before}` : ""}
+		AND v.vote = ${VERDICT} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
 )`
 
 const changedAfterOutcome = (confirmer: string) => `CASE WHEN vl.committee_approved_at IS NOT NULL
 		THEN ${config.standing.sealCutoff} AND r.created_at >= vl.committee_approved_at
-		ELSE ${confirmers("GREATEST(r.counted_from, r.created_at)", confirmer)} < ${minConfirmers}
+		ELSE r.created_at > r.counted_from
+			AND ${confirmers(confirmer, "r.counted_from", "r.created_at")} >= ${minConfirmers}
 	END`
 
 export const confirmedEarlyVotesSql = ({
@@ -57,7 +59,7 @@ export const confirmedEarlyVotesSql = ({
 	JOIN lyrics vl ON vl.id = r.lyrics_id
 	WHERE r.early_rank <= ${earlyVoters} AND ${HAS_VERDICT("vl.")}
 		${forStanding ? sealCutoff() : ""}
-		AND (vl.committee_approved_at IS NOT NULL OR ${confirmers("r.counted_from", confirmer)} >= ${minConfirmers})`
+		AND (vl.committee_approved_at IS NOT NULL OR ${confirmers(confirmer, "r.counted_from")} >= ${minConfirmers})`
 
 const earnedSql = () => `WITH granted AS (SELECT UNNEST(?::int[]) AS id),
 	early AS (${confirmedEarlyVotesSql({
