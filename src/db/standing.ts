@@ -14,7 +14,8 @@ const { earlyVoters, minNet, minConfirmers, maxRefreshPasses } = config.standing
 
 const rankedVotes = (
 	lyricFilter: string
-) => `SELECT v.user_id, v.lyrics_id, v.vote, v.created_at, ${countedFrom("v")} AS counted_from,
+) => `SELECT v.user_id, v.lyrics_id, v.vote, v.created_at, v.first_cast_at,
+		${countedFrom("v")} AS counted_from,
 		ROW_NUMBER() OVER (PARTITION BY v.lyrics_id ORDER BY ${countedFrom("v")}, v.user_id) AS early_rank
 	FROM votes v
 	JOIN users u ON u.id = v.user_id
@@ -31,20 +32,6 @@ const sealCutoff = () =>
 		? "AND (vl.committee_approved_at IS NULL OR r.counted_from < vl.committee_approved_at)"
 		: ""
 
-const confirmers = (confirmer: string, after: string, before?: string) => `(
-	SELECT COUNT(*) FROM votes v
-	JOIN users u ON u.id = v.user_id
-	WHERE v.lyrics_id = r.lyrics_id AND v.user_id <> r.user_id AND v.is_self_vote = 0
-		AND ${countedFrom("v")} > ${after} ${before ? `AND ${countedFrom("v")} < ${before}` : ""}
-		AND v.vote = ${VERDICT} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
-)`
-
-const changedAfterOutcome = (confirmer: string) => `CASE WHEN vl.committee_approved_at IS NOT NULL
-		THEN ${config.standing.sealCutoff} AND r.created_at >= vl.committee_approved_at
-		ELSE r.created_at > r.counted_from
-			AND ${confirmers(confirmer, "r.counted_from", "r.created_at")} >= ${minConfirmers}
-	END`
-
 export const confirmedEarlyVotesSql = ({
 	lyricScope = "TRUE",
 	confirmer = HAS_STANDING,
@@ -54,21 +41,23 @@ export const confirmedEarlyVotesSql = ({
 	confirmer?: string
 	forStanding?: boolean
 } = {}) => `SELECT r.user_id, r.lyrics_id, r.vote,
-		vl.submitter_id, ${VERDICT} AS verdict${forStanding ? `, ${changedAfterOutcome(confirmer)} AS changed_after_outcome` : ""}
+		vl.submitter_id, ${VERDICT} AS verdict${forStanding ? ", r.created_at > r.first_cast_at AS changed" : ""}
 	FROM (${rankedVotes(`v.lyrics_id IN (SELECT id FROM lyrics WHERE ${HAS_VERDICT("")}) AND ${lyricScope}`)}) r
 	JOIN lyrics vl ON vl.id = r.lyrics_id
 	WHERE r.early_rank <= ${earlyVoters} AND ${HAS_VERDICT("vl.")}
 		${forStanding ? sealCutoff() : ""}
-		AND (vl.committee_approved_at IS NOT NULL OR ${confirmers(confirmer, "r.counted_from")} >= ${minConfirmers})`
+		AND (vl.committee_approved_at IS NOT NULL OR (
+			SELECT COUNT(*) FROM votes v
+			JOIN users u ON u.id = v.user_id
+			WHERE v.lyrics_id = r.lyrics_id AND v.user_id <> r.user_id AND v.is_self_vote = 0
+				AND ${countedFrom("v")} > r.counted_from AND v.vote = ${VERDICT} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
+		) >= ${minConfirmers})`
 
-const earnedSql = () => `WITH granted AS (SELECT UNNEST(?::int[]) AS id),
-	early AS (${confirmedEarlyVotesSql({
-		confirmer: `(u.id IN (SELECT id FROM granted) OR ${councilMember("u.id")})`,
-		forStanding: true,
-	})})
-	SELECT user_id FROM (
-		SELECT user_id, submitter_id, vote = verdict AND NOT changed_after_outcome AS credited FROM early
-	) e
+const earnedSql = () => `WITH early AS (${confirmedEarlyVotesSql({
+	confirmer: `(u.id = ANY(?::int[]) OR ${councilMember("u.id")})`,
+	forStanding: true,
+})})
+	SELECT user_id FROM (SELECT user_id, submitter_id, vote = verdict AND NOT changed AS credited FROM early) e
 	GROUP BY user_id
 	HAVING SUM(CASE WHEN credited THEN 1 ELSE -1 END) >= ${minNet}
 		AND COUNT(DISTINCT submitter_id) FILTER (WHERE credited) >= 2`
