@@ -41,7 +41,7 @@ describeIntegration("rejections store (integration)", () => {
 
 	async function insertUser(keyId: string, nickname: string | null): Promise<number> {
 		const row = await one<{ id: number }>(
-			"INSERT INTO users (key_id, nickname) VALUES ($1, $2) RETURNING id",
+			"INSERT INTO users (key_id, nickname, created_at) VALUES ($1, $2, 1700000000) RETURNING id",
 			[keyId, nickname]
 		)
 		return row.id

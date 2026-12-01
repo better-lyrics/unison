@@ -47,7 +47,9 @@ describeIntegration(
 		})
 
 		async function seedSyncedLyricLinkedTo(homeId: string, linkedId: string): Promise<void> {
-			const u = await pool.query("INSERT INTO users (key_id) VALUES ('k') RETURNING id")
+			const u = await pool.query(
+				"INSERT INTO users (key_id, created_at) VALUES ('k', 1700000000) RETURNING id"
+			)
 			const r = await pool.query(
 				`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format, sync_type, submitter_id)
 			 VALUES ($1,'Song','Artist',180,'song','artist','x','lrc','linesync',$2) RETURNING id`,

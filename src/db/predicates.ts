@@ -71,6 +71,15 @@ export const editorsSql = (lyric: string) => `SELECT r.author_id, MAX(r.created_
 const buildBannedSubmitterPredicate = (prefix: string) =>
 	bannedUserPredicate(`${prefix}submitter_id`)
 
+const FRESH_KEYS = `SELECT id FROM users
+	WHERE created_at > ${NOW_EPOCH} - ${config.submission.freshKey.holdSec}
+		AND key_id <> '${COMMUNITY_KEY_ID}' AND id NOT IN (SELECT user_id FROM committee_members)`
+
+export const freshUserPredicate = (userIdColumn: string) =>
+	`COALESCE(${userIdColumn} IN (${FRESH_KEYS}), FALSE)`
+
+const buildFreshSubmitterPredicate = (prefix: string) => freshUserPredicate(`${prefix}submitter_id`)
+
 export const COUNTED_VOTER_PREDICATE = "(u.banned_at IS NULL AND u.votes_discounted_at IS NULL)"
 
 const titleKey = (l: string) => `CASE
@@ -135,6 +144,9 @@ export const LOYAL_ONLY_EXPR_JOINED = `COALESCE((
 export const BANNED_SUBMITTER_PREDICATE = buildBannedSubmitterPredicate("")
 export const BANNED_SUBMITTER_PREDICATE_JOINED = buildBannedSubmitterPredicate("l.")
 
+export const FRESH_SUBMITTER_PREDICATE = buildFreshSubmitterPredicate("")
+export const FRESH_SUBMITTER_PREDICATE_JOINED = buildFreshSubmitterPredicate("l.")
+
 const buildReportHidePredicate = (prefix: string) =>
 	`${prefix}id IN (SELECT lyrics_id FROM report_cases WHERE status = 'open' AND source = 'reports')`
 
@@ -143,7 +155,7 @@ export const REPORT_HIDE_PREDICATE = buildReportHidePredicate("")
 export const VOTE_HIDE_PREDICATE = buildVoteHidePredicate("")
 
 const buildAutoHidePredicate = (prefix: string) =>
-	`(${buildVoteHidePredicate(prefix)} OR ${buildBannedSubmitterPredicate(prefix)} OR ${buildReportHidePredicate(prefix)})`
+	`(${buildVoteHidePredicate(prefix)} OR ${buildBannedSubmitterPredicate(prefix)} OR ${buildFreshSubmitterPredicate(prefix)} OR ${buildReportHidePredicate(prefix)})`
 
 export const AUTO_HIDE_PREDICATE = buildAutoHidePredicate("")
 export const AUTO_HIDE_PREDICATE_JOINED = buildAutoHidePredicate("l.")

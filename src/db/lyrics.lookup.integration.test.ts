@@ -58,7 +58,10 @@ describeIntegration("findBySongArtist / searchBySongArtist album + duration matc
 
 	async function seedUser(keyId: string): Promise<number> {
 		const row = (
-			await pool.query("INSERT INTO users (key_id) VALUES ($1) RETURNING id", [keyId])
+			await pool.query(
+				"INSERT INTO users (key_id, created_at) VALUES ($1, 1700000000) RETURNING id",
+				[keyId]
+			)
 		).rows[0] as { id: number }
 		return row.id
 	}

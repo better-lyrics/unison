@@ -56,8 +56,9 @@ describeIntegration("dump pipeline (integration)", () => {
 				('${BANNED_KEY}', 'pubkey-d')
 		`)
 		await sourcePool.query(`
-			INSERT INTO users (id, key_id, nickname) VALUES
-				(1, '${NAMED_KEY}', 'Moonlit'), (2, '${UNNAMED_KEY}', NULL), (3, '${IDLE_KEY}', 'Lurker')
+			INSERT INTO users (id, key_id, nickname, created_at) VALUES
+				(1, '${NAMED_KEY}', 'Moonlit', 1700000000), (2, '${UNNAMED_KEY}', NULL, 1700000000),
+				(3, '${IDLE_KEY}', 'Lurker', 1700000000)
 		`)
 		await sourcePool.query(
 			`INSERT INTO users (id, key_id, nickname, banned_at) VALUES (4, '${BANNED_KEY}', 'Gone', 1)`

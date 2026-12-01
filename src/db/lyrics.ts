@@ -12,12 +12,14 @@ import {
 	RANKING_EXPR_JOINED,
 	RANKING_EXPR_VARIANT,
 	editorsSql,
+	freshUserPredicate,
 	fuzzyMatch,
 	videoServesExpr,
 } from "@/db/predicates"
 import { closeOpenCasesForDeletedLyric, lockLyricCases } from "@/db/report-cases"
 import { updateReputations } from "@/db/reputation"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
+import { LOCK_NAMESPACE, advisoryXactLockIds } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env, LyricsRow, LyricsSearchResult, LyricsSubmission } from "@/types"
 import { compress, decompress, isCompressed } from "@/utils/compression"
@@ -348,7 +350,7 @@ export async function submitLyrics(
 	env: Env,
 	submission: LyricsSubmission,
 	submitterId: number
-): Promise<{ id: number; created: boolean }> {
+): Promise<{ id: number; created: boolean; refused?: "variant_cap" | "new_key_limit" }> {
 	const compressedLyrics = await compress(submission.lyrics)
 	const plainText = extractPlainText(submission.lyrics, submission.format)
 
@@ -367,7 +369,7 @@ export async function submitLyrics(
 			submitter_id: submitterId,
 			count: variantCount.count,
 		})
-		return { id: -1, created: false }
+		return { id: -1, created: false, refused: "variant_cap" }
 	}
 
 	const approved = await approvedMetadata(env, submission.videoId)
@@ -396,8 +398,23 @@ export async function submitLyrics(
 		languageDetectionAttemptedAt = "NOW"
 	}
 
-	const result = await env.DB.prepare(
-		`
+	const result = await env.DB.transaction(async (tx) => {
+		const fresh = await tx
+			.prepare(`SELECT ${freshUserPredicate("?::INTEGER")} AS fresh`)
+			.bind(submitterId)
+			.first<{ fresh: boolean }>()
+		if (fresh?.fresh) {
+			await advisoryXactLockIds(tx, LOCK_NAMESPACE.freshUploads, submitterId)
+			const uploads = await tx
+				.prepare("SELECT COUNT(*)::INTEGER AS count FROM lyrics WHERE submitter_id = ?")
+				.bind(submitterId)
+				.first<{ count: number }>()
+			if ((uploads?.count ?? 0) >= config.submission.freshKey.dailyUploads) return null
+		}
+
+		const inserted = await tx
+			.prepare(
+				`
 		WITH ids AS (
 			SELECT nextval(pg_get_serial_sequence('lyrics', 'id'))::INTEGER AS lyric_id,
 				nextval(pg_get_serial_sequence('lyric_revisions', 'id'))::INTEGER AS revision_id
@@ -427,41 +444,53 @@ export async function submitLyrics(
 		)
 		SELECT id FROM inserted
 		`
-	)
-		.bind(
-			submission.videoId,
-			song,
-			artist,
-			album,
-			submission.isrc ? normalizeIsrc(submission.isrc) : null,
-			submission.duration,
-			songNorm,
-			artistNorm,
-			albumNorm,
-			compressedLyrics,
-			submission.format,
-			language,
-			submission.syncType,
-			submitterId,
-			plainText,
-			languageSource,
-			languageDetectorVersion,
-			sha256Hex(submission.lyrics)
-		)
-		.first<{ id: number }>()
+			)
+			.bind(
+				submission.videoId,
+				song,
+				artist,
+				album,
+				submission.isrc ? normalizeIsrc(submission.isrc) : null,
+				submission.duration,
+				songNorm,
+				artistNorm,
+				albumNorm,
+				compressedLyrics,
+				submission.format,
+				language,
+				submission.syncType,
+				submitterId,
+				plainText,
+				languageSource,
+				languageDetectorVersion,
+				sha256Hex(submission.lyrics)
+			)
+			.first<{ id: number }>()
 
-	await env.DB.prepare(
-		"INSERT INTO lyrics_video_ids (lyrics_id, video_id) VALUES (?, ?) ON CONFLICT DO NOTHING"
-	)
-		.bind(result!.id, submission.videoId)
-		.run()
+		await tx
+			.prepare(
+				"INSERT INTO lyrics_video_ids (lyrics_id, video_id) VALUES (?, ?) ON CONFLICT DO NOTHING"
+			)
+			.bind(inserted!.id, submission.videoId)
+			.run()
+		return { id: inserted!.id, held: fresh?.fresh === true }
+	})
+
+	if (!result) {
+		log.info("new key upload limit reached", {
+			videoId: submission.videoId,
+			submitter_id: submitterId,
+		})
+		return { id: -1, created: false, refused: "new_key_limit" }
+	}
 
 	log.info("new lyrics submitted", {
 		videoId: submission.videoId,
-		id: result!.id,
+		id: result.id,
 		format: submission.format,
 		sync_type: submission.syncType,
 	})
+	if (result.held) return { id: result.id, created: true }
 
 	if (submission.syncType === "linesync" || submission.syncType === "richsync") {
 		const submitter = await env.DB.prepare("SELECT key_id FROM users WHERE id = ?")
@@ -471,7 +500,7 @@ export async function submitLyrics(
 		if (submitter) {
 			await recordFulfillment(env, {
 				videoId: submission.videoId,
-				lyricsId: result!.id,
+				lyricsId: result.id,
 				submitterId,
 				submitterKeyId: submitter.key_id,
 			})
@@ -480,7 +509,7 @@ export async function submitLyrics(
 
 	await invalidateCache(env, submission.videoId)
 
-	return { id: result!.id, created: true }
+	return { id: result.id, created: true }
 }
 
 export async function searchBySongArtist(

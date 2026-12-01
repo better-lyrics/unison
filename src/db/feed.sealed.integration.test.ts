@@ -43,7 +43,7 @@ describeIntegration("sealed feed (integration)", () => {
 
 	async function insertUser(keyId: string): Promise<number> {
 		const { rows } = await db.pool.query<{ id: number }>(
-			"INSERT INTO users (key_id, reputation) VALUES ($1, 1.0) RETURNING id",
+			"INSERT INTO users (key_id, reputation, created_at) VALUES ($1, 1.0, 1700000000) RETURNING id",
 			[keyId]
 		)
 		return rows[0].id

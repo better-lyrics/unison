@@ -70,7 +70,9 @@ function makeMockDB(queue: unknown[] = []) {
 			}
 		},
 	}
-	return db
+	return Object.assign(db, {
+		transaction: <T>(fn: (tx: typeof db) => Promise<T>): Promise<T> => fn(db),
+	})
 }
 
 function makeMockCache(store: Record<string, string> = {}) {
@@ -283,6 +285,7 @@ describe("POST /lyrics/submit syncType override", () => {
 			{ id: 7, key_id: keyId }, // getOrCreateUser
 			{ count: 0 }, // variant cap check
 			null, // approvedMetadata
+			{ fresh: false },
 			{ id: 99 }, // INSERT RETURNING id
 		])
 		const env = makeEnv(db)
@@ -350,6 +353,7 @@ describe("POST /lyrics/submit syncType override", () => {
 			{ id: 7, key_id: keyId },
 			{ count: 0 },
 			null,
+			{ fresh: false },
 			{ id: 99 },
 		])
 		const env = makeEnv(db)
@@ -381,6 +385,7 @@ describe("POST /lyrics/submit syncType override", () => {
 			{ id: 7, key_id: keyId },
 			{ count: 0 },
 			null,
+			{ fresh: false },
 			{ id: 99 },
 		])
 		const env = makeEnv(db)
@@ -864,6 +869,7 @@ function seedSubmitDB(keyId: string, publicJwk: JsonWebKey) {
 		{ id: 7, key_id: keyId },
 		{ count: 0 },
 		null,
+		{ fresh: false },
 		{ id: 99 },
 	])
 }
@@ -1487,6 +1493,7 @@ describe("POST /lyrics/submit album validation", () => {
 			{ id: 7, key_id: keyId },
 			{ count: 0 },
 			null,
+			{ fresh: false },
 			{ id: 99 },
 		])
 		const app = lyricsRoutes(makeEnv(db))
@@ -1739,6 +1746,7 @@ describe("POST /lyrics/submit bearer path", () => {
 			{ id: 7, key_id: BEARER_KEY_ID }, // getOrCreateUser
 			{ count: 0 },
 			null,
+			{ fresh: false },
 			{ id: 99 },
 		])
 		const app = lyricsRoutes(makeEnv(db, sessionCache("tok", BEARER_KEY_ID)))

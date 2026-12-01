@@ -87,7 +87,7 @@ describeIntegration("vote budgets (integration)", () => {
 		).rows[0].created_at
 
 	it("holds every vote from a fresh key until the key is a day old, then counts it", async () => {
-		const voter = await seedUser(db, `fresh-${++seq}`)
+		const voter = await seedUser(db, `fresh-${++seq}`, Math.floor(Date.now() / 1000))
 		const until = (await createdAt(voter)) + config.voteBudget.freshKeyHoldSec
 		const [up, down] = await lyrics(2)
 
@@ -107,7 +107,7 @@ describeIntegration("vote budgets (integration)", () => {
 	})
 
 	it("spreads a fresh key's held downvotes over the downvote budget once it is a day old", async () => {
-		const voter = await seedUser(db, `fresh-${++seq}`)
+		const voter = await seedUser(db, `fresh-${++seq}`, Math.floor(Date.now() / 1000))
 		const until = (await createdAt(voter)) + config.voteBudget.freshKeyHoldSec
 		const results = []
 		for (const id of await lyrics(config.voteBudget.down * 2)) {
@@ -121,7 +121,7 @@ describeIntegration("vote budgets (integration)", () => {
 	})
 
 	it("leaves a fresh key's self vote alone", async () => {
-		const voter = await seedUser(db, `fresh-${++seq}`)
+		const voter = await seedUser(db, `fresh-${++seq}`, Math.floor(Date.now() / 1000))
 		submitter = voter
 		const own = await lyric()
 		expect(await castVote(db.env, own, voter, 1)).toMatchObject({ success: true, countsAt: null })
@@ -189,7 +189,7 @@ describeIntegration("vote budgets (integration)", () => {
 	})
 
 	it("regression: flipping a fresh key's released upvote once the key is a day old keeps its release time", async () => {
-		const voter = await seedUser(db, `fresh-${++seq}`)
+		const voter = await seedUser(db, `fresh-${++seq}`, Math.floor(Date.now() / 1000))
 		const [target] = await lyrics(1)
 		await castVote(db.env, target, voter, 1)
 		await db.pool.query("UPDATE users SET created_at = $1 WHERE id = $2", [AGED, voter])
@@ -202,7 +202,7 @@ describeIntegration("vote budgets (integration)", () => {
 	})
 
 	it("a flip of a vote that is still held reports it as held", async () => {
-		const voter = await seedUser(db, `fresh-${++seq}`)
+		const voter = await seedUser(db, `fresh-${++seq}`, Math.floor(Date.now() / 1000))
 		const until = (await createdAt(voter)) + config.voteBudget.freshKeyHoldSec
 		const [target] = await lyrics(1)
 		await castVote(db.env, target, voter, 1)

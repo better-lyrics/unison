@@ -455,6 +455,9 @@ export const lyricsRoutes = (env: Env) =>
 
 			const result = await submitLyrics(env, submission, userId)
 
+			if (result.refused === "new_key_limit") {
+				return status(429, buildError(ErrorCode.NEW_KEY_UPLOAD_LIMIT))
+			}
 			if (!result.created) {
 				return status(409, buildError(ErrorCode.VARIANT_CAP_REACHED))
 			}

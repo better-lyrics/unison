@@ -67,9 +67,10 @@ describeIntegration("video-id lyric lookups route through the link table (integr
 	}
 
 	async function seedUser(keyId: string): Promise<number> {
-		const row = await one<{ id: number }>("INSERT INTO users (key_id) VALUES ($1) RETURNING id", [
-			keyId,
-		])
+		const row = await one<{ id: number }>(
+			"INSERT INTO users (key_id, created_at) VALUES ($1, 1700000000) RETURNING id",
+			[keyId]
+		)
 		return row.id
 	}
 

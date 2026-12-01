@@ -8,6 +8,7 @@ import {
 import {
 	AUTO_HIDE_PREDICATE,
 	BANNED_SUBMITTER_PREDICATE,
+	FRESH_SUBMITTER_PREDICATE,
 	RANKING_EXPR,
 	REPORT_HIDE_PREDICATE,
 } from "@/db/predicates"
@@ -70,6 +71,7 @@ export async function getGlobalFeed(
 		"effective_score > 0",
 		"deleted_at IS NULL",
 		`NOT ${BANNED_SUBMITTER_PREDICATE}`,
+		`NOT ${FRESH_SUBMITTER_PREDICATE}`,
 		`NOT ${REPORT_HIDE_PREDICATE}`,
 	]
 	const params: (number | string)[] = []
@@ -191,6 +193,7 @@ export async function getPersonalizedFeed(
 		"effective_score > 0",
 		"deleted_at IS NULL",
 		`NOT ${BANNED_SUBMITTER_PREDICATE}`,
+		`NOT ${FRESH_SUBMITTER_PREDICATE}`,
 		`NOT ${REPORT_HIDE_PREDICATE}`,
 		...fragments.conditions,
 	]

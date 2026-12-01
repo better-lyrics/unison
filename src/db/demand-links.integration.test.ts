@@ -55,7 +55,9 @@ describeIntegration("demand routes through the video link junction (integration)
 	})
 
 	async function seedSyncedLyricLinkedTo(homeId: string, linkedId: string): Promise<void> {
-		const u = await pool.query("INSERT INTO users (key_id) VALUES ('k') RETURNING id")
+		const u = await pool.query(
+			"INSERT INTO users (key_id, created_at) VALUES ('k', 1700000000) RETURNING id"
+		)
 		const userId = u.rows[0].id
 		const r = await pool.query(
 			`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format, sync_type, submitter_id)
