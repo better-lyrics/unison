@@ -28,8 +28,20 @@ const HAS_VERDICT = (l: string) => `(${l}committee_approved_at IS NOT NULL OR ${
 
 const sealCutoff = () =>
 	config.standing.sealCutoff
-		? "AND (vl.committee_approved_at IS NULL OR GREATEST(r.counted_from, r.created_at) < vl.committee_approved_at)"
+		? "AND (vl.committee_approved_at IS NULL OR r.counted_from < vl.committee_approved_at)"
 		: ""
+
+const confirmers = (after: string, confirmer: string) => `(
+	SELECT COUNT(*) FROM votes v
+	JOIN users u ON u.id = v.user_id
+	WHERE v.lyrics_id = r.lyrics_id AND v.user_id <> r.user_id AND v.is_self_vote = 0
+		AND ${countedFrom("v")} > ${after} AND v.vote = ${VERDICT} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
+)`
+
+const changedAfterOutcome = (confirmer: string) => `CASE WHEN vl.committee_approved_at IS NOT NULL
+		THEN ${config.standing.sealCutoff} AND r.created_at >= vl.committee_approved_at
+		ELSE ${confirmers("GREATEST(r.counted_from, r.created_at)", confirmer)} < ${minConfirmers}
+	END`
 
 export const confirmedEarlyVotesSql = ({
 	lyricScope = "TRUE",
@@ -40,26 +52,24 @@ export const confirmedEarlyVotesSql = ({
 	confirmer?: string
 	forStanding?: boolean
 } = {}) => `SELECT r.user_id, r.lyrics_id, r.vote,
-		vl.submitter_id, ${VERDICT} AS verdict
+		vl.submitter_id, ${VERDICT} AS verdict${forStanding ? `, ${changedAfterOutcome(confirmer)} AS changed_after_outcome` : ""}
 	FROM (${rankedVotes(`v.lyrics_id IN (SELECT id FROM lyrics WHERE ${HAS_VERDICT("")}) AND ${lyricScope}`)}) r
 	JOIN lyrics vl ON vl.id = r.lyrics_id
 	WHERE r.early_rank <= ${earlyVoters} AND ${HAS_VERDICT("vl.")}
 		${forStanding ? sealCutoff() : ""}
-		AND (vl.committee_approved_at IS NOT NULL OR (
-			SELECT COUNT(*) FROM votes v
-			JOIN users u ON u.id = v.user_id
-			WHERE v.lyrics_id = r.lyrics_id AND v.user_id <> r.user_id AND v.is_self_vote = 0
-				AND ${countedFrom("v")} > r.counted_from AND v.vote = ${VERDICT} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
-		) >= ${minConfirmers})`
+		AND (vl.committee_approved_at IS NOT NULL OR ${confirmers("r.counted_from", confirmer)} >= ${minConfirmers})`
 
-const earnedSql = () => `WITH early AS (${confirmedEarlyVotesSql({
-	confirmer: `(u.id = ANY(?::int[]) OR ${councilMember("u.id")})`,
-	forStanding: true,
-})})
-	SELECT user_id FROM early
+const earnedSql = () => `WITH granted AS (SELECT UNNEST(?::int[]) AS id),
+	early AS (${confirmedEarlyVotesSql({
+		confirmer: `(u.id IN (SELECT id FROM granted) OR ${councilMember("u.id")})`,
+		forStanding: true,
+	})})
+	SELECT user_id FROM (
+		SELECT user_id, submitter_id, vote = verdict AND NOT changed_after_outcome AS credited FROM early
+	) e
 	GROUP BY user_id
-	HAVING SUM(CASE WHEN vote = verdict THEN 1 ELSE -1 END) >= ${minNet}
-		AND COUNT(DISTINCT submitter_id) FILTER (WHERE vote = verdict) >= 2`
+	HAVING SUM(CASE WHEN credited THEN 1 ELSE -1 END) >= ${minNet}
+		AND COUNT(DISTINCT submitter_id) FILTER (WHERE credited) >= 2`
 
 export async function refreshStanding(env: Env): Promise<{ flipped: number[]; passes: number }> {
 	const granted = new Set<number>()
