@@ -16,6 +16,7 @@ import { runVoteIntegrity } from "@/jobs/vote-integrity"
 import { lyricsRoutes } from "@/routes/lyrics"
 import { revisionRoutes } from "@/routes/revisions"
 import { voteRoutes } from "@/routes/votes"
+import { saveRevision } from "@/services/lyric-revisions"
 import {
 	type IntegrationDb,
 	describeIntegration,
@@ -878,7 +879,9 @@ describeIntegration("shadowban (integration)", () => {
 				return Object.fromEntries(
 					Object.entries(value).map(([k, v]) => [
 						k,
-						own.has(v) || /(^id$|Id$|At$|^displayName$)/.test(k) ? typeof v : sameShape(v, own),
+						(typeof v === "string" && own.has(v)) || /(^id$|Id$|At$|^displayName$)/.test(k)
+							? typeof v
+							: sameShape(v, own),
 					])
 				)
 			}
@@ -936,6 +939,64 @@ describeIntegration("shadowban (integration)", () => {
 				[BANNED_KEY]
 			)
 			expect(lifted.rows[0]).toEqual({ banned_at: null, ban_source: null })
+		})
+
+		it("refuses an auto action on an exempt, older or cleared key even when called directly", async () => {
+			const member = await seedFreshKey("member-key", "token-m")
+			await db.pool.query("INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')", [
+				member,
+			])
+			const older = await seedFreshKey("older-key", "token-o")
+			await db.pool.query("UPDATE users SET created_at = $2 WHERE id = $1", [
+				older,
+				CREATED_AT - config.freshKey.holdSec,
+			])
+			const cleared = await seedFreshKey("cleared-key", "token-c")
+			await db.pool.query("UPDATE users SET auto_action_cleared_at = $2 WHERE id = $1", [
+				cleared,
+				CREATED_AT,
+			])
+
+			const standing = await seedFreshKey("standing-key", "token-s")
+			await db.pool.query("UPDATE users SET standing_at = $2 WHERE id = $1", [standing, CREATED_AT])
+
+			for (const keyId of ["member-key", "older-key", "cleared-key", "standing-key"]) {
+				expect(await setBanned(db.env, keyId, true, { source: "edge" })).toBe(false)
+			}
+			const { rows } = await db.pool.query(
+				"SELECT COUNT(*)::int AS n FROM users WHERE banned_at IS NOT NULL"
+			)
+			expect(rows[0].n).toBe(0)
+		})
+
+		it("keeps a lyric hidden by a ban out of reach of council votes", async () => {
+			const member = await seedFreshKey("member-key", "token-m")
+			await db.pool.query("INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')", [
+				member,
+			])
+			const lyric = await submit(await seedUser(OTHER_KEY))
+			await setBanned(db.env, OTHER_KEY, true)
+
+			const vote = await send("votes", "POST", `/lyrics/${lyric}/vote`, "token-m", { vote: 1 })
+			expect(vote.status).toBe(404)
+		})
+
+		it("never acts again on a key an admin unbanned", async () => {
+			db.env.EDGE_SHARED_SECRET = EDGE_SECRET
+			const edge = { "x-edge-secret": EDGE_SECRET, "x-edge-verdict": "1" }
+			try {
+				await seedFreshKey(BANNED_KEY, "token-a")
+				const lyric = await submit(await seedUser(OTHER_KEY))
+				await send("votes", "POST", `/lyrics/${lyric}/vote`, "token-a", { vote: -1 }, edge)
+				await setBanned(db.env, BANNED_KEY, true)
+				await setBanned(db.env, BANNED_KEY, false)
+				await send("votes", "POST", `/lyrics/${lyric}/vote`, "token-a", { vote: 1 }, edge)
+			} finally {
+				db.env.EDGE_SHARED_SECRET = null
+			}
+
+			const row = await db.pool.query("SELECT banned_at FROM users WHERE key_id = $1", [BANNED_KEY])
+			expect(row.rows[0].banned_at).toBeNull()
 		})
 
 		it("never acts again on a key the council lifted", async () => {
@@ -1015,12 +1076,17 @@ describeIntegration("shadowban (integration)", () => {
 		it("returns the standard vote and suggestion responses", async () => {
 			const owner = await seedUser("owner-key")
 			const responses: Record<string, unknown[]> = {}
-			for (const [keyId, token, video, votedVideo, suggestedVideo] of [
-				[OTHER_KEY, "token-n", "VID00000020", "VID00000030", "VID00000040"],
-				[BANNED_KEY, "token-b", "VID00000021", "VID00000031", "VID00000041"],
+			for (const [keyId, token, video, votedVideo, suggestedVideo, ownVideo] of [
+				[OTHER_KEY, "token-n", "VID00000020", "VID00000030", "VID00000040", "VID00000050"],
+				[BANNED_KEY, "token-b", "VID00000021", "VID00000031", "VID00000041", "VID00000051"],
 			] as const) {
 				const userId = await seedFreshKey(keyId, token)
-				if (keyId === BANNED_KEY) await setBanned(db.env, BANNED_KEY, true)
+				await db.pool.query("UPDATE users SET created_at = $2 WHERE id = $1", [
+					userId,
+					CREATED_AT - config.freshKey.holdSec,
+				])
+				const standing = await submit(userId, { videoId: ownVideo })
+				if (keyId === BANNED_KEY) expect(await setBanned(db.env, BANNED_KEY, true)).toBe(true)
 				const voted = await submit(owner, { videoId: votedVideo })
 				const suggested = await submit(owner, {
 					videoId: suggestedVideo,
@@ -1028,7 +1094,7 @@ describeIntegration("shadowban (integration)", () => {
 					format: "lrc",
 					syncType: "linesync",
 				})
-				const own = new Set<unknown>([keyId, userId, voted, suggested])
+				const own = new Set<unknown>([keyId, userId, standing, voted, suggested])
 				const steps = [
 					await send("votes", "POST", `/lyrics/${voted}/vote`, token, { vote: -1 }),
 					await send("votes", "POST", `/lyrics/${voted}/vote`, token, { vote: -1 }),
@@ -1052,9 +1118,24 @@ describeIntegration("shadowban (integration)", () => {
 					}),
 				]
 				const mine = (steps[7].body as { data: { id: number } }).data.id
+				const saved = (steps[8].body as { data: { revision: { id: number } } }).data.revision.id
 				steps.push(
 					await send("votes", "POST", `/lyrics/${mine}/vote`, token, { vote: 1 }),
-					await send("votes", "POST", `/lyrics/${mine}/report`, token, { reason: "wrong_song" })
+					await send("votes", "POST", `/lyrics/${mine}/report`, token, { reason: "wrong_song" }),
+					await send("revisions", "GET", `/lyrics/${suggested}/revisions/${saved}`, token),
+					await send("revisions", "GET", `/lyrics/${suggested}/revisions/${saved}/diff`, token),
+					await send("lyrics", "GET", `/lyrics/${suggested}`, token)
+				)
+				const superseded = await saveRevision(db.env, suggested, owner, {
+					lyrics: swapWords(LRC, 2),
+					format: "lrc",
+					language: "en",
+				})
+				expect(superseded.ok).toBe(true)
+				steps.push(
+					await send("revisions", "GET", `/lyrics/${suggested}/revisions`, token),
+					await send("revisions", "GET", `/lyrics/${suggested}/revisions/${saved}`, token),
+					await send("lyrics", "GET", `/lyrics/${suggested}`, token)
 				)
 				responses[keyId] = steps.map((step) => sameShape(step, own))
 			}

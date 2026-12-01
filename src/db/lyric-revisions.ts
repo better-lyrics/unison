@@ -1,6 +1,11 @@
 import { config } from "@/config"
 import { AVATAR_COLUMNS, AVATAR_JOINS, type AvatarRow, avatarUrlForRow } from "@/db/avatar-join"
-import { bannedUserPredicate, editorsSql, videoServesExpr } from "@/db/predicates"
+import {
+	bannedSuggestionSql,
+	bannedUserPredicate,
+	editorsSql,
+	videoServesExpr,
+} from "@/db/predicates"
 import { lapseRejectionForEdit } from "@/db/rejections"
 import { type D1Compat, advisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
@@ -610,17 +615,35 @@ function toSummary(row: SummaryRow): RevisionSummary {
 
 export async function listRevisionSummaries(
 	db: D1Compat,
-	lyricsId: number
+	lyricsId: number,
+	viewerId: number | null = null
 ): Promise<RevisionSummary[]> {
 	const { results } = await db
 		.prepare(
-			`${SUMMARY_SELECT} WHERE r.lyrics_id = ?
-				AND NOT ${waitingSuggestionSql("r", "l")}
+			`${SUMMARY_SELECT} WHERE r.lyrics_id = ? AND NOT ${waitingSuggestionSql("r", "l")}
+				AND (NOT ${bannedSuggestionSql("r", "l")} OR r.author_id = ?::int)
 			ORDER BY r.rev_no DESC`
 		)
-		.bind(lyricsId)
+		.bind(lyricsId, viewerId)
 		.all<SummaryRow>()
 	return results.map(toSummary)
+}
+
+export async function isPublicRevision(
+	db: D1Compat,
+	lyricsId: number,
+	revisionId: number,
+	viewerId: number | null = null
+): Promise<boolean> {
+	const row = await db
+		.prepare(
+			`SELECT 1 AS public FROM lyric_revisions r JOIN lyrics l ON l.id = r.lyrics_id
+			WHERE r.lyrics_id = ? AND r.id = ?
+				AND (NOT ${bannedSuggestionSql("r", "l")} OR r.author_id = ?::int)`
+		)
+		.bind(lyricsId, revisionId, viewerId)
+		.first<{ public: number }>()
+	return row !== null
 }
 
 export async function getRevisionSummary(
@@ -643,9 +666,9 @@ const SUGGESTION_COLUMNS = `suggestion.id AS suggestion_id, suggestion.rev_no AS
 		u.key_id AS suggestion_author_key_id, u.nickname AS suggestion_author_nickname,
 		suggestion.author_note AS suggestion_note, ${AVATAR_COLUMNS}`
 
-const SUGGESTION_JOIN = `lyric_revisions suggestion
-		ON suggestion.lyrics_id = l.id AND suggestion.status = 'pending'
-			AND ${patchSql("suggestion", "l")} AND NOT ${bannedUserPredicate("suggestion.author_id")}
+const suggestionJoin = (viewer: string) => `lyric_revisions suggestion
+		ON suggestion.lyrics_id = l.id AND suggestion.status = 'pending' AND ${patchSql("suggestion", "l")}
+			AND (NOT ${bannedUserPredicate("suggestion.author_id")} OR suggestion.author_id = ${viewer})
 	LEFT JOIN users u ON u.id = suggestion.author_id
 	${AVATAR_JOINS}`
 
@@ -696,9 +719,12 @@ function toSuggestion(row: SuggestionColumns): RevisionSuggestion | null {
 	}
 }
 
-const REVISION_BAR_SELECT = `SELECT l.id AS lyrics_id, live.rev_no, live.created_at AS updated_at,
+const revisionBarSelect = (
+	viewer: string
+) => `SELECT l.id AS lyrics_id, live.rev_no, live.created_at AS updated_at,
 		(SELECT COUNT(*)::INTEGER FROM lyric_revisions c
-			WHERE c.lyrics_id = l.id AND NOT ${waitingSuggestionSql("c", "l")}) AS count,
+			WHERE c.lyrics_id = l.id AND NOT ${waitingSuggestionSql("c", "l")}
+				AND (NOT ${bannedSuggestionSql("c", "l")} OR c.author_id = ${viewer})) AS count,
 		pending.rev_no AS pending_rev_no, pending.pending_reason,
 		pending.text_drift AS pending_text_drift, pending.timing_drift AS pending_timing_drift,
 		rejected.rev_no AS rejected_rev_no, rejected.review_note, editors.editors,
@@ -707,7 +733,7 @@ const REVISION_BAR_SELECT = `SELECT l.id AS lyrics_id, live.rev_no, live.created
 	JOIN lyric_revisions live ON live.id = l.current_revision_id
 	LEFT JOIN lyric_revisions pending ON pending.lyrics_id = l.id AND pending.status = 'pending'
 		AND NOT (${patchSql("pending", "l")})
-	LEFT JOIN ${SUGGESTION_JOIN}
+	LEFT JOIN ${suggestionJoin(viewer)}
 	LEFT JOIN LATERAL (
 		SELECT r.rev_no, r.review_note FROM lyric_revisions r
 		WHERE r.lyrics_id = l.id AND r.status = 'rejected' AND r.rev_no > live.rev_no
@@ -779,11 +805,12 @@ function toRevisionBar(row: RevisionBarRow | null | undefined, createdAt: number
 
 export async function getRevisionBar(
 	db: D1Compat,
-	lyric: { id: number; created_at: number }
+	lyric: { id: number; created_at: number },
+	viewerId: number | null = null
 ): Promise<RevisionBar> {
 	const row = await db
-		.prepare(`${REVISION_BAR_SELECT} WHERE l.id = ?`)
-		.bind(lyric.id)
+		.prepare(`${revisionBarSelect("?::int")} WHERE l.id = ?`)
+		.bind(viewerId, viewerId, lyric.id)
 		.first<RevisionBarRow>()
 	return toRevisionBar(row, lyric.created_at)
 }
@@ -794,7 +821,7 @@ export async function getRevisionBars(
 ): Promise<Map<number, RevisionBar>> {
 	if (lyrics.length === 0) return new Map()
 	const { results } = await db
-		.prepare(`${REVISION_BAR_SELECT} WHERE l.id = ANY(?)`)
+		.prepare(`${revisionBarSelect("NULL")} WHERE l.id = ANY(?)`)
 		.bind(lyrics.map((lyric) => lyric.id))
 		.all<RevisionBarRow>()
 	const rowsById = new Map(results.map((row) => [Number(row.lyrics_id), row]))
@@ -822,7 +849,7 @@ export async function listPendingRevisionRows(
 			JOIN lyric_revisions live ON live.id = l.current_revision_id
 			LEFT JOIN users u ON u.id = r.author_id
 			WHERE r.status = 'pending' AND NOT ${ownerWindowOpenSql("r", "l")}
-				AND NOT (${patchSql("r", "l")} AND ${bannedUserPredicate("r.author_id")})
+				AND NOT ${bannedSuggestionSql("r", "l")}
 			ORDER BY r.created_at ASC, r.id ASC
 			LIMIT ?`
 		)
@@ -847,7 +874,7 @@ export async function listSuggestionsForOwner(
 		.prepare(
 			`SELECT l.id AS lyrics_id, l.video_id, l.song, l.artist, ${SUGGESTION_COLUMNS}
 			FROM lyrics l
-			JOIN ${SUGGESTION_JOIN}
+			JOIN ${suggestionJoin("NULL")}
 			WHERE l.submitter_id = ? AND l.deleted_at IS NULL
 			ORDER BY suggestion.created_at DESC, suggestion.id DESC
 			LIMIT ?`

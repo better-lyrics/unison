@@ -78,13 +78,14 @@ describeIntegration("auth identity responses carry avatarUrl (integration)", () 
 		it("says whether the caller may suggest edits, without revealing a ban", async () => {
 			expect((await call("GET", "/auth/me")).data.canSuggest).toBe(false)
 			await db.pool.query("UPDATE users SET banned_at = 1700000000 WHERE key_id = $1", [KEY])
-			expect((await call("GET", "/auth/me")).data.canSuggest).toBe(true)
-			await db.pool.query("UPDATE users SET banned_at = NULL WHERE key_id = $1", [KEY])
+			expect((await call("GET", "/auth/me")).data.canSuggest).toBe(false)
 			const { rows } = await db.pool.query("SELECT id FROM users WHERE key_id = $1", [KEY])
 			await seedLyric(db, rows[0].id, {
 				lyrics: readRevisionFixture("amazing-grace.lrc"),
 				format: "lrc",
 			})
+			expect((await call("GET", "/auth/me")).data.canSuggest).toBe(true)
+			await db.pool.query("UPDATE users SET banned_at = NULL WHERE key_id = $1", [KEY])
 			expect((await call("GET", "/auth/me")).data.canSuggest).toBe(true)
 		})
 	})

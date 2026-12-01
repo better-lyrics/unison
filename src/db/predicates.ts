@@ -1,4 +1,5 @@
 import { COMMUNITY_KEY_ID, config } from "@/config"
+import { patchSql } from "@/utils/lyric-patch"
 import { sameFamilySql } from "@/utils/strike-kinds"
 
 export const NOW_EPOCH = "EXTRACT(EPOCH FROM NOW())::INTEGER"
@@ -68,6 +69,10 @@ export const editorsSql = (lyric: string) => `SELECT r.author_id, MAX(r.created_
 		AND r.author_id IS NOT NULL AND r.author_id IS DISTINCT FROM ${lyric}.submitter_id
 		AND NOT ${bannedUserPredicate("r.author_id")}
 	GROUP BY r.author_id`
+
+export const bannedSuggestionSql = (revision: string, lyric: string) =>
+	`(${revision}.status NOT IN ('live', 'past') AND ${patchSql(revision, lyric)}
+		AND ${bannedUserPredicate(`${revision}.author_id`)})`
 
 const buildBannedSubmitterPredicate = (prefix: string) =>
 	bannedUserPredicate(`${prefix}submitter_id`)
@@ -206,8 +211,13 @@ export const REPORT_HIDE_PREDICATE = buildReportHidePredicate("")
 
 export const VOTE_HIDE_PREDICATE = buildVoteHidePredicate("")
 
+const buildModeratedPredicate = (prefix: string) =>
+	`(${buildVoteHidePredicate(prefix)} OR ${buildReportHidePredicate(prefix)})`
+
+export const MODERATED_PREDICATE_JOINED = buildModeratedPredicate("l.")
+
 const buildOwnerHidePredicate = (prefix: string) =>
-	`(${buildVoteHidePredicate(prefix)} OR ${buildBannedSubmitterPredicate(prefix)} OR ${buildReportHidePredicate(prefix)})`
+	`(${buildModeratedPredicate(prefix)} OR ${buildBannedSubmitterPredicate(prefix)})`
 
 export const OWNER_HIDE_PREDICATE = buildOwnerHidePredicate("")
 export const OWNER_HIDE_PREDICATE_JOINED = buildOwnerHidePredicate("l.")

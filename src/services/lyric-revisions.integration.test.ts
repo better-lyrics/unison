@@ -1480,18 +1480,31 @@ describeIntegration("lyric revisions pipeline (integration)", () => {
 			])
 		})
 
-		it("refuses a banned stranger's suggestion as if the slot were taken, without asking Jev", async () => {
+		it("saves a banned stranger's suggestion like any other, and it never holds the slot", async () => {
 			await db.pool.query("UPDATE users SET banned_at = 1700000000 WHERE id = $1", [proposer])
-			const { calls, env } = recordingGate(false)
-			expect(await saveRevision(env, lyricId, proposer, lrc(swapWords(LRC, 1)))).toEqual({
+			const banned = await propose(lrc(swapWords(LRC, 1)))
+			expect(banned).toMatchObject({ status: "pending", pendingReason: null })
+			const other = await seedProposer("f".repeat(64))
+			const patch = await propose(lrc(swapWords(LRC, 2)), other)
+			expect(patch).toMatchObject({ status: "pending", pendingReason: null })
+			expect(await statuses()).toEqual([
+				{ rev_no: 1, status: "live" },
+				{ rev_no: banned.revNo, status: "superseded" },
+				{ rev_no: patch.revNo, status: "pending" },
+			])
+			expect((await listRevisions(db.env, lyricId))?.map((r) => r.revNo)).toEqual([1])
+			expect(await getRevisionDetail(db.env, lyricId, banned.id)).toBeNull()
+			expect(await diffRevisions(db.env, lyricId, banned.id, null)).toBeNull()
+		})
+
+		it("regression: a banned owner's own pending edit still holds the slot", async () => {
+			await save(lrc(swapWords(LRC, 15)))
+			await db.pool.query("UPDATE users SET banned_at = 1700000000 WHERE id = $1", [owner])
+			const council = await seedCouncilMember(db, "c".repeat(64))
+			expect(await saveRevision(db.env, lyricId, council, lrc(swapWords(LRC, 1)))).toEqual({
 				ok: false,
 				reason: "pending_taken",
 			})
-			expect(calls).toEqual([])
-			expect(await statuses()).toEqual([{ rev_no: 1, status: "live" }])
-			const other = await seedProposer("f".repeat(64))
-			const patch = await propose(lrc(swapWords(LRC, 1)), other)
-			expect(patch).toMatchObject({ status: "pending", pendingReason: null })
 		})
 
 		describe("trust floor", () => {
@@ -1745,6 +1758,30 @@ describeIntegration("lyric revisions pipeline (integration)", () => {
 			expect((await statuses()).at(-1)).toEqual({ rev_no: patch.revNo, status: "withdrawn" })
 			const another = await seedProposer("f".repeat(64))
 			expect(await propose(lrc(swapWords(LRC, 2)), another)).toMatchObject({ status: "pending" })
+		})
+
+		const actOnProposer = async () => {
+			await db.pool.query("UPDATE users SET created_at = $2 WHERE id = $1", [
+				proposer,
+				Math.floor(Date.now() / 1000) - 60,
+			])
+			expect(await setBanned(db.env, "b".repeat(64), true, { source: "edge" })).toBe(true)
+		}
+
+		it("leaves a pending suggestion for its author to withdraw after an auto action", async () => {
+			const patch = await propose(lrc(swapWords(LRC, 1)))
+			await actOnProposer()
+			expect((await statuses()).at(-1)).toEqual({ rev_no: patch.revNo, status: "pending" })
+			expect(await withdrawPending(db.env, lyricId, proposer)).toMatchObject({ ok: true })
+		})
+
+		it("regression: nobody can approve a pending suggestion whose author is banned", async () => {
+			const patch = await propose(lrc(swapWords(LRC, 1)))
+			await actOnProposer()
+			expect(await approveRevision(db.env, lyricId, patch.id, owner, "web")).toEqual({
+				ok: false,
+				reason: "not_found",
+			})
 		})
 
 		it("regression: a ban that lands while a suggestion is saving still withdraws it", async () => {
