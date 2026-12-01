@@ -3,7 +3,11 @@ import { STRIKE_EVENT_KINDS_SQL } from "@/db/council-events"
 import { songIdentity } from "@/db/predicates"
 import { exemptFromAutoAction } from "@/db/standing"
 import type { Env } from "@/types"
-import { COHORT_STRIKE_KINDS_SQL, type CohortStrikeKind } from "@/utils/strike-kinds"
+import {
+	COHORT_STRIKE_KINDS_SQL,
+	type CohortStrikeKind,
+	holdInFamilySql,
+} from "@/utils/strike-kinds"
 import type {
 	CohortDirection,
 	EvidenceCurator,
@@ -52,7 +56,8 @@ export async function findCohortKeys(env: Env, now: number): Promise<CohortKey[]
 				WHERE u.banned_at IS NULL AND u.votes_discounted_at IS NULL
 					AND u.created_at >= k.first_vote - ?::int
 					AND NOT EXISTS (SELECT 1 FROM vote_strike_holds h
-						WHERE h.user_id = k.user_id AND (h.acted OR h.released))
+						WHERE h.user_id = k.user_id AND (h.acted OR h.released)
+							AND ${holdInFamilySql("h", "vote")})
 				ORDER BY k.user_id
 			`)
 			.bind(now - windowSec, now, minTargetVotes, minDirectionShare, freshKeySec)
@@ -118,7 +123,8 @@ export async function findUploadCohortKeys(
 				LEFT JOIN key_origins o ON o.key_id = u.key_id
 				WHERE u.banned_at IS NULL AND u.created_at >= k.first_upload - ?::int
 					AND NOT EXISTS (SELECT 1 FROM vote_strike_holds h
-						WHERE h.user_id = k.user_id AND (h.acted OR h.released))
+						WHERE h.user_id = k.user_id AND (h.acted OR h.released)
+							AND ${holdInFamilySql("h", "upload")})
 				ORDER BY k.user_id
 			`)
 			.bind(now - windowSec, now, freshKeySec)

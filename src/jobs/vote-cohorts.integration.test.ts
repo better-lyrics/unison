@@ -1469,6 +1469,28 @@ describeIntegration("vote cohort detector", () => {
 			expect((await detect(NOW + 5 * MINUTE)).actions).toEqual([])
 		})
 
+		it("regression: keys cleared from an upload case are still caught by a vote cohort", async () => {
+			const keys = await uploadRing(20, (k) => [1, 2, 3, 10 + (k % 4)])
+			await detect()
+			const [upload] = await strikes()
+			expect(upload.kind).toBe("upload_cohort")
+			const admin = await seedCouncilMember(db, `upload-clear-${process.pid}`)
+			expect(await undoVoteStrike(db.env, upload.id, admin)).toBe("undone")
+
+			const { curator, lyrics } = await curatorWith(12)
+			for (const [k, key] of keys.entries()) {
+				for (let i = 0; i < 12; i++)
+					await vote(key, lyrics[i], -1, NOW - 10 * MINUTE + k * 2 + i * 4)
+			}
+			await detect(NOW + MINUTE)
+
+			const cohort = (await strikes()).find((s) => s.kind === "cohort")
+			expect(cohort).toMatchObject({ submitter_id: curator })
+			expect((await userState(keys)).every((u) => u.banned && u.ban_cohort_id === cohort?.id)).toBe(
+				true
+			)
+		})
+
 		it("opens a council case for keys created together that each take a different song", async () => {
 			const keys = await uploadRing(20, (k) => [100 + k])
 

@@ -15,13 +15,20 @@ import {
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
-import { CASE_EVENT_OF, COHORT_STRIKE_KINDS_SQL, type CohortStrikeKind } from "@/utils/strike-kinds"
+import {
+	CASE_EVENT_OF,
+	COHORT_STRIKE_KINDS_SQL,
+	type CohortStrikeKind,
+	holdInFamilySql,
+	sameFamilySql,
+} from "@/utils/strike-kinds"
 import { type CohortEvidence, cohortNote } from "@/utils/vote-cohort"
 
 const log = new Logger("db")
 
 const CLEARED_UNTIL = `SELECT user_id, MAX(COALESCE(released_at, acted_at)) AS until
-	FROM vote_strike_holds WHERE acted OR released GROUP BY user_id`
+	FROM vote_strike_holds WHERE (acted OR released) AND ${holdInFamilySql("vote_strike_holds", "vote")}
+	GROUP BY user_id`
 
 export interface SuspectKey {
 	userId: number
@@ -826,7 +833,8 @@ export async function unfinishedCohortBans(
 				OR EXISTS (SELECT 1 FROM council_events e WHERE e.kind = 'vote_held_ban' AND e.ref_id = s.id))
 		JOIN users u ON u.id = h.user_id
 		WHERE s.kind IN (${COHORT_STRIKE_KINDS_SQL}) AND s.undone_at IS NULL
-			AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released)
+			AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released
+				AND ${sameFamilySql("r.strike_id", "s.id")})
 			AND u.banned_at IS NULL
 		GROUP BY s.id
 		ORDER BY s.id`
@@ -846,12 +854,17 @@ export async function unfinishedCohortUnbans(env: Env): Promise<string[]> {
 	return res.results.map((r) => r.key_id)
 }
 
-export async function releasedKeys(tx: D1Compat, userIds: number[]): Promise<Set<number>> {
+export async function releasedKeys(
+	tx: D1Compat,
+	userIds: number[],
+	strikeId: number
+): Promise<Set<number>> {
 	const res = await tx
 		.prepare(
-			"SELECT DISTINCT user_id FROM vote_strike_holds WHERE released AND user_id = ANY(?::int[])"
+			`SELECT DISTINCT user_id FROM vote_strike_holds
+			WHERE released AND user_id = ANY(?::int[]) AND ${sameFamilySql("strike_id", "?::int")}`
 		)
-		.bind(userIds)
+		.bind(userIds, strikeId)
 		.all<{ user_id: number }>()
 	return new Set(res.results.map((r) => r.user_id))
 }

@@ -93,7 +93,8 @@ function banChunk(
 			if (!(await cohortStillOpen(tx, cohortId))) return { users: [], lyricsIds: [] }
 			const released = await releasedKeys(
 				tx,
-				users.map((u) => u.id)
+				users.map((u) => u.id),
+				cohortId
 			)
 			users = users.filter((u) => !released.has(u.id))
 		}
