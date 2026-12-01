@@ -6,6 +6,7 @@ import {
 	type IntegrationDb,
 	describeIntegration,
 	openIntegrationDb,
+	seedCouncilMember,
 	seedUser,
 	seedVerdictConfirmer,
 	wipeRevisionData,
@@ -178,7 +179,9 @@ describeIntegration("derived reputation (integration)", () => {
 		it("the vote-hide penalty survives the next score run", async () => {
 			const submitter = await user()
 			const lyric = await consensusLyric(submitter, -0.9)
-			for (let i = 0; i < 3; i++) await vote(lyric, await user(), -1)
+			for (let i = 0; i < 3; i++) {
+				await vote(lyric, await seedCouncilMember(db, `rep-${++seq}`), -1)
+			}
 			await db.pool.query("UPDATE lyrics SET downvotes = 3, vote_hidden_since = $2 WHERE id = $1", [
 				lyric,
 				Math.floor(Date.now() / 1000) - 2 * 86400,

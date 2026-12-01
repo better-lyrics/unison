@@ -1,5 +1,6 @@
 import { config } from "@/config"
-import { COUNTED_VOTE_PREDICATE, NOW_EPOCH } from "@/db/predicates"
+import { NOW_EPOCH, scoredVotePredicate } from "@/db/predicates"
+import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import { Logger } from "@/infra/logger"
 import { recalculateScore } from "@/jobs/score-updater"
 import type { Env } from "@/types"
@@ -8,7 +9,7 @@ const log = new Logger("cron")
 
 const counted = (vote: 1 | -1) =>
 	`(SELECT COUNT(*) FROM votes v JOIN users u ON u.id = v.user_id
-		WHERE v.lyrics_id = lyrics.id AND v.vote = ${vote} AND ${COUNTED_VOTE_PREDICATE})`
+		WHERE v.lyrics_id = lyrics.id AND v.vote = ${vote} AND ${scoredVotePredicate()})`
 
 export async function resyncVoteCounts(
 	env: Env,
@@ -29,14 +30,20 @@ export async function resyncVoteCounts(
 		.all<{ id: number }>()
 
 	let repaired = 0
+	const invalidated = new Set<string>()
 	for (const { id } of drifted.results ?? []) {
 		try {
-			await recalculateScore(env, id)
+			await recalculateScore(env, id, { invalidated })
 			repaired++
+			if (invalidated.size >= config.cache.bulkEvict.batch) {
+				notifyLyricsInvalidated(env, [...invalidated])
+				invalidated.clear()
+			}
 		} catch (err) {
 			log.error("vote count repair failed", { lyricsId: id, error: String(err) })
 		}
 	}
+	notifyLyricsInvalidated(env, [...invalidated])
 
 	if (repaired > 0) log.info("vote count repair complete", { repaired })
 	return { repaired }

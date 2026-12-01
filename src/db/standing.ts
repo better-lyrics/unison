@@ -26,14 +26,25 @@ const VERDICT =
 	"CASE WHEN vl.committee_approved_at IS NOT NULL THEN 1 ELSE SIGN(vl.effective_score)::int END"
 const HAS_VERDICT = (l: string) => `(${l}committee_approved_at IS NOT NULL OR ${inConsensus(l)})`
 
+const sealCutoff = () =>
+	config.standing.sealCutoff
+		? "AND (vl.committee_approved_at IS NULL OR r.counted_from < vl.committee_approved_at)"
+		: ""
+
 export const confirmedEarlyVotesSql = ({
 	lyricScope = "TRUE",
 	confirmer = HAS_STANDING,
-}: { lyricScope?: string; confirmer?: string } = {}) => `SELECT r.user_id, r.lyrics_id, r.vote,
+	forStanding = false,
+}: {
+	lyricScope?: string
+	confirmer?: string
+	forStanding?: boolean
+} = {}) => `SELECT r.user_id, r.lyrics_id, r.vote,
 		vl.submitter_id, ${VERDICT} AS verdict
 	FROM (${rankedVotes(`v.lyrics_id IN (SELECT id FROM lyrics WHERE ${HAS_VERDICT("")}) AND ${lyricScope}`)}) r
 	JOIN lyrics vl ON vl.id = r.lyrics_id
 	WHERE r.early_rank <= ${earlyVoters} AND ${HAS_VERDICT("vl.")}
+		${forStanding ? sealCutoff() : ""}
 		AND (vl.committee_approved_at IS NOT NULL OR (
 			SELECT COUNT(*) FROM votes v
 			JOIN users u ON u.id = v.user_id
@@ -41,8 +52,9 @@ export const confirmedEarlyVotesSql = ({
 				AND ${countedFrom("v")} > r.counted_from AND v.vote = ${VERDICT} AND ${COUNTED_VOTE_PREDICATE} AND ${confirmer}
 		) >= ${minConfirmers})`
 
-const earnedSql = `WITH early AS (${confirmedEarlyVotesSql({
+const earnedSql = () => `WITH early AS (${confirmedEarlyVotesSql({
 	confirmer: `(u.id = ANY(?::int[]) OR ${councilMember("u.id")})`,
+	forStanding: true,
 })})
 	SELECT user_id FROM early
 	GROUP BY user_id
@@ -54,7 +66,7 @@ export async function refreshStanding(env: Env): Promise<{ flipped: number[]; pa
 	let passes = 0
 	while (passes < maxRefreshPasses) {
 		passes++
-		const earned = await env.DB.prepare(earnedSql)
+		const earned = await env.DB.prepare(earnedSql())
 			.bind([...granted])
 			.all<{ user_id: number }>()
 		const before = granted.size

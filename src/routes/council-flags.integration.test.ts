@@ -4,6 +4,7 @@ import { recalculateScore } from "@/jobs/score-updater"
 import {
 	BOT_SECRET,
 	type IntegrationDb,
+	scoreEveryCountedVote,
 	describeIntegration,
 	openIntegrationDb,
 	seedCouncilMember,
@@ -39,6 +40,8 @@ describeIntegration("council flag routes (integration)", () => {
 	let submitter: number
 	let lyricsId: number
 	let caseId: number
+
+	scoreEveryCountedVote()
 
 	beforeAll(async () => {
 		db = await openIntegrationDb()

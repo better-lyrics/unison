@@ -1009,6 +1009,7 @@ describeIntegration("rival downvotes", () => {
 
 	it("a downvote cast before the voter submits stops counting on the next run", async () => {
 		const voter = await seedKey(RIVAL_NOW - 30 * DAY)
+		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [voter])
 		const target = await versionOn("rvAvid00001", await seedKey(RIVAL_NOW - 30 * DAY))
 		await downvote(voter, target)
 		await recalculateScore(db.env, target)
@@ -1042,6 +1043,7 @@ describeIntegration("rival downvotes", () => {
 
 	it("a submit refreshes only the submitter's drifted downvotes", async () => {
 		const voter = await seedKey(RIVAL_NOW - 30 * DAY)
+		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [voter])
 		const target = await versionOn("rvAvid00007", await seedKey(RIVAL_NOW - 30 * DAY))
 		await downvote(voter, target)
 		await recalculateScore(db.env, target)
@@ -1058,6 +1060,7 @@ describeIntegration("rival downvotes", () => {
 	it("an empty title is never a rival match", async () => {
 		const [own, other] = ["rvAvid00005", "rvAvid00006"]
 		const voter = await seedKey(RIVAL_NOW - 30 * DAY)
+		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [voter])
 		await versionOn(own, voter)
 		const target = await versionOn(other, await seedKey(RIVAL_NOW - 30 * DAY))
 		await db.pool.query("UPDATE lyrics SET song_norm = '' WHERE id IN ($1, $2)", [
@@ -1072,6 +1075,7 @@ describeIntegration("rival downvotes", () => {
 
 	it("regression: an empty artist is never a rival match", async () => {
 		const voter = await seedKey(RIVAL_NOW - 30 * DAY)
+		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [voter])
 		const own = await versionOn("rvAvid00009", voter)
 		const target = await versionOn("rvAvid00010", await seedKey(RIVAL_NOW - 30 * DAY))
 		await db.pool.query(

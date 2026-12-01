@@ -161,11 +161,16 @@ export const countedFrom = (v: string) =>
 
 export const COUNTED_VOTE_PREDICATE = `(${COUNTED_VOTER_PREDICATE} AND ${VOTE_COUNTS_NOW} AND NOT ${RIVAL_DOWNVOTE_EXPR})`
 
-export const VOTE_HIDE_KEEP_RULE = `COALESCE((
+const scoresCountedVote = () =>
+	`(v.vote = 1 OR u.standing_at IS NOT NULL OR v.created_at < ${config.standing.scoredVotesFrom})`
+
+export const scoredVotePredicate = () => `(${COUNTED_VOTE_PREDICATE} AND ${scoresCountedVote()})`
+
+export const voteHideKeepRule = () => `COALESCE((
 	SELECT COUNT(*) >= 2 AND COUNT(*) FILTER (WHERE v.vote = -1) >= ${autoHide.downvoteRatio} * COUNT(*)
 	FROM votes v
 	JOIN users u ON u.id = v.user_id
-	WHERE v.lyrics_id = lyrics.id AND v.is_self_vote = 0 AND ${COUNTED_VOTE_PREDICATE}
+	WHERE v.lyrics_id = lyrics.id AND v.is_self_vote = 0 AND ${scoredVotePredicate()}
 ), FALSE)`
 
 const { loyalMinVotes, devotedShare } = config.voteIntegrity

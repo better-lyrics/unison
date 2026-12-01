@@ -12,12 +12,12 @@ import {
 import { lapseUnqualifiedCases } from "@/db/flags"
 import { invalidateCacheForLyric } from "@/db/lyrics"
 import {
-	COUNTED_VOTE_PREDICATE,
 	HIDE_PENALTY_PREDICATE,
 	LOYAL_ONLY_EXPR_JOINED,
 	NOW_EPOCH,
 	VOTE_HIDE_COUNT_RULE,
-	VOTE_HIDE_KEEP_RULE,
+	scoredVotePredicate,
+	voteHideKeepRule,
 } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
 import { refreshStanding } from "@/db/standing"
@@ -124,7 +124,7 @@ async function recalcPass(
 		SELECT v.vote, u.reputation, u.avg_vote, v.is_self_vote, u.standing_at IS NOT NULL AS standing
 		FROM votes v
 		JOIN users u ON v.user_id = u.id
-		WHERE v.lyrics_id = ? AND ${COUNTED_VOTE_PREDICATE}
+		WHERE v.lyrics_id = ? AND ${scoredVotePredicate()}
 	`)
 		.bind(lyricsId)
 		.all<VoteWithUser>()
@@ -181,7 +181,7 @@ async function recalcPass(
 export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<void> {
 	const hidden = `COALESCE(CASE WHEN vote_hidden_since IS NULL
 		THEN ${VOTE_HIDE_COUNT_RULE} AND standing_down >= ${config.moderation.autoHide.minStandingDownvotes}
-		ELSE ${VOTE_HIDE_KEEP_RULE} END, FALSE)`
+		ELSE ${voteHideKeepRule()} END, FALSE)`
 	const changed = `deleted_at IS NULL AND (vote_hidden_since IS NULL) = ${hidden}`
 	await env.DB.prepare(
 		`UPDATE lyrics SET

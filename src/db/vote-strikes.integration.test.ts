@@ -2158,6 +2158,7 @@ describeIntegration("rival downvotes", () => {
 		it("a lyric linked to both videos bridges them, and nothing else does", async () => {
 			const [a, b] = [videoId(), videoId()]
 			const voter = await seedKey(T0 - DAY)
+			await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [voter])
 			await song(voter, { video: a, songNorm: "first" })
 			const target = await song(await seedKey(T0 - DAY), { video: b, songNorm: "second" })
 			await downvote(voter, target)

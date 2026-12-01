@@ -56,6 +56,14 @@ describeIntegration("shadowban (integration)", () => {
 			)
 		).rows[0].id as number
 
+	const seedStandingUser = async (keyId: string): Promise<number> =>
+		(
+			await db.pool.query(
+				"INSERT INTO users (key_id, created_at, standing_at) VALUES ($1, 1700000000, 1700000000) RETURNING id",
+				[keyId]
+			)
+		).rows[0].id as number
+
 	const submit = async (userId: number, over: Partial<LyricsSubmission> = {}) =>
 		(await submitLyrics(db.env, submission(over), userId)).id
 
@@ -202,7 +210,7 @@ describeIntegration("shadowban (integration)", () => {
 		})
 
 		it("regression: a banned downvoter stops lowering the shown score", async () => {
-			const banned = await seedUser(BANNED_KEY)
+			const banned = await seedStandingUser(BANNED_KEY)
 			const other = await seedUser(OTHER_KEY)
 			const lyric = await submit(other)
 			await castVote(db.env, lyric, banned, -1)
@@ -532,7 +540,7 @@ describeIntegration("shadowban (integration)", () => {
 			await setBanned(db.env, BANNED_KEY, false)
 			expect(await unsettled()).toEqual([])
 			for (const key of ["voter-c", "voter-d", "voter-e", "voter-f"]) {
-				await castVote(db.env, lyric, await seedUser(key), -1)
+				await castVote(db.env, lyric, await seedStandingUser(key), -1)
 			}
 			await runVoteIntegrity(db.env)
 
@@ -625,7 +633,7 @@ describeIntegration("shadowban (integration)", () => {
 		})
 
 		it("regression: a banned downvote cast before the xp does not cost the submitter that xp", async () => {
-			const banned = await seedUser(BANNED_KEY)
+			const banned = await seedStandingUser(BANNED_KEY)
 			const other = await seedUser(OTHER_KEY)
 			const lyric = await submit(other)
 			await castVote(db.env, lyric, banned, -1)
@@ -634,7 +642,7 @@ describeIntegration("shadowban (integration)", () => {
 			}
 			expect(await reachedMedium(other, lyric)).toBe(1)
 			for (const key of ["voter-d", "voter-e", "voter-f"]) {
-				await castVote(db.env, lyric, await seedUser(key), -1)
+				await castVote(db.env, lyric, await seedStandingUser(key), -1)
 			}
 
 			await setBanned(db.env, BANNED_KEY, true)
@@ -655,7 +663,7 @@ describeIntegration("shadowban (integration)", () => {
 			}
 			expect(await reachedMedium(other, lyric)).toBe(1)
 			for (const key of ["voter-d", "voter-e", "voter-f"]) {
-				await castVote(db.env, lyric, await seedUser(key), -1)
+				await castVote(db.env, lyric, await seedStandingUser(key), -1)
 			}
 
 			await setBanned(db.env, BANNED_KEY, false)
@@ -664,14 +672,14 @@ describeIntegration("shadowban (integration)", () => {
 		})
 
 		it("regression: keeps confidence xp on a lyric that was already low before the ban", async () => {
-			const banned = await seedUser(BANNED_KEY)
+			const banned = await seedStandingUser(BANNED_KEY)
 			const other = await seedUser(OTHER_KEY)
 			const lyric = await submit(other)
 			for (const key of ["voter-a", "voter-b", "voter-c"]) {
 				await castVote(db.env, lyric, await seedUser(key), 1)
 			}
 			for (const key of ["voter-d", "voter-e", "voter-f"]) {
-				await castVote(db.env, lyric, await seedUser(key), -1)
+				await castVote(db.env, lyric, await seedStandingUser(key), -1)
 			}
 			await db.pool.query(
 				"UPDATE contribution_events SET created_at = created_at - 3600 WHERE user_id = $1",

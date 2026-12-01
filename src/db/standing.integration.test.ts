@@ -155,6 +155,22 @@ describeIntegration("standing (integration)", () => {
 		expect(await hasStanding(voter)).toBe(true)
 	})
 
+	it("regression: a vote counted after the seal earns no credit from it", async () => {
+		const voter = await user()
+		for (let s = 0; s < 2; s++) {
+			const target = await lyric(await user())
+			await db.pool.query("UPDATE lyrics SET committee_approved_at = $2 WHERE id = $1", [
+				target,
+				T0 - 10,
+			])
+			await vote(target, voter, 1, T0)
+		}
+
+		await refreshStanding(db.env)
+
+		expect(await hasStanding(voter)).toBe(false)
+	})
+
 	it("grows standing outward from the council in one refresh", async () => {
 		const first = await user()
 		const second = await user()
@@ -234,6 +250,7 @@ describeIntegration("standing (integration)", () => {
 		for (let k = 0; k < 20; k++) {
 			const key = `burst-${++seq}`
 			const id = await seedUser(db, key)
+			await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [id])
 			burst.push(key)
 			for (const target of targets) await vote(target, id, -1, T0 + 9000 + k)
 		}
@@ -299,7 +316,9 @@ describeIntegration("standing (integration)", () => {
 		}
 		const against = await lyric(await user())
 		await vote(against, voter, 1, T0 - 10)
-		await consensusOn(against, [await user(), await user(), await user(), await user()], -1)
+		const crowd = [await user(), await user(), await user(), await user()]
+		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = ANY($1::int[])", [crowd])
+		await consensusOn(against, crowd, -1)
 
 		await refreshStanding(db.env)
 
