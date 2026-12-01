@@ -3,6 +3,7 @@ import { setBannedMany } from "@/db/bans"
 import { revokeConfidenceXpForLyrics } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
 import { lapseUnqualifiedCases } from "@/db/flags"
+import { cohortOrigins } from "@/db/key-origins"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForSubmitter } from "@/db/lyrics"
 import { updateReputations } from "@/db/reputation"
@@ -449,6 +450,10 @@ async function evidenceFor(env: Env, plan: CohortPlan, now: number): Promise<Coh
 		plan.keys.map((k) => k.userId),
 		{ since: now - windowSec, until: now, vote: plan.direction === "up" ? 1 : -1 }
 	)
+	const origins = await cohortOrigins(
+		env,
+		plan.keys.map((k) => k.keyId)
+	)
 	const totalVotes = plan.keys.reduce((sum, k) => sum + k.votes, 0)
 	const acted = plan.action === "ban" ? plan.keys.length : 0
 	return {
@@ -472,6 +477,10 @@ async function evidenceFor(env: Env, plan: CohortPlan, now: number): Promise<Coh
 				? null
 				: plan.keys.reduce((sum, k) => sum + k.directionVotes, 0) / totalVotes,
 		...targets,
+		...(origins.topAsn && {
+			topAsn: { ...origins.topAsn, share: origins.topAsn.keys / plan.keys.length },
+		}),
+		noEdgeKeys: origins.noEdgeKeys,
 	}
 }
 

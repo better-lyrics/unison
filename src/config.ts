@@ -511,6 +511,10 @@ export const config = {
 		},
 	},
 
+	keyOrigins: {
+		retentionSec: 30 * 86400,
+	},
+
 	dump: {
 		minBytes: 1 * 1024 * 1024,
 		retentionDays: 7,

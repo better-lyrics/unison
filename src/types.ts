@@ -37,6 +37,8 @@ export interface Env {
 	BLYRICS_API_INVALIDATE?: { url: string; secret: string } | null
 	BLYRICS_API_KEY?: string | null
 	BINILINK_LOOKUP_ENABLED?: boolean
+	EDGE_SHARED_SECRET?: string | null
+	KEY_ORIGIN_SALT?: string | null
 }
 
 export interface RateLimiter {

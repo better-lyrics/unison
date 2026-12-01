@@ -135,5 +135,7 @@ export function createEnv(): Env {
 		BLYRICS_API_INVALIDATE: readBlyricsApiInvalidate(),
 		BLYRICS_API_KEY: process.env.BLYRICS_API_KEY?.trim() || null,
 		BINILINK_LOOKUP_ENABLED: readFlag("BINILINK_LOOKUP_ENABLED"),
+		EDGE_SHARED_SECRET: process.env.EDGE_SHARED_SECRET?.trim() || null,
+		KEY_ORIGIN_SALT: process.env.KEY_ORIGIN_SALT?.trim() || null,
 	}
 }

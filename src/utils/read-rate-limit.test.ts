@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { config } from "@/config"
-import { clientIp, readBucket } from "./read-rate-limit"
+import { clientIp, clientOrigin, readBucket } from "./read-rate-limit"
 
 describe("clientIp", () => {
 	it("prefers CF-Connecting-IP, which Cloudflare overwrites", () => {
@@ -45,6 +45,42 @@ describe("clientIp", () => {
 
 	it("returns 'unknown' for explicitly undefined values", () => {
 		expect(clientIp({ "x-forwarded-for": undefined, "x-real-ip": undefined })).toBe("unknown")
+	})
+})
+
+describe("clientOrigin", () => {
+	const secret = "edge-shared-secret-value"
+	const forwarded = {
+		"cf-connecting-ip": "9.9.9.9",
+		"x-forwarded-for": "8.8.8.8, 7.7.7.7",
+		"x-edge-client-ip": "203.0.113.7",
+		"x-edge-asn": "64500",
+	}
+
+	it("trusts the edge client IP and ASN only when the edge secret matches", () => {
+		expect(clientOrigin({ ...forwarded, "x-edge-secret": secret }, secret)).toEqual({
+			ip: "203.0.113.7",
+			asn: 64500,
+			edge: true,
+		})
+	})
+
+	it("falls back to the forwarded headers and marks the request when the edge secret is wrong or missing", () => {
+		for (const sent of ["edge-shared-secret-valuX", undefined]) {
+			expect(clientOrigin({ ...forwarded, "x-edge-secret": sent }, secret)).toEqual({
+				ip: "9.9.9.9",
+				asn: null,
+				edge: false,
+			})
+		}
+	})
+
+	it("ignores edge headers entirely while no secret is configured", () => {
+		expect(clientOrigin({ ...forwarded, "x-edge-secret": secret }, null)).toEqual({
+			ip: "9.9.9.9",
+			asn: null,
+			edge: null,
+		})
 	})
 })
 

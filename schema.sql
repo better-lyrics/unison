@@ -972,3 +972,12 @@ ALTER TABLE vote_strike_holds ADD COLUMN IF NOT EXISTS acted BOOLEAN NOT NULL DE
 ALTER TABLE vote_strike_holds ADD COLUMN IF NOT EXISTS released BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE vote_strike_holds ADD COLUMN IF NOT EXISTS acted_at INTEGER;
 ALTER TABLE vote_strike_holds ADD COLUMN IF NOT EXISTS released_at INTEGER;
+
+CREATE TABLE IF NOT EXISTS key_origins (
+    key_id TEXT PRIMARY KEY,
+    ip_hash TEXT,
+    asn INTEGER,
+    edge BOOLEAN,
+    seen_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER)
+);
+CREATE INDEX IF NOT EXISTS idx_key_origins_seen ON key_origins(seen_at);
