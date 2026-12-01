@@ -26,15 +26,12 @@ export async function resolveCaller(
 ): Promise<User> {
 	const origin = clientOrigin(headers, env.EDGE_SHARED_SECRET)
 	const user = await getOrCreateUser(env, keyId, origin)
-	if (
-		origin.flagged &&
-		user.banned_at === null &&
-		!READ_METHODS.has(request.method) &&
-		(await isActionable(env, user.id))
-	) {
-		await setBanned(env, keyId, true, { source: "edge" }).catch((err) =>
+	if (origin.flagged && user.banned_at === null && !READ_METHODS.has(request.method)) {
+		try {
+			if (await isActionable(env, user.id)) await setBanned(env, keyId, true, { source: "edge" })
+		} catch (err) {
 			log.error("auto action failed", { keyId, error: String(err) })
-		)
+		}
 	}
 	return user
 }

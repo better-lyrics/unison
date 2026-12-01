@@ -7,7 +7,7 @@ import { Elysia } from "elysia"
 const EDGE_SECRET_HEADER = "x-edge-secret"
 const EDGE_CLIENT_IP_HEADER = "x-edge-client-ip"
 const EDGE_ASN_HEADER = "x-edge-asn"
-const EDGE_VERDICT_HEADER = "x-edge-verdict"
+const EDGE_FLAG_HEADER = "x-edge-verdict"
 
 type RequestHeaders = Record<string, string | undefined>
 
@@ -49,7 +49,7 @@ export function clientOrigin(headers: RequestHeaders, edgeSecret?: string | null
 		ip: headers[EDGE_CLIENT_IP_HEADER]?.trim() || forwardedIp(headers),
 		asn: parseAsn(headers[EDGE_ASN_HEADER]),
 		edge: true,
-		flagged: headers[EDGE_VERDICT_HEADER]?.trim() === "1",
+		flagged: headers[EDGE_FLAG_HEADER]?.trim() === "1",
 	}
 }
 

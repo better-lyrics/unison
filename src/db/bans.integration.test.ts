@@ -969,7 +969,7 @@ describeIntegration("shadowban (integration)", () => {
 			expect(rows[0].n).toBe(0)
 		})
 
-		it("keeps a lyric hidden by a ban out of reach of council votes", async () => {
+		it("keeps a lyric from a banned key out of reach of council votes", async () => {
 			const member = await seedFreshKey("member-key", "token-m")
 			await db.pool.query("INSERT INTO committee_members (user_id, added_by) VALUES ($1, 'test')", [
 				member,
