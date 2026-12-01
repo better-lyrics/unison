@@ -118,28 +118,31 @@ function cohortSongs(keys: UploadCohortKey[]) {
 		if (key.ipHash) add(keysByIp, key.ipHash, key.userId)
 	}
 	const { minSharedKeys } = config.voteIntegrity.uploadCohort
-	const sharedUploads = (key: UploadCohortKey) =>
-		key.uploads.filter((u) => (keysBySong.get(songOf(u))?.size ?? 0) >= minSharedKeys).length
-	const sharesIp = (key: UploadCohortKey) =>
-		key.ipHash !== null && (keysByIp.get(key.ipHash)?.size ?? 0) >= minSharedKeys
-	return { keysBySong, keysByIp, sharedUploads, sharesIp }
+	const songsOfKey = (key: UploadCohortKey) => new Set(key.uploads.map(songOf))
+	const sharedSongs = (key: UploadCohortKey) =>
+		[...songsOfKey(key)].filter((song) => (keysBySong.get(song)?.size ?? 0) >= minSharedKeys).length
+	const othersOnIp = (key: UploadCohortKey) =>
+		key.ipHash === null ? 0 : (keysByIp.get(key.ipHash)?.size ?? 1) - 1
+	return { keysBySong, keysByIp, songsOfKey, sharedSongs, othersOnIp }
 }
 
 function banEligible(cluster: UploadCohortKey[]): Set<number> {
-	const { banMinUploads, banSongShare } = config.voteIntegrity.uploadCohort
+	const { banMinSharedSongs, banSongShare, minSharedKeys } = config.voteIntegrity.uploadCohort
 	const songs = cohortSongs(cluster)
 	const eligible = new Set<number>()
 	for (const key of cluster) {
-		const shared = songs.sharedUploads(key)
-		const flooding = shared >= Math.max(banMinUploads, banSongShare * key.uploads.length)
-		if (flooding || (shared > 0 && songs.sharesIp(key))) eligible.add(key.userId)
+		const shared = songs.sharedSongs(key)
+		if (shared < banMinSharedSongs) continue
+		const flooding = shared >= banSongShare * songs.songsOfKey(key).size
+		if (flooding || songs.othersOnIp(key) >= minSharedKeys) eligible.add(key.userId)
 	}
 	return eligible
 }
 
-const anyLinked = (cluster: UploadCohortKey[]) => {
+function linkedKeys<K extends UploadCohortKey>(cluster: K[]): K[] {
+	const { minSharedKeys } = config.voteIntegrity.uploadCohort
 	const songs = cohortSongs(cluster)
-	return cluster.some((k) => songs.sharedUploads(k) > 0 || songs.sharesIp(k))
+	return cluster.filter((k) => songs.sharedSongs(k) > 0 || songs.othersOnIp(k) >= minSharedKeys - 1)
 }
 
 export function uploadSpread(keys: UploadCohortKey[]): {
@@ -175,19 +178,15 @@ export function planUploadCohorts<K extends UploadCohortKey>(keys: K[]): UploadC
 		}
 	}
 	const rest = keys.filter((k) => !banned.has(k.userId))
-	const held = new Set<number>()
+	const burst = new Set(
+		creationClusters(rest, banClusterSec, unlinkedHoldMinKeys)
+			.flat()
+			.map((k) => k.userId)
+	)
 	for (const cluster of creationClusters(rest, clusterSec, minKeys)) {
-		if (anyLinked(cluster)) for (const k of cluster) held.add(k.userId)
-	}
-	for (const burst of creationClusters(rest, banClusterSec, unlinkedHoldMinKeys)) {
-		for (const k of burst) held.add(k.userId)
-	}
-	for (const hold of creationClusters(
-		rest.filter((k) => held.has(k.userId)),
-		clusterSec,
-		minKeys
-	)) {
-		plans.push({ action: "hold", keys: hold })
+		const linked = new Set(linkedKeys(cluster).map((k) => k.userId))
+		const hold = cluster.filter((k) => burst.has(k.userId) || linked.has(k.userId))
+		if (hold.length > 0) plans.push({ action: "hold", keys: hold })
 	}
 	return plans
 }

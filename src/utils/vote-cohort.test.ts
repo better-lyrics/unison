@@ -40,13 +40,22 @@ describe("planUploadCohorts", () => {
 		expect(summary(keys)).toEqual([{ action: "ban", keys: 31 }])
 	})
 
-	it("holds keys that each upload one lyric to a shared song, and bans them from one address", () => {
+	it("holds keys that each upload one lyric to a shared song, even from one address", () => {
 		const keys = Array.from({ length: 10 }, (_, i) =>
 			uploader(i + 1, T0 + i * 5, [i < 4 ? 1 : i < 7 ? 2 : 3])
 		)
 		expect(summary(keys)).toEqual([{ action: "hold", keys: 10 }])
 		const sameAddress = keys.map((k) => ({ ...k, ipHash: "a1b2c3" }))
-		expect(summary(sameAddress)).toEqual([{ action: "ban", keys: 10 }])
+		expect(summary(sameAddress)).toEqual([{ action: "hold", keys: 10 }])
+	})
+
+	it("bans keys from one address that each upload two shared songs among unrelated ones", () => {
+		const keys = Array.from({ length: 10 }, (_, i) =>
+			uploader(i + 1, T0 + i * 5, [1, 2, 100 + i * 3, 101 + i * 3, 102 + i * 3], "a1b2c3")
+		)
+		expect(summary(keys)).toEqual([{ action: "ban", keys: 10 }])
+		const apart = keys.map((k) => ({ ...k, ipHash: null }))
+		expect(summary(apart)).toEqual([{ action: "hold", keys: 10 }])
 	})
 
 	it("holds a large burst of keys that each take a different song, even from one address", () => {
@@ -60,7 +69,9 @@ describe("planUploadCohorts", () => {
 		const apart = Array.from({ length: 6 }, (_, i) => uploader(i + 1, T0 + i * 60, [200 + i]))
 		expect(planUploadCohorts(apart)).toEqual([])
 		const sharing = apart.map((k, i) => (i < 3 ? uploader(k.userId, k.createdAt, [7]) : k))
-		expect(summary(sharing)).toEqual([{ action: "hold", keys: 6 }])
+		expect(planUploadCohorts(sharing).map((p) => [p.action, p.keys.map((k) => k.userId)])).toEqual([
+			["hold", [1, 2, 3]],
+		])
 	})
 
 	it("links uploads of the same song under different videos", () => {
@@ -121,6 +132,39 @@ describe("planUploadCohorts", () => {
 			)
 		)
 		keys.push(uploader(999, T0 + 45, [700], "cgnat-exit"))
+		const banned = planUploadCohorts(keys)
+			.filter((p) => p.action === "ban")
+			.flatMap((p) => p.keys.map((k) => k.userId))
+		expect(banned).toHaveLength(10)
+		expect(banned).not.toContain(999)
+	})
+
+	it("regression: a new user who uploads a song the cohort also hit twice is never banned", () => {
+		const keys = Array.from({ length: 10 }, (_, i) =>
+			uploader(
+				i + 1,
+				T0 + i * 5,
+				Array.from({ length: 6 }, (_, j) => (i + j) % 8)
+			)
+		)
+		keys.push(uploader(999, T0 + 45, [3, 3]))
+		const banned = planUploadCohorts(keys)
+			.filter((p) => p.action === "ban")
+			.flatMap((p) => p.keys.map((k) => k.userId))
+		expect(banned).toHaveLength(10)
+		expect(banned).not.toContain(999)
+	})
+
+	it("regression: a new user behind the same address as two cohort keys is never banned", () => {
+		const keys = Array.from({ length: 10 }, (_, i) =>
+			uploader(
+				i + 1,
+				T0 + i * 5,
+				Array.from({ length: 6 }, (_, j) => (i + j) % 8),
+				i < 2 ? "cgnat-exit" : null
+			)
+		)
+		keys.push(uploader(999, T0 + 45, [3, 500, 501, 502, 503], "cgnat-exit"))
 		const banned = planUploadCohorts(keys)
 			.filter((p) => p.action === "ban")
 			.flatMap((p) => p.keys.map((k) => k.userId))

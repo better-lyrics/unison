@@ -292,7 +292,7 @@ export const config = {
 			minKeys: 5,
 			banClusterSec: 120,
 			banMinKeys: 8,
-			banMinUploads: 2,
+			banMinSharedSongs: 2,
 			banSongShare: 0.5,
 			minSharedKeys: 3,
 			unlinkedHoldMinKeys: 20,
