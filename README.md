@@ -92,6 +92,9 @@ Every lyric on Unison was submitted by someone in the community, for free. Seein
 | `POST` | `/lyrics/submit` | Submit lyrics | Yes |
 | `POST` / `DELETE` | `/lyrics/:id/vote` | Upvote, downvote or remove your vote | Yes |
 | `POST` | `/lyrics/:id/report` | Report a lyric | Yes |
+| `GET` | `/rankings?v=` | How the community ranks every lyric source for a video | No |
+| `POST` / `DELETE` | `/provider-entries/vote` | Upvote, downvote or remove your vote on another provider's lyrics | Yes |
+| `POST` | `/provider-entries/report` | Report another provider's lyrics for a video | Yes |
 
 Lookup examples:
 
@@ -213,6 +216,14 @@ Errors:
 - `404` when no lyric matches.
 - `503 LOOKUP_PENDING` with `Retry-After` while BiniLink matches a new id, or while BiniLink is down. Retry a few times, then give up. An `isrc`-only lookup never returns it.
 - `400 INVALID_ID` when every provider id is malformed and there is nothing else to look up. Next to a valid id, `isrc` or `song` + `artist`, a malformed id is ignored.
+
+### Ranking lyric sources
+
+Better Lyrics fingerprints the lyrics every provider returns (`blf1:` plus 64 hex characters) and lets people vote on them. Unison stores the fingerprint, the providers seen serving it and the votes, never the lyrics. Votes go through the same checks as lyric votes: the first-day hold for new keys, the daily downvote budget, downvotes that count only from voters with standing, and reputation weighting. A key that owns a live Unison lyric for the video gets no counted downvotes on that video's other sources. Provider votes don't earn standing, reputation or XP.
+
+`GET /rankings?v=<videoId>` returns the ranking for a video: a prior for every source key (today's default order), the entries people voted on with their `rank`, and the Unison primary. Send `x-key-id` to get your own `userVote` on each entry. `GET /lyrics?v=<id>&ranking=1` returns the same ranking next to the lyric, as `{ data, ranking }`, and is `200` even when Unison has no lyric (`data: null`). Add `explore=client` and Unison skips its own exploration, returning the challenger it would try as `challenger` instead.
+
+Votes and reports take `{ videoId, fingerprint, provider, syncType, lineCount }` plus `vote` (`1` or `-1`) or `reason` (`wrong_song`, `bad_sync` or `other`) and optional `details`. Three `wrong_song` reports from voters with standing hide the entry for that video. When provider voting is switched off, the routes return `403 provider_voting_disabled` and rankings carry `voting: false` and no entries.
 
 ### Search ranking
 
