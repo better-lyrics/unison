@@ -1,6 +1,7 @@
 import { config } from "@/config"
 import { AVATAR_COLUMNS, AVATAR_JOINS, type AvatarRow, avatarUrlForRow } from "@/db/avatar-join"
 import { getBadgeSummaries } from "@/db/badge-summary"
+import { cappedCredit, joinedAfterCredit, unconfirmedCredit } from "@/db/board-credit"
 import { getXpForUsers } from "@/db/contribution-events"
 import {
 	AUTO_HIDE_PREDICATE,
@@ -293,15 +294,22 @@ async function queryCuratorBoard(env: Env, limit: number): Promise<CuratorLeader
 		        (dl.key_id IS NOT NULL) AS discord_linked,
 		        COUNT(*) OVER () AS total_count
 		 FROM (
-		   SELECT submitter_id,
-		          SUM(${deboost(CREDITED_SCORE_EXPR, "")}) AS score,
-		          COUNT(*) AS submission_count,
-		          SUM(upvotes) AS total_upvotes
-		   FROM lyrics
-		   WHERE deleted_at IS NULL
-		     AND submitter_id IS NOT NULL
-		     AND NOT ${AUTO_HIDE_PREDICATE}
-		   GROUP BY submitter_id
+		   SELECT submitter_id, submission_count, total_upvotes,
+		          credit - unconfirmed AS confirmed_score,
+		          ${cappedCredit("credit - unconfirmed", "unconfirmed")} AS score
+		   FROM (
+		     SELECT submitter_id,
+		            SUM(c.credit) AS credit,
+		            SUM(${unconfirmedCredit("lyrics", "c.credit")}) AS unconfirmed,
+		            COUNT(*) AS submission_count,
+		            SUM(upvotes) AS total_upvotes
+		     FROM lyrics
+		     CROSS JOIN LATERAL (SELECT ${deboost(CREDITED_SCORE_EXPR, "")} AS credit) c
+		     WHERE deleted_at IS NULL
+		       AND submitter_id IS NOT NULL
+		       AND NOT ${AUTO_HIDE_PREDICATE}
+		     GROUP BY submitter_id
+		   ) credited
 		 ) agg
 		 JOIN users u ON u.id = agg.submitter_id
 		 LEFT JOIN (
@@ -314,7 +322,7 @@ async function queryCuratorBoard(env: Env, limit: number): Promise<CuratorLeader
 		   GROUP BY f.submitter_id
 		 ) ff ON ff.submitter_id = u.id
 		 ${AVATAR_JOINS}
-		 ORDER BY agg.score DESC, u.key_id ASC
+		 ORDER BY agg.score DESC, agg.confirmed_score DESC, ${joinedAfterCredit("u")} ASC, u.key_id ASC
 		 LIMIT ?`
 	)
 		.bind(limit)

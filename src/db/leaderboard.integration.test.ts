@@ -2,11 +2,12 @@ import { readFileSync } from "node:fs"
 import { COMMUNITY_KEY_ID, config } from "@/config"
 import { AVATAR_PRESETS } from "@/db/avatar-presets"
 import { D1Compat } from "@/infra/database"
-import { wipeCouncilTables } from "@/test/integration-harness"
+import { checkSoleConfirmers } from "@/jobs/board-credit"
+import { makeMemoryCache, wipeCouncilTables } from "@/test/integration-harness"
 import type { Env } from "@/types"
 import { levelForXp } from "@/utils/xp"
 import pg from "pg"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { getXpForUsers } from "./contribution-events"
 import { getCuratorLeaderboard, getCuratorRank } from "./leaderboard"
 
@@ -18,6 +19,8 @@ const describeIntegration = shouldRun ? describe : describe.skip
 const TOTAL = 61
 const SCAN = config.requests.leaderboard.rankScanLimit
 const thresholds = config.gamification.xp.levelThresholds
+const BEFORE_CREDIT = config.board.creditFrom - 86400
+const now = () => Math.floor(Date.now() / 1000)
 
 describeIntegration("curator leaderboard (integration)", () => {
 	const url = process.env.INTEGRATION_DATABASE_URL ?? process.env.DATABASE_URL
@@ -65,7 +68,28 @@ describeIntegration("curator leaderboard (integration)", () => {
 		await pool.query("DELETE FROM song_artwork")
 	}
 
-	async function insertLyric(
+	let listener: number
+	let userSeq = 0
+
+	async function seedUser(
+		opts: { keyId?: string; createdAt?: number; standing?: boolean } = {}
+	): Promise<{ id: number; keyId: string }> {
+		const keyId = opts.keyId ?? `listener-${++userSeq}`
+		const user = await one<{ id: number }>(
+			"INSERT INTO users (key_id, created_at, standing_at) VALUES ($1, $2, $3) RETURNING id",
+			[keyId, opts.createdAt ?? 1700000000, opts.standing ? 1700000000 : null]
+		)
+		return { id: user.id, keyId }
+	}
+
+	async function upvote(lyricId: number, userId: number, at: number): Promise<void> {
+		await pool.query(
+			"INSERT INTO votes (lyrics_id, user_id, vote, created_at, first_cast_at) VALUES ($1, $2, 1, $3, $3)",
+			[lyricId, userId, at]
+		)
+	}
+
+	async function insertBareLyric(
 		submitterId: number,
 		videoId: string,
 		effectiveScore: number,
@@ -77,6 +101,17 @@ describeIntegration("curator leaderboard (integration)", () => {
 			[videoId, submitterId, effectiveScore, upvotes]
 		)
 		return row.id
+	}
+
+	async function insertLyric(
+		submitterId: number,
+		videoId: string,
+		effectiveScore: number,
+		upvotes: number
+	): Promise<number> {
+		const id = await insertBareLyric(submitterId, videoId, effectiveScore, upvotes)
+		await upvote(id, listener, BEFORE_CREDIT)
+		return id
 	}
 
 	async function seedCurator(
@@ -119,7 +154,10 @@ describeIntegration("curator leaderboard (integration)", () => {
 		return curators
 	}
 
-	beforeEach(wipe)
+	beforeEach(async () => {
+		await wipe()
+		listener = (await seedUser()).id
+	})
 
 	it("attaches tier, level, xp and xpForNext to every curator row", async () => {
 		const curators = await seedPopulation()
@@ -337,6 +375,139 @@ describeIntegration("curator leaderboard (integration)", () => {
 			)
 			expect(byKey.get(artlessCurator.keyId)?.avatarUrl).toBeNull()
 			expect(rows).toHaveLength(new Set(rows.map((r) => r.keyId)).size)
+		})
+	})
+
+	describe("credit", () => {
+		let videoSeq = 0
+		const video = () => `crd${String(++videoSeq).padStart(8, "0")}`
+
+		async function unconfirmed(submitterId: number, score: number): Promise<number> {
+			const id = await insertBareLyric(submitterId, video(), score, 1)
+			await upvote(id, listener, now())
+			return id
+		}
+
+		async function sealed(submitterId: number, score: number): Promise<number> {
+			const id = await unconfirmed(submitterId, score)
+			await pool.query("UPDATE lyrics SET committee_approved_at = $1 WHERE id = $2", [now(), id])
+			return id
+		}
+
+		async function confirmedByStanding(submitterId: number, score: number): Promise<number> {
+			const id = await insertBareLyric(submitterId, video(), score, 1)
+			const standing = await seedUser({ standing: true })
+			await upvote(id, standing.id, now())
+			await pool.query("UPDATE lyrics SET standing_up = 1 WHERE id = $1", [id])
+			return id
+		}
+
+		async function scoreOf(keyId: string): Promise<number | undefined> {
+			return (await getCuratorLeaderboard(env, SCAN)).find((r) => r.keyId === keyId)?.score
+		}
+
+		it("caps a curator's unconfirmed positive credit", async () => {
+			const curator = await seedUser({ keyId: "c".repeat(64) })
+			for (let i = 0; i < 3; i++) await unconfirmed(curator.id, 0.8)
+
+			expect(await scoreOf(curator.keyId)).toBeCloseTo(config.board.unprovenCap)
+		})
+
+		it("gives full credit to sealed, standing-confirmed and earlier-confirmed lyrics", async () => {
+			const curator = await seedUser({ keyId: "c".repeat(64) })
+			await sealed(curator.id, 0.9)
+			await confirmedByStanding(curator.id, 0.9)
+			await insertLyric(curator.id, video(), 0.9, 1)
+			await unconfirmed(curator.id, 0.9)
+			await unconfirmed(curator.id, 0.9)
+
+			expect(await scoreOf(curator.keyId)).toBeCloseTo(2.7 + config.board.unprovenCap)
+		})
+
+		it("never caps negative credit", async () => {
+			const curator = await seedUser({ keyId: "c".repeat(64) })
+			await insertBareLyric(curator.id, video(), -0.9, 0)
+			await insertBareLyric(curator.id, video(), -0.9, 0)
+			await unconfirmed(curator.id, 0.5)
+
+			expect(await scoreOf(curator.keyId)).toBeCloseTo(-1.3)
+		})
+
+		it("breaks score ties by confirmed credit, then by earliest account after launch", async () => {
+			const launch = config.board.creditFrom
+			const from = now() - 10 * 86400
+			Object.assign(config.board, { creditFrom: from })
+			try {
+				const confirmed = await seedUser({ keyId: "b".repeat(64) })
+				const confirmedLyric = await insertBareLyric(confirmed.id, video(), 1, 1)
+				await upvote(confirmedLyric, listener, from - 86400)
+				const capped = await seedUser({ keyId: "a".repeat(64) })
+				await unconfirmed(capped.id, 0.75)
+				await unconfirmed(capped.id, 0.75)
+
+				const older = await seedUser({ keyId: "f".repeat(64) })
+				const firstNew = await seedUser({ keyId: "e".repeat(64), createdAt: from + 10 })
+				const secondNew = await seedUser({ keyId: "d".repeat(64), createdAt: from + 20 })
+				for (const curator of [older, firstNew, secondNew]) await sealed(curator.id, 0.5)
+
+				const board = await getCuratorLeaderboard(env, SCAN)
+				expect(board.map((r) => r.keyId)).toEqual(
+					[confirmed, capped, older, firstNew, secondNew].map((c) => c.keyId)
+				)
+			} finally {
+				Object.assign(config.board, { creditFrom: launch })
+			}
+		})
+
+		it("keeps every curator's credit at launch when each lyric was upvoted earlier", async () => {
+			const curators = await seedPopulation()
+			for (const curator of curators.slice(0, 3)) {
+				const extra = await insertLyric(curator.id, video(), 0.5, 2)
+				await upvote(extra, (await seedUser()).id, now())
+			}
+
+			const real = (await getCuratorLeaderboard(env, SCAN)).filter((r) => !r.community)
+			expect(real.map((r) => r.keyId)).toEqual(curators.map((c) => c.keyId))
+			expect(real.map((r) => r.score)).toEqual(
+				curators.map((_, i) => (TOTAL - i) * 100 + (i < 3 ? 0.5 : 0))
+			)
+		})
+	})
+
+	describe("sole confirmer notice", () => {
+		const fetchSpy = vi.fn()
+
+		beforeEach(() => {
+			vi.stubEnv("NTFY_TOPIC_URL", "https://ntfy.sh/x")
+			fetchSpy.mockReset().mockResolvedValue(new Response("ok", { status: 200 }))
+			vi.stubGlobal("fetch", fetchSpy)
+		})
+
+		afterEach(() => {
+			vi.unstubAllGlobals()
+			vi.unstubAllEnvs()
+		})
+
+		it("sends one notice for a standing key that alone confirms many curators", async () => {
+			const confirmer = await seedUser({ keyId: "9".repeat(64), standing: true })
+			for (let i = 0; i < config.board.soleProofAlert; i++) {
+				const curator = await seedUser()
+				const id = await insertBareLyric(curator.id, `sole${String(i).padStart(7, "0")}`, 0.6, 1)
+				await upvote(id, confirmer.id, now())
+				await pool.query("UPDATE lyrics SET standing_up = 1 WHERE id = $1", [id])
+			}
+			const cached = { ...env, CACHE: makeMemoryCache() } as unknown as Env
+
+			const first = await checkSoleConfirmers(cached)
+			const second = await checkSoleConfirmers(cached)
+
+			expect(first.keys).toEqual([
+				{ keyId: confirmer.keyId, curators: config.board.soleProofAlert },
+			])
+			expect(first.notified).toBe(true)
+			expect(second.notified).toBe(false)
+			expect(fetchSpy).toHaveBeenCalledTimes(1)
+			expect(String(fetchSpy.mock.calls[0][1].body)).toContain(confirmer.keyId.slice(0, 12))
 		})
 	})
 

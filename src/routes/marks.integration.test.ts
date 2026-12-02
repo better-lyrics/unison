@@ -89,8 +89,12 @@ describeIntegration("seal marks (integration)", () => {
 	): Promise<number> {
 		const row = await one<{ id: number }>(
 			`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics, format, sync_type, submitter_id, effective_score, upvotes, downvotes, vote_count)
-			 VALUES ($1, 'Song', 'Artist', 180, 'song', 'artist', 'gz', 'lrc', 'linesync', $2, $3, 0, 0, 0) RETURNING id`,
+			 VALUES ($1, 'Song', 'Artist', 180, 'song', 'artist', 'gz', 'lrc', 'linesync', $2, $3, 1, 0, 1) RETURNING id`,
 			[videoId, submitterId, effectiveScore]
+		)
+		await pool.query(
+			"INSERT INTO votes (lyrics_id, user_id, vote, created_at, first_cast_at) VALUES ($1, $2, 1, $3, $3)",
+			[row.id, listener, config.board.creditFrom - 86400]
 		)
 		return row.id
 	}
@@ -102,7 +106,12 @@ describeIntegration("seal marks (integration)", () => {
 		)
 	}
 
-	beforeEach(wipe)
+	let listener: number
+
+	beforeEach(async () => {
+		await wipe()
+		listener = await insertUser(kid(9999), null)
+	})
 
 	it("builds a single seal mark for an approved lyric and none for an unapproved one", async () => {
 		const boosterKeyId = kid(1000)

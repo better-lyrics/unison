@@ -847,6 +847,8 @@ ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_down INTEGER NOT NULL DEFAU
 
 ALTER TABLE votes ADD COLUMN IF NOT EXISTS counts_at INTEGER;
 CREATE INDEX IF NOT EXISTS idx_votes_counts_at ON votes(counts_at) WHERE counts_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_votes_upvote_cast ON votes(created_at, lyrics_id, user_id) INCLUDE (counts_at)
+    WHERE vote = 1 AND is_self_vote = 0;
 
 CREATE TABLE IF NOT EXISTS vote_budget_ledger (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

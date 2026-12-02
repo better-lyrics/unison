@@ -118,8 +118,13 @@ describeIntegration("repeat strike ranking multiplier (integration)", () => {
 	it("lowers the struck submitter's leaderboard score", async () => {
 		const keyId = `mult-${++seq}`
 		const submitter = await seedUser(db, keyId)
-		await lyric(submitter, { score: 1 })
-		await lyric(submitter, { score: 1 })
+		const listener = await user()
+		for (const id of [await lyric(submitter, { score: 1 }), await lyric(submitter, { score: 1 })]) {
+			await db.pool.query(
+				"INSERT INTO votes (lyrics_id, user_id, vote, created_at, first_cast_at) VALUES ($1, $2, 1, $3, $3)",
+				[id, listener, config.board.creditFrom - DAY]
+			)
+		}
 		await strike(submitter)
 
 		const row = (await getCuratorLeaderboard(db.env, 10)).find((r) => r.keyId === keyId)

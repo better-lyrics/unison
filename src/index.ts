@@ -24,6 +24,7 @@ import { backfillTextSearch } from "@/jobs/backfill-text-search"
 import { backfillVideoIds } from "@/jobs/backfill-video-ids"
 import { backfillVideoLinks } from "@/jobs/backfill-video-links"
 import { backfillXp } from "@/jobs/backfill-xp"
+import { checkSoleConfirmers } from "@/jobs/board-credit"
 import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
 import { runDumpJob } from "@/jobs/dump"
 import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
@@ -217,6 +218,22 @@ const app = new Elysia({ adapter: node() })
 					cronLog.info("notification prune complete", { pruned })
 				} catch (err) {
 					cronLog.error("notification prune failed", { error: (err as Error).message })
+				}
+			},
+		})
+	)
+	.use(
+		cron({
+			name: "board-credit-check",
+			pattern: "10 4 * * *",
+			timezone: "UTC",
+			async run() {
+				try {
+					const { keys, notified } = await checkSoleConfirmers(env)
+					if (keys.length > 0)
+						cronLog.info("board credit check complete", { keys: keys.length, notified })
+				} catch (err) {
+					cronLog.error("board credit check failed", { error: (err as Error).message })
 				}
 			},
 		})
