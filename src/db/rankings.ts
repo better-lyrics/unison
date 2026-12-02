@@ -17,6 +17,8 @@ export interface RankingEntry {
 	voteScore: number
 	effectiveScore: number
 	voteCount: number
+	/** Kish effective sample size of the counted votes, (Σw)² / Σw²; the vote term's n. */
+	effectiveVotes: number
 	/** The scored counts behind effectiveScore. */
 	upvotes: number
 	downvotes: number
@@ -33,6 +35,7 @@ export interface RankingUnison {
 	voteScore: number
 	effectiveScore: number
 	voteCount: number
+	effectiveVotes: number
 	upvotes: number
 	downvotes: number
 	confidence: Confidence
@@ -60,6 +63,7 @@ interface EntryRow {
 	line_count: number
 	effective_score: number
 	vote_count: number
+	effective_votes: number
 	upvotes: number
 	downvotes: number
 	confidence: Confidence
@@ -68,13 +72,14 @@ interface EntryRow {
 }
 
 const ENTRY_COLUMNS = `e.id, e.fingerprint, e.providers, e.sync_type, e.line_count, e.effective_score,
-	e.vote_count, e.upvotes, e.downvotes, e.confidence, e.standing_up,
+	e.vote_count, e.effective_votes, e.upvotes, e.downvotes, e.confidence, e.standing_up,
 	(e.vote_hidden_since IS NOT NULL OR e.report_hidden_at IS NOT NULL) AS hidden`
 
 function toEntry(row: EntryRow): RankingEntry {
 	const scored = {
 		effectiveScore: Number(row.effective_score),
 		voteCount: Number(row.vote_count),
+		effectiveVotes: Number(row.effective_votes),
 		upvotes: Number(row.upvotes),
 		downvotes: Number(row.downvotes),
 		standingUp: Number(row.standing_up),
@@ -98,6 +103,8 @@ export function unisonOf(primary: LyricsRow | null): RankingUnison | null {
 	const scored = {
 		effectiveScore: Number(primary.effective_score),
 		voteCount: Number(primary.vote_count),
+		// Lyrics not rescored or backfilled since the column was added fall back to their raw count.
+		effectiveVotes: Number(primary.effective_votes ?? primary.vote_count),
 		upvotes: Number(primary.upvotes ?? 0),
 		downvotes: Number(primary.downvotes ?? 0),
 		standingUp: Number(primary.standing_up ?? 0),

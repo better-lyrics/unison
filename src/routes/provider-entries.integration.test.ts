@@ -4,7 +4,9 @@ import { softDeleteLyrics, submitLyrics } from "@/db/lyrics"
 import { type RankingPayload, cacheSharedRanking } from "@/db/rankings"
 import { DIRTY_VIDEOS_KEY, rankingCacheKey, rankingVersionKey } from "@/db/serve-cache"
 import { castVote } from "@/db/votes"
+import { backfillEffectiveVotes } from "@/jobs/backfill-effective-votes"
 import { flushDirtyVideos } from "@/jobs/refresh-flusher"
+import { recalculateScore } from "@/jobs/score-updater"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { lyricsRoutes } from "@/routes/lyrics"
 import { providerEntryRoutes, rankingRoutes } from "@/routes/provider-entries"
@@ -17,7 +19,7 @@ import {
 	wipeRevisionData,
 } from "@/test/integration-harness"
 import type { LyricsSubmission } from "@/types"
-import { priorOf } from "@/utils/provider-ranking"
+import { priorOf, voteScore } from "@/utils/provider-ranking"
 import { Elysia } from "elysia"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -136,7 +138,7 @@ describeIntegration("provider entry routes (integration)", () => {
 		vi.unstubAllGlobals()
 	})
 
-	it("counts an upvote, ranks the entry above its prior and queues the video for a refresh", async () => {
+	it("counts an upvote, ranks the entry by the vote term and queues the video for a refresh", async () => {
 		const alice = await voter()
 		const res = await vote(alice.token, 1, 1)
 		expect(res).toEqual({
@@ -162,7 +164,7 @@ describeIntegration("provider entry routes (integration)", () => {
 			hidden: false,
 			userVote: 1,
 		})
-		expect(e.rank).toBeCloseTo(priorOf("spicy-richsynced") + Math.log(3), 10)
+		expect(e.rank).toBeCloseTo(priorOf("spicy-richsynced") + voteScore(1, 1), 10)
 		expect((await rankings(VIDEO)).body.entries[0]).not.toHaveProperty("userVote")
 	})
 
@@ -203,7 +205,7 @@ describeIntegration("provider entry routes (integration)", () => {
 		expect((await vote(counted.token, 20, 1, "bLyrics-richsynced")).status).toBe(409)
 		expect(await entryRow(20)).toMatchObject({ providers: ["spicy-richsynced"] })
 		expect((await rankings()).body.entries[0].rank).toBeCloseTo(
-			priorOf("spicy-richsynced") + Math.log(3),
+			priorOf("spicy-richsynced") + voteScore(1, 1),
 			10
 		)
 	})
@@ -242,7 +244,29 @@ describeIntegration("provider entry routes (integration)", () => {
 		await vote(b.token, 5, 1, "bLyrics-synced")
 		const e = (await rankings()).body.entries[0]
 		expect(e.providers).toEqual(["bLyrics-synced", "lrclib-synced"])
-		expect(e.rank).toBeCloseTo(priorOf("bLyrics-synced") + Math.log(4), 10)
+		expect(e.rank).toBeCloseTo(priorOf("bLyrics-synced") + voteScore(1, 2), 10)
+	})
+
+	it("stores the effective vote count on a lyric and backfills the same value", async () => {
+		const submitter = await voter()
+		const lyric = await submitLyrics(db.env, LANTERNS, submitter.id)
+		if (!lyric.created) throw new Error("fixture lyric was not created")
+		const heavy = await voter()
+		await db.pool.query("UPDATE users SET reputation = 3 WHERE id = $1", [heavy.id])
+		for (const id of [heavy.id, (await voter()).id, (await voter()).id])
+			await castVote(db.env, lyric.id, id, 1)
+		await recalculateScore(db.env, lyric.id, { waitForLock: true })
+		const stored = async () =>
+			(await db.pool.query("SELECT effective_votes FROM lyrics WHERE id = $1", [lyric.id])).rows[0]
+				.effective_votes
+		const scored = Number(await stored())
+		// Weights 3, 1, 1: (Σw)² / Σw² = 25 / 11.
+		expect(scored).toBeCloseTo(25 / 11, 10)
+
+		await db.pool.query("UPDATE lyrics SET effective_votes = NULL WHERE id = $1", [lyric.id])
+		expect((await backfillEffectiveVotes(db.env)).updated).toBeGreaterThanOrEqual(1)
+		expect(Number(await stored())).toBeCloseTo(scored, 10)
+		expect((await backfillEffectiveVotes(db.env)).updated).toBe(0)
 	})
 
 	it("voids the downvotes of a key that owns a live Unison lyric for the video until it is deleted", async () => {
@@ -375,7 +399,7 @@ describeIntegration("provider entry routes (integration)", () => {
 
 		const { status, body } = await rankings(VIDEO, a.keyId)
 		expect(status).toBe(200)
-		expect(body).toMatchObject({ voting: false, entries: [], priorsVersion: 1, w: 1 })
+		expect(body).toMatchObject({ voting: false, entries: [], priorsVersion: 1, w: 2 })
 		expect(Object.keys(body.priors)).toHaveLength(16)
 	})
 

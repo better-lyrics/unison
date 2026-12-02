@@ -89,14 +89,49 @@ export function priorOf(provider: string): number {
 	return table[provider] ?? 0
 }
 
-export function voteScore(effectiveScore: number, voteCount: number): number {
-	if (voteCount <= 0) return 0
-	return config.providerRanking.w * effectiveScore * Math.log(voteCount + 2)
+/** z for the vote term's score bounds: about 95% two-sided. */
+const SCORE_BOUND_Z = 1.96
+
+/**
+ * Wilson score bounds on an effective score in [-1, 1], from the share of upvotes it implies over
+ * `votes` (effective) votes. Without votes nothing is known, so the bounds are the whole range.
+ */
+export function scoreBounds(
+	effectiveScore: number,
+	votes: number
+): { lower: number; upper: number } {
+	const n = Number.isFinite(votes) ? Math.max(0, votes) : 0
+	if (n === 0) return { lower: -1, upper: 1 }
+	const score = Number.isFinite(effectiveScore) ? Math.max(-1, Math.min(1, effectiveScore)) : 0
+	const p = (score + 1) / 2
+	const z2 = SCORE_BOUND_Z * SCORE_BOUND_Z
+	const centre = p + z2 / (2 * n)
+	const margin = SCORE_BOUND_Z * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n))
+	const denominator = 1 + z2 / n
+	return {
+		lower: (2 * (centre - margin)) / denominator - 1,
+		upper: (2 * (centre + margin)) / denominator - 1,
+	}
+}
+
+/**
+ * How far votes move a candidate from its prior: w · (max(0, lower) + min(0, upper)) on the 95% Wilson
+ * bounds. Votes count only once they are clearly positive (the lower bound is above 0) or clearly
+ * negative (the upper bound is below 0), and never by more than w either way, so a source shown for
+ * longer does not outrank a better one just by collecting more votes. 0 without votes, so an unvoted
+ * song ranks by its priors alone.
+ */
+export function voteScore(effectiveScore: number, effectiveVotes: number): number {
+	if (!(effectiveVotes > 0)) return 0
+	const { lower, upper } = scoreBounds(effectiveScore, effectiveVotes)
+	return config.providerRanking.w * (Math.max(0, lower) + Math.min(0, upper))
 }
 
 export interface ScoredCandidate {
 	effectiveScore: number
 	voteCount: number
+	/** Kish effective sample size of the counted votes, which the vote term uses. */
+	effectiveVotes: number
 	upvotes: number
 	downvotes: number
 	standingUp: number
@@ -107,15 +142,17 @@ export function scoreParts(c: ScoredCandidate): {
 	voteScore: number
 	effectiveScore: number
 	voteCount: number
+	effectiveVotes: number
 	upvotes: number
 	downvotes: number
 	confidence: Confidence
 	proven: boolean
 } {
 	return {
-		voteScore: voteScore(c.effectiveScore, c.voteCount),
+		voteScore: voteScore(c.effectiveScore, c.effectiveVotes),
 		effectiveScore: c.effectiveScore,
 		voteCount: c.voteCount,
+		effectiveVotes: c.effectiveVotes,
 		upvotes: c.upvotes,
 		downvotes: c.downvotes,
 		confidence: c.confidence,
@@ -125,10 +162,10 @@ export function scoreParts(c: ScoredCandidate): {
 
 export function entryRank(providers: readonly string[], c: ScoredCandidate): number {
 	const prior = providers.length > 0 ? Math.max(...providers.map(priorOf)) : 0
-	return prior + voteScore(c.effectiveScore, c.voteCount)
+	return prior + voteScore(c.effectiveScore, c.effectiveVotes)
 }
 
 export function unisonRank(sync: SyncKind, sealed: boolean, c: ScoredCandidate): number {
 	const sealBonus = sealed ? config.gamification.boost.rankingBonus : 0
-	return priorOf(unisonSourceKey(sync)) + sealBonus + voteScore(c.effectiveScore, c.voteCount)
+	return priorOf(unisonSourceKey(sync)) + sealBonus + voteScore(c.effectiveScore, c.effectiveVotes)
 }
