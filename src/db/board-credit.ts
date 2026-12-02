@@ -1,10 +1,12 @@
 import { COMMUNITY_KEY_ID, config } from "@/config"
 import {
+	AUTO_HIDE_PREDICATE_JOINED,
 	COUNTED_VOTER_PREDICATE,
 	COUNTED_VOTE_PREDICATE,
 	NOW_EPOCH,
 	VOTE_COUNTS_NOW,
 	councilMember,
+	hasStanding,
 } from "@/db/predicates"
 import type { Env } from "@/types"
 
@@ -42,9 +44,10 @@ export async function findSoleConfirmers(env: Env): Promise<SoleConfirmer[]> {
 		JOIN votes v ON v.lyrics_id = l.id AND v.vote = 1 AND v.is_self_vote = 0
 		JOIN users u ON u.id = v.user_id
 		WHERE l.deleted_at IS NULL AND l.submitter_id IS NOT NULL
-			AND l.committee_approved_at IS NULL AND l.standing_up = 1
+			AND l.committee_approved_at IS NULL AND l.standing_up = 1 AND l.effective_score > 0
+			AND NOT ${AUTO_HIDE_PREDICATE_JOINED}
 			AND v.created_at > ${NOW_EPOCH} - ?
-			AND u.standing_at IS NOT NULL AND u.key_id <> ? AND NOT ${councilMember("u.id")}
+			AND ${hasStanding("u")} AND u.key_id <> ? AND NOT ${councilMember("u.id")}
 			AND ${COUNTED_VOTE_PREDICATE}
 			AND NOT ${upvotedBeforeCredit("l")}
 		GROUP BY u.key_id

@@ -19,7 +19,9 @@ const describeIntegration = shouldRun ? describe : describe.skip
 const TOTAL = 61
 const SCAN = config.requests.leaderboard.rankScanLimit
 const thresholds = config.gamification.xp.levelThresholds
-const BEFORE_CREDIT = config.board.creditFrom - 86400
+const DEFAULT_CREDIT_FROM = config.board.creditFrom
+const CREDIT_FROM = Math.floor(Date.now() / 1000) - 3600
+const BEFORE_CREDIT = CREDIT_FROM - 86400
 const now = () => Math.floor(Date.now() / 1000)
 
 describeIntegration("curator leaderboard (integration)", () => {
@@ -31,6 +33,7 @@ describeIntegration("curator leaderboard (integration)", () => {
 		(await pool.query(sql, params)).rows[0] as T
 
 	beforeAll(async () => {
+		Object.assign(config.board, { creditFrom: CREDIT_FROM })
 		if (!url) throw new Error("INTEGRATION_DATABASE_URL or DATABASE_URL is required")
 		pool = new Pool({ connectionString: url })
 		const schema = readFileSync(new URL("../../schema.sql", import.meta.url), "utf-8")
@@ -46,6 +49,7 @@ describeIntegration("curator leaderboard (integration)", () => {
 	})
 
 	afterAll(async () => {
+		Object.assign(config.board, { creditFrom: DEFAULT_CREDIT_FROM })
 		await pool.end()
 	})
 

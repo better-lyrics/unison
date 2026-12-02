@@ -196,7 +196,7 @@ const defaults = {
 	},
 
 	board: {
-		creditFrom: 1796194800,
+		creditFrom: 1796256000,
 		unprovenCap: 1,
 		soleProofAlert: 20,
 		soleProofWindowSec: 30 * 86400,
