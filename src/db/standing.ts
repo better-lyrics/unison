@@ -139,6 +139,11 @@ export async function refreshStanding(env: Env): Promise<StandingRefresh> {
 	const { holders, exempt, budget } = await newStandingBudget(env)
 	const open = await grantUntilStable(env, [], () => true)
 	const kept = new Set([...open.granted].filter((id) => holders.has(id) || exempt.has(id)))
+	const unpaced = open.granted.size - kept.size
+	if (unpaced <= budget) {
+		const flipped = await writeStanding(env, [...open.granted])
+		return { flipped, passes: open.passes, added: unpaced, deferred: 0, left: budget - unpaced }
+	}
 	const deferred = new Set<number>()
 	let added = 0
 	const paced = await grantUntilStable(env, [], (id) => {
@@ -183,12 +188,14 @@ function writeStanding(env: Env, granted: number[]): Promise<number[]> {
 			.prepare(
 				`SELECT u.id FROM users u
 				WHERE ${probationEndsAt("u")} <= ${NOW_EPOCH}
+					AND ${probationEndsAt("u")} > ${NOW_EPOCH} - ?
 					AND EXISTS (
 						SELECT 1 FROM votes v JOIN lyrics l ON l.id = v.lyrics_id
 						WHERE v.user_id = u.id AND l.deleted_at IS NULL
-							AND COALESCE(l.score_updated_at, 0) <= ${probationEndsAt("u")}
+							AND COALESCE(l.score_updated_at, 0) < ${probationEndsAt("u")}
 					)`
 			)
+			.bind(config.standing.settledLookbackSec)
 			.all<{ id: number }>()
 		const stale = [...new Set([...ids, ...settled.results.map((r) => Number(r.id))])]
 		if (stale.length > 0) await markVotedLyricsStale(tx, stale)
