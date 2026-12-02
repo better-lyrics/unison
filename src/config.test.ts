@@ -111,4 +111,16 @@ describe("VOTE_INTEGRITY_OVERRIDES", () => {
 		expect(loaded.voteIntegrity.cohort.windowSec).toBe(config.voteIntegrity.cohort.windowSec)
 		expect(loaded.voteIntegrity.clique).toEqual(config.voteIntegrity.clique)
 	})
+
+	it("takes fractional provider priors and w but keeps priorsVersion whole", async () => {
+		const loaded = await boot(
+			'{"providerRanking":{"w":0.8,"priors":{"bLyrics-richsynced":0.95,"lrclib-plain":0.1}}}'
+		)
+		expect(loaded.providerRanking.w).toBe(0.8)
+		expect(loaded.providerRanking.priors["bLyrics-richsynced"]).toBe(0.95)
+		expect(loaded.providerRanking.priors["unison-plain"]).toBe(1 / 15)
+		await expect(boot('{"providerRanking":{"priorsVersion":1.5}}')).rejects.toThrow(
+			"VOTE_INTEGRITY_OVERRIDES"
+		)
+	})
 })
