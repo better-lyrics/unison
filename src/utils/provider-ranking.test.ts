@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest"
 import {
 	SOURCE_KEYS,
+	SYNC_KINDS,
 	entryRank,
 	isFingerprint,
 	priorOf,
+	providerServesSync,
 	scoreParts,
 	unisonRank,
 	voteScore,
@@ -53,5 +55,22 @@ describe("provider ranking", () => {
 		expect(isFingerprint(`blf1:${"A".repeat(64)}`)).toBe(false)
 		expect(isFingerprint(`blf2:${"a".repeat(64)}`)).toBe(false)
 		expect(isFingerprint(`blf1:${"a".repeat(63)}`)).toBe(false)
+	})
+
+	it("accepts a provider only with a sync type its key can serve", () => {
+		expect(providerServesSync("bLyrics-richsynced", "syllable")).toBe(true)
+		expect(providerServesSync("spicy-richsynced", "word")).toBe(true)
+		expect(providerServesSync("unison-wordsynced", "syllable")).toBe(false)
+		expect(providerServesSync("yt-captions", "line")).toBe(true)
+		expect(providerServesSync("lrclib-synced", "syllable")).toBe(false)
+		expect(providerServesSync("yt-lyrics", "unsynced")).toBe(true)
+		expect(providerServesSync("lrclib-plain", "line")).toBe(false)
+		expect(providerServesSync("made-up-richsynced", "syllable")).toBe(false)
+	})
+
+	it("knows the sync types of every source key", () => {
+		for (const key of SOURCE_KEYS) {
+			expect(SYNC_KINDS.some((sync) => providerServesSync(key, sync))).toBe(true)
+		}
 	})
 })

@@ -53,6 +53,33 @@ const UNISON_KEY: Record<SyncKind, SourceKey> = {
 
 export const unisonSourceKey = (sync: SyncKind): SourceKey => UNISON_KEY[sync]
 
+const RICH: readonly SyncKind[] = ["syllable", "word"]
+const LINE: readonly SyncKind[] = ["line"]
+const PLAIN: readonly SyncKind[] = ["unsynced"]
+
+/** The sync types each source key can serve. A claim outside its key's types is not that provider. */
+const SOURCE_SYNC: Record<SourceKey, readonly SyncKind[]> = {
+	"bLyrics-richsynced": RICH,
+	"unison-richsynced": RICH,
+	"spicy-richsynced": RICH,
+	"binimum-richsynced": RICH,
+	"unison-wordsynced": ["word"],
+	"portato-richsynced": RICH,
+	"bLyrics-synced": LINE,
+	"unison-synced": LINE,
+	"spicy-synced": LINE,
+	"yt-captions": LINE,
+	"binimum-synced": LINE,
+	"lrclib-synced": LINE,
+	"legato-synced": LINE,
+	"yt-lyrics": PLAIN,
+	"unison-plain": PLAIN,
+	"lrclib-plain": PLAIN,
+}
+
+export const providerServesSync = (provider: string, sync: string): boolean =>
+	isSourceKey(provider) && (SOURCE_SYNC[provider] as readonly string[]).includes(sync)
+
 export function priors(): Record<string, number> {
 	return { ...config.providerRanking.priors }
 }

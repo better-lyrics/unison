@@ -40,7 +40,7 @@ function makeMapCache() {
 			store.set(k, v)
 			if (opts?.expirationTtl) ttls.set(k, opts.expirationTtl)
 		},
-		async incr() {
+		async bumpVersion() {
 			return 1
 		},
 		async sAdd() {},

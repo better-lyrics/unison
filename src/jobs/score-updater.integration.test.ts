@@ -83,7 +83,7 @@ describeIntegration("score-updater xp emission (integration)", () => {
 		await pool.query(schema)
 		env = {
 			DB: new D1Compat(pool),
-			CACHE: { delete: async () => {}, incr: async () => 1, sAdd: async () => {} },
+			CACHE: { delete: async () => {}, bumpVersion: async () => 1, sAdd: async () => {} },
 		} as unknown as Env
 	})
 

@@ -1055,6 +1055,8 @@ CREATE TABLE IF NOT EXISTS provider_votes (
     entry_id INTEGER NOT NULL REFERENCES provider_entries(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     vote SMALLINT NOT NULL CHECK (vote IN (-1, 1)),
+    -- The source key the voter saw serving the entry; it joins providers[] only while the vote counts.
+    provider TEXT NOT NULL,
     created_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
     first_cast_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
     counts_at INTEGER,

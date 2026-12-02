@@ -18,6 +18,7 @@ import {
 	NOW_EPOCH,
 	VOTE_HIDE_COUNT_RULE,
 	hasStanding,
+	ownsLiveLyricFor,
 	providerScoredVotePredicate,
 	scoredVotePredicate,
 	voteHideKeepRule,
@@ -30,6 +31,7 @@ import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infr
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
 import { notify } from "@/utils/ntfy"
+import { SOURCE_KEYS, providerServesSync } from "@/utils/provider-ranking"
 
 const log = new Logger("cron")
 
@@ -63,7 +65,7 @@ const SERVED_COLUMNS = {
 	lyrics:
 		"score, effective_score, vote_count, confidence, standing_up, (vote_hidden_since IS NULL) AS shown",
 	provider_entries:
-		"effective_score, vote_count, confidence, standing_up, (vote_hidden_since IS NULL) AS shown",
+		"effective_score, vote_count, upvotes, downvotes, confidence, standing_up, providers, (vote_hidden_since IS NULL) AS shown",
 } as const
 
 const servedSnapshot = async (
@@ -81,14 +83,14 @@ export async function recalculateScore(
 	env: Env,
 	lyricsId: number,
 	opts: { waitForLock?: boolean; marked?: string; invalidated?: Set<string> } = {}
-): Promise<void> {
+): Promise<boolean> {
 	if (opts.marked === undefined) {
 		const marked = await env.DB.prepare(
 			`UPDATE lyrics SET ${MARK_SCORE_STALE} WHERE id = ? AND deleted_at IS NULL RETURNING id`
 		)
 			.bind(lyricsId)
 			.first<{ id: number }>()
-		if (!marked) return
+		if (!marked) return false
 	}
 
 	let last: RecalcPass | null = null
@@ -110,7 +112,7 @@ export async function recalculateScore(
 			.first<{ stale: boolean }>()
 		if (!stale?.stale) break
 	}
-	if (!last) return
+	if (!last) return false
 
 	// Outside the pass: the case lock is taken before the lyric row everywhere else.
 	await syncVoteCase(env, lyricsId)
@@ -124,6 +126,7 @@ export async function recalculateScore(
 		effective_score: last.update.effective_score,
 		changed,
 	})
+	return changed
 }
 
 async function waitForScoreGen(env: Env, lyricsId: number, gen: string): Promise<void> {
@@ -595,24 +598,26 @@ async function providerRecalcPass(
 	}
 
 	const row = await env.DB.prepare(
-		"SELECT score_gen::text AS gen, video_id FROM provider_entries WHERE id = ?"
+		"SELECT score_gen::text AS gen, video_id, sync_type FROM provider_entries WHERE id = ?"
 	)
 		.bind(entryId)
-		.first<{ gen: string; video_id: string }>()
+		.first<{ gen: string; video_id: string; sync_type: string }>()
 	if (!row) return null
 	const before = await servedSnapshot(env, "provider_entries", entryId)
 
 	const votes = await env.DB.prepare(
-		`SELECT v.vote, u.reputation, u.avg_vote, 0 AS is_self_vote, ${hasStanding("u")} AS standing
+		`SELECT v.vote, v.provider, u.reputation, u.avg_vote, 0 AS is_self_vote,
+			${hasStanding("u")} AS standing
 		FROM provider_votes v
 		JOIN users u ON u.id = v.user_id
 		JOIN provider_entries pe ON pe.id = v.entry_id
 		WHERE v.entry_id = ? AND ${providerScoredVotePredicate("pe.video_id")}`
 	)
 		.bind(entryId)
-		.all<VoteWithUser>()
+		.all<VoteWithUser & { provider: string }>()
 	const voteRows = votes.results || []
 	const update = calculateScore(entryId, voteRows)
+	const providers = countedProviders(voteRows, row.sync_type)
 	const upvotes = voteRows.filter((v) => v.vote === 1).length
 	const standing = voteRows.filter((v) => v.standing)
 	const standingUp = standing.filter((v) => v.vote === 1).length
@@ -620,8 +625,8 @@ async function providerRecalcPass(
 	await env.DB.prepare(
 		`UPDATE provider_entries SET
 			effective_score = ?, vote_count = ?, upvotes = ?, downvotes = ?, confidence = ?,
-			standing_up = ?, standing_down = ?, score_done_gen = ?::bigint,
-			score_updated_at = ${NOW_EPOCH}
+			standing_up = ?, standing_down = ?, providers = COALESCE(?::text[], providers),
+			score_done_gen = ?::bigint, score_updated_at = ${NOW_EPOCH}
 		WHERE id = ?`
 	)
 		.bind(
@@ -632,6 +637,7 @@ async function providerRecalcPass(
 			update.confidence,
 			standingUp,
 			standing.length - standingUp,
+			providers,
 			row.gen,
 			entryId
 		)
@@ -640,6 +646,22 @@ async function providerRecalcPass(
 
 	const changed = (await servedSnapshot(env, "provider_entries", entryId)) !== before
 	return { gen: row.gen, videoId: row.video_id, changed }
+}
+
+/**
+ * The providers an entry is listed under: the keys its counted voters saw serving it, when the key can
+ * serve the entry's sync type. Held, rival and banned votes add none, so no key can lift an entry's
+ * prior on its own say-so. Null keeps the current list when no vote counts.
+ */
+function countedProviders(
+	votes: readonly { provider: string }[],
+	syncType: string
+): string[] | null {
+	const claimed = new Set(
+		votes.map((v) => v.provider).filter((provider) => providerServesSync(provider, syncType))
+	)
+	if (claimed.size === 0) return null
+	return SOURCE_KEYS.filter((key) => claimed.has(key))
 }
 
 const providerVoteHideKeepRule = () => `COALESCE((
@@ -669,7 +691,8 @@ const qualifyingProviderReports = `(SELECT COUNT(*) FROM provider_reports r
 	JOIN users u ON u.id = r.user_id
 	WHERE r.entry_id = provider_entries.id
 		AND r.reason = ANY(?::text[])
-		AND ${hasStanding("u")} AND ${COUNTED_VOTER_PREDICATE})`
+		AND ${hasStanding("u")} AND ${COUNTED_VOTER_PREDICATE}
+		AND NOT ${ownsLiveLyricFor("r.user_id", "provider_entries.video_id")})`
 
 /**
  * Hides an entry for its video once enough reporters with standing agree, and lifts the hide when
@@ -735,6 +758,32 @@ export async function resyncProviderEntries(
 		}
 	}
 	return repaired
+}
+
+/**
+ * Rescores every entry these users voted on, at once: a ban, unban or strike changes whether and how
+ * much their votes count, which the drift check would only catch hours later.
+ */
+export async function recalculateProviderVotesOf(
+	env: Env,
+	userIds: readonly number[]
+): Promise<number> {
+	if (userIds.length === 0) return 0
+	const entries = await env.DB.prepare(
+		"SELECT DISTINCT entry_id FROM provider_votes WHERE user_id = ANY(?::int[]) ORDER BY entry_id"
+	)
+		.bind([...userIds])
+		.all<{ entry_id: number }>()
+	let recalculated = 0
+	for (const { entry_id } of entries.results ?? []) {
+		try {
+			await recalculateProviderEntry(env, Number(entry_id), { waitForLock: true })
+			recalculated++
+		} catch (err) {
+			log.error("provider entry recalculation failed", { entryId: entry_id, error: String(err) })
+		}
+	}
+	return recalculated
 }
 
 async function updateProviderScores(env: Env): Promise<void> {

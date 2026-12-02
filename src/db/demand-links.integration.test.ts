@@ -30,7 +30,7 @@ describeIntegration("demand routes through the video link junction (integration)
 				get: async () => null,
 				put: async () => {},
 				delete: async () => {},
-				incr: async () => 1,
+				bumpVersion: async () => 1,
 				sAdd: async () => {},
 			},
 		} as unknown as Env

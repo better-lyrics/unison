@@ -500,7 +500,7 @@ describeIntegration("shadowban (integration)", () => {
 			).rows[0].gen as string
 			const holder = await db.pool.connect()
 			let ban: Promise<boolean>
-			let staleRecalc: Promise<void>
+			let staleRecalc: Promise<boolean>
 			try {
 				await holder.query("BEGIN")
 				await holder.query("SELECT id FROM lyrics WHERE id = $1 FOR UPDATE", [lyric])
@@ -612,7 +612,7 @@ describeIntegration("shadowban (integration)", () => {
 				)
 			).rows[0].gen as string
 			const blocker = await db.pool.connect()
-			let pass: Promise<void>
+			let pass: Promise<boolean>
 			let ban: Promise<boolean>
 			try {
 				await blocker.query("BEGIN")

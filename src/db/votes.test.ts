@@ -6,7 +6,7 @@ import { castVote, removeVote } from "./votes"
 // Mock fire-and-forget side effects so they don't run in tests.
 vi.mock("@/jobs/score-updater", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/jobs/score-updater")>()),
-	recalculateScore: vi.fn(() => Promise.resolve()),
+	recalculateScore: vi.fn(() => Promise.resolve(true)),
 }))
 vi.mock("./users", () => ({
 	updateUserAvgVote: vi.fn(() => Promise.resolve()),
@@ -141,7 +141,8 @@ const VOTER = {
 // -- Tests -----------------------------------------------------------------
 
 describe("castVote", () => {
-	it("leaves the caches to the score recalc, which skips a vote that moved nothing served", async () => {
+	it("leaves the push to the score recalc when the vote moved something served", async () => {
+		vi.mocked(recalculateScore).mockResolvedValueOnce(true)
 		const cache = createMockCache()
 		const db = createMockDB([
 			{ submitter_id: 99, video_id: "vidABC" }, // SELECT submitter_id, video_id
@@ -158,6 +159,27 @@ describe("castVote", () => {
 		expect(result.success).toBe(true)
 		expect(recalculateScore).toHaveBeenCalledWith(env, 1, { marked: "1" })
 		expect(cache.deleteCalls).toEqual([])
+		expect(cache.dirty).toEqual([])
+	})
+
+	it("drops Unison's own copies but pushes nothing when the vote moved nothing served", async () => {
+		vi.mocked(recalculateScore).mockResolvedValueOnce(false)
+		const cache = createMockCache()
+		const db = createMockDB([
+			{ submitter_id: 99, video_id: "vidABC" }, // SELECT submitter_id, video_id
+			null, // SELECT existing vote (none)
+			{ written: 1 },
+			VOTER,
+			null, // release time (not held)
+			{ gen: "1" },
+			[{ video_id: "vidABC" }], // dropCacheForLyric fan-out
+		])
+		const env = createEnv(db, cache)
+
+		const result = await castVote(env, 1, 42, 1)
+
+		expect(result.success).toBe(true)
+		expect(cache.deleteCalls).toEqual(["r:vidABC", "v:vidABC"])
 		expect(cache.dirty).toEqual([])
 	})
 

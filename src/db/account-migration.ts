@@ -910,6 +910,7 @@ interface SnapProviderVote {
 	entry_id: number
 	user_id: number
 	vote: number
+	provider: string
 	created_at: number
 	first_cast_at: number
 	counts_at: number | null
@@ -1313,10 +1314,20 @@ export async function restoreFromSnapshot(
 			for (const v of snapProviderVotes) {
 				await tx
 					.prepare(
-						`INSERT INTO provider_votes (id, entry_id, user_id, vote, created_at, first_cast_at, counts_at)
-						VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+						`INSERT INTO provider_votes
+							(id, entry_id, user_id, vote, provider, created_at, first_cast_at, counts_at)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
 					)
-					.bind(v.id, v.entry_id, v.user_id, v.vote, v.created_at, v.first_cast_at, v.counts_at)
+					.bind(
+						v.id,
+						v.entry_id,
+						v.user_id,
+						v.vote,
+						v.provider,
+						v.created_at,
+						v.first_cast_at,
+						v.counts_at
+					)
 					.run()
 			}
 		}

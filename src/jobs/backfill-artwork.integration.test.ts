@@ -26,7 +26,7 @@ describeIntegration("backfill artwork (integration)", () => {
 			CACHE: {
 				delete: async () => {},
 				put: async () => {},
-				incr: async () => 1,
+				bumpVersion: async () => 1,
 				sAdd: async () => {},
 			},
 		} as unknown as Env

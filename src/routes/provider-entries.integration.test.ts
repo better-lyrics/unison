@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { setBanned } from "@/db/bans"
 import { softDeleteLyrics, submitLyrics } from "@/db/lyrics"
 import { type RankingPayload, cacheSharedRanking } from "@/db/rankings"
 import { DIRTY_VIDEOS_KEY, rankingCacheKey, rankingVersionKey } from "@/db/serve-cache"
@@ -64,11 +65,18 @@ describeIntegration("provider entry routes (integration)", () => {
 		return { status: res.status, body: (await res.json()) as Envelope }
 	}
 
+	const syncOf = (provider: string) =>
+		provider.endsWith("-richsynced")
+			? "syllable"
+			: provider.endsWith("-synced") || provider === "yt-captions"
+				? "line"
+				: "unsynced"
+
 	const entry = (n: number, provider = "spicy-richsynced", videoId = VIDEO) => ({
 		videoId,
 		fingerprint: fp(n),
 		provider,
-		syncType: "syllable",
+		syncType: syncOf(provider),
 		lineCount: 40,
 	})
 
@@ -100,7 +108,7 @@ describeIntegration("provider entry routes (integration)", () => {
 	const entryRow = async (n: number) =>
 		(
 			await db.pool.query(
-				"SELECT upvotes, downvotes, vote_count, vote_hidden_since, report_hidden_at FROM provider_entries WHERE fingerprint = $1",
+				"SELECT upvotes, downvotes, vote_count, providers, vote_hidden_since, report_hidden_at FROM provider_entries WHERE fingerprint = $1",
 				[fp(n)]
 			)
 		).rows[0]
@@ -158,14 +166,59 @@ describeIntegration("provider entry routes (integration)", () => {
 		expect((await rankings(VIDEO)).body.entries[0]).not.toHaveProperty("userVote")
 	})
 
-	it("holds a fresh key's vote without touching the caches or the ranking", async () => {
+	it("holds a fresh key's vote without pushing it, and drops Unison's own ranking copy", async () => {
+		db.cache.store.set(rankingCacheKey(VIDEO), "left behind by a missed refresh")
 		const fresh = await voter({ fresh: true })
 		const res = await vote(fresh.token, 2, 1)
 		expect(res.status).toBe(200)
 		expect(res.body.data).toMatchObject({ counted: false })
 		expect(res.body.data?.countsAt).toBeGreaterThan(Math.floor(Date.now() / 1000))
 		expect(dirty()).toEqual([])
+		expect(db.cache.store.has(rankingCacheKey(VIDEO))).toBe(false)
 		expect((await rankings()).body.entries).toEqual([])
+	})
+
+	it("lists a provider only once a vote for it counts", async () => {
+		const fresh = await voter({ fresh: true })
+		await vote(fresh.token, 20, 1, "bLyrics-richsynced")
+		await send("POST", "/provider-entries/report", (await voter()).token, {
+			...entry(20, "bLyrics-richsynced"),
+			reason: "other",
+		})
+		expect(await entryRow(20)).toMatchObject({ providers: [] })
+		// The held voter still sees the entry under the provider they rated.
+		const own = (await rankings(VIDEO, fresh.keyId)).body.entries
+		expect(own).toEqual([
+			expect.objectContaining({
+				fingerprint: fp(20),
+				providers: ["bLyrics-richsynced"],
+				userVote: 1,
+			}),
+		])
+
+		const counted = await voter()
+		await vote(counted.token, 20, 1, "spicy-richsynced")
+		expect(await entryRow(20)).toMatchObject({ providers: ["spicy-richsynced"] })
+		// A repeated vote claiming another provider changes nothing.
+		expect((await vote(counted.token, 20, 1, "bLyrics-richsynced")).status).toBe(409)
+		expect(await entryRow(20)).toMatchObject({ providers: ["spicy-richsynced"] })
+		expect((await rankings()).body.entries[0].rank).toBeCloseTo(
+			priorOf("spicy-richsynced") + Math.log(3),
+			10
+		)
+	})
+
+	it("drops a banned voter's provider votes at once", async () => {
+		const a = await voter()
+		const b = await voter()
+		await vote(a.token, 21, 1)
+		await vote(b.token, 21, 1, "binimum-richsynced")
+		expect(await entryRow(21)).toMatchObject({
+			upvotes: 2,
+			providers: ["spicy-richsynced", "binimum-richsynced"],
+		})
+		await setBanned(db.env, b.keyId, true)
+		expect(await entryRow(21)).toMatchObject({ upvotes: 1, providers: ["spicy-richsynced"] })
 	})
 
 	it("scores a downvote only from a voter with standing, and one standing upvote proves the entry", async () => {
@@ -188,7 +241,7 @@ describeIntegration("provider entry routes (integration)", () => {
 		await vote(a.token, 5, 1, "lrclib-synced")
 		await vote(b.token, 5, 1, "bLyrics-synced")
 		const e = (await rankings()).body.entries[0]
-		expect(e.providers).toEqual(["lrclib-synced", "bLyrics-synced"])
+		expect(e.providers).toEqual(["bLyrics-synced", "lrclib-synced"])
 		expect(e.rank).toBeCloseTo(priorOf("bLyrics-synced") + Math.log(4), 10)
 	})
 
@@ -257,6 +310,9 @@ describeIntegration("provider entry routes (integration)", () => {
 		const bad = [
 			{ ...entry(12), fingerprint: "blf1:abc" },
 			{ ...entry(12), provider: "musixmatch-synced" },
+			{ ...entry(12), provider: "lrclib-synced" },
+			{ ...entry(12, "lrclib-plain"), syncType: "line" },
+			{ ...entry(12, "yt-captions"), syncType: "word" },
 			{ ...entry(12), syncType: "richsync" },
 			{ ...entry(12), videoId: "not a video" },
 			{ ...entry(12), lineCount: -1 },
@@ -286,6 +342,20 @@ describeIntegration("provider entry routes (integration)", () => {
 		expect((await report(third.token)).status).toBe(409)
 		expect((await entryRow(13)).report_hidden_at).not.toBeNull()
 		expect((await rankings()).body.entries[0]).toMatchObject({ fingerprint: fp(13), hidden: true })
+	})
+
+	it("does not count reports from a key that owns a live Unison lyric for the video", async () => {
+		const report = (token: string) =>
+			send("POST", "/provider-entries/report", token, { ...entry(22), reason: "wrong_song" })
+		const rival = await voter({ standing: true })
+		const submitted = await submitLyrics(db.env, LANTERNS, rival.id)
+		if (!submitted.created) throw new Error("fixture lyric was not created")
+		await report(rival.token)
+		for (let i = 0; i < 2; i++) await report((await voter({ standing: true })).token)
+		expect((await entryRow(22)).report_hidden_at).toBeNull()
+
+		await report((await voter({ standing: true })).token)
+		expect((await entryRow(22)).report_hidden_at).not.toBeNull()
 	})
 
 	it("with provider voting off, refuses votes and reports and returns priors only", async () => {
@@ -382,7 +452,12 @@ describeIntegration("provider entry routes (integration)", () => {
 			await vote(a.token, 16, 1)
 			await vote(b.token, 16, 1)
 
-			expect(await flushDirtyVideos(db.env)).toEqual({ videos: 1, pushed: 1, invalidated: 0 })
+			expect(await flushDirtyVideos(db.env)).toEqual({
+				videos: 1,
+				pushed: 1,
+				invalidated: 0,
+				backlog: 0,
+			})
 			const [first] = posted(fetchSpy, "/unison/refresh")
 			expect(first.items).toHaveLength(1)
 			const [item] = first.items
@@ -395,15 +470,59 @@ describeIntegration("provider entry routes (integration)", () => {
 			await vote((await voter()).token, 16, 1)
 			await flushDirtyVideos(db.env)
 			const [, second] = posted(fetchSpy, "/unison/refresh")
-			expect(second.items[0].version).toBe(item.version + 1)
+			const next = second.items[0].version
+			expect(next).toBeGreaterThan(item.version)
 			const cached = JSON.parse(db.cache.store.get(rankingCacheKey(VIDEO)) ?? "{}")
-			expect(cached.version).toBe(item.version + 1)
+			expect(cached.version).toBe(next)
 
 			const stale = { ...item.ranking, entries: [] }
 			expect(await cacheSharedRanking(db.env, stale)).toBe(false)
-			expect(JSON.parse(db.cache.store.get(rankingCacheKey(VIDEO)) ?? "{}").version).toBe(
-				item.version + 1
-			)
+			expect(JSON.parse(db.cache.store.get(rankingCacheKey(VIDEO)) ?? "{}").version).toBe(next)
+
+			// Redis lost the counter: the next push still outranks everything the Worker has seen.
+			db.cache.store.delete(rankingVersionKey(VIDEO))
+			await vote((await voter()).token, 16, 1)
+			await flushDirtyVideos(db.env)
+			const [, , third] = posted(fetchSpy, "/unison/refresh")
+			expect(third.items[0].version).toBeGreaterThan(next)
+			expect(third.items[0].version).toBeGreaterThanOrEqual(Date.now() - 60_000)
+		})
+
+		it("pushes at most the Worker's 100 items per batch and reports what is left", async () => {
+			const fetchSpy = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }))
+			vi.stubGlobal("fetch", fetchSpy)
+			db.env.BLYRICS_API_INVALIDATE = target
+			const batch = config.providerRanking.refresh.batch
+			Object.assign(config.providerRanking.refresh, { batch: 500 })
+			try {
+				const videos = Array.from({ length: 130 }, (_, i) => `backlogVid${i}`)
+				await db.env.CACHE.sAdd(DIRTY_VIDEOS_KEY, videos)
+				expect(await flushDirtyVideos(db.env)).toMatchObject({
+					videos: 100,
+					pushed: 100,
+					backlog: 30,
+				})
+				for (const body of posted(fetchSpy, "/unison/refresh")) {
+					expect(body.items.length).toBeLessThanOrEqual(100)
+				}
+				expect(await flushDirtyVideos(db.env)).toMatchObject({ videos: 30, backlog: 0 })
+			} finally {
+				Object.assign(config.providerRanking.refresh, { batch })
+			}
+		})
+
+		it("tells the Worker to drop its copies when the refresh queue cannot be written", async () => {
+			const fetchSpy = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }))
+			vi.stubGlobal("fetch", fetchSpy)
+			db.env.BLYRICS_API_INVALIDATE = target
+			const sAdd = vi.spyOn(db.cache, "sAdd").mockResolvedValue(false)
+			try {
+				await vote((await voter()).token, 23, 1)
+			} finally {
+				sAdd.mockRestore()
+			}
+			expect(dirty()).toEqual([])
+			expect(posted(fetchSpy, "/unison/invalidate")).toEqual([{ videoIds: [VIDEO] }])
 		})
 
 		it("falls back to invalidation when the Worker refuses the push", async () => {
@@ -412,7 +531,12 @@ describeIntegration("provider entry routes (integration)", () => {
 			db.env.BLYRICS_API_INVALIDATE = target
 			await vote((await voter()).token, 17, 1)
 
-			expect(await flushDirtyVideos(db.env)).toEqual({ videos: 1, pushed: 0, invalidated: 1 })
+			expect(await flushDirtyVideos(db.env)).toEqual({
+				videos: 1,
+				pushed: 0,
+				invalidated: 1,
+				backlog: 0,
+			})
 			expect(posted(fetchSpy, "/unison/invalidate")).toEqual([{ videoIds: [VIDEO] }])
 		})
 
@@ -427,13 +551,15 @@ describeIntegration("provider entry routes (integration)", () => {
 			const before = Number(db.cache.store.get(rankingVersionKey(VIDEO)))
 
 			await softDeleteLyrics(db.env, lyric.id, submitter.id, "submitter")
-			expect(Number(db.cache.store.get(rankingVersionKey(VIDEO)))).toBe(before + 1)
+			const bumped = Number(db.cache.store.get(rankingVersionKey(VIDEO)))
+			expect(bumped).toBeGreaterThan(before)
 			expect(dirty()).toEqual([VIDEO])
 			expect(posted(fetchSpy, "/unison/invalidate").at(-1)).toEqual({ videoIds: [VIDEO] })
 
 			await flushDirtyVideos(db.env)
 			const last = posted(fetchSpy, "/unison/refresh").at(-1)
-			expect(last.items[0]).toMatchObject({ version: before + 2, unison: { found: false } })
+			expect(last.items[0]).toMatchObject({ unison: { found: false } })
+			expect(last.items[0].version).toBeGreaterThan(bumped)
 		})
 
 		it("does not queue a lyric vote that is held", async () => {

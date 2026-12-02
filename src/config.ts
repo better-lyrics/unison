@@ -442,9 +442,12 @@ const defaults = {
 		},
 		refresh: {
 			intervalMs: 5000,
+			/** Videos per push; capped at the Worker's limit of 100 whatever an override says. */
 			batch: 100,
 			maxBodyBytes: 4 * 1024 * 1024,
 			timeoutMs: 5000,
+			/** Queued videos left after a flush above which each flush logs a backlog warning. */
+			backlogWarn: 1000,
 		},
 	},
 

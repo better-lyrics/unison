@@ -96,7 +96,7 @@ describeIntegration("video suggestions (integration)", () => {
 				get: async () => null,
 				put: async () => {},
 				delete: async () => {},
-				incr: async () => 1,
+				bumpVersion: async () => 1,
 				sAdd: async () => {},
 			},
 		} as unknown as Env
@@ -237,7 +237,7 @@ describeIntegration("video suggestions (integration)", () => {
 					store.set(k, v)
 					puts.push({ ttl: opts?.expirationTtl })
 				},
-				incr: async () => 1,
+				bumpVersion: async () => 1,
 				sAdd: async () => {},
 				delete: async () => {},
 			} as unknown as Env["CACHE"])
@@ -268,7 +268,7 @@ describeIntegration("video suggestions (integration)", () => {
 			const corruptEnv = envWith({
 				get: async () => "{not valid json",
 				put: async () => {},
-				incr: async () => 1,
+				bumpVersion: async () => 1,
 				sAdd: async () => {},
 				delete: async () => {},
 			} as unknown as Env["CACHE"])
@@ -294,7 +294,7 @@ describeIntegration("video suggestions (integration)", () => {
 					store.set(k, v)
 					puts.push({ ttl: opts?.expirationTtl })
 				},
-				incr: async () => 1,
+				bumpVersion: async () => 1,
 				sAdd: async () => {},
 				delete: async (k: string) => {
 					store.delete(k)

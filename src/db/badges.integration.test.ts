@@ -38,7 +38,7 @@ describeIntegration("badges award and read model (integration)", () => {
 			},
 			async put() {},
 			async delete() {},
-			async incr() {
+			async bumpVersion() {
 				return 1
 			},
 			async sAdd() {},

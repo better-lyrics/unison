@@ -35,6 +35,18 @@ redis.call("SET", KEYS[1], ARGV[1], "EX", ARGV[3])
 return 1
 `
 
+// Increments a version counter and raises it to at least ARGV[1], so a counter Redis lost restarts
+// above every version it handed out before (callers pass the epoch in milliseconds).
+const BUMP_VERSION = `
+local next = redis.call("INCR", KEYS[1])
+local floor = tonumber(ARGV[1])
+if floor and next < floor then
+	redis.call("SET", KEYS[1], ARGV[1])
+	return floor
+end
+return next
+`
+
 export class KVCompat {
 	private redis: Redis
 
@@ -111,21 +123,33 @@ export class KVCompat {
 		}
 	}
 
-	async incr(key: string): Promise<number | null> {
+	async bumpVersion(key: string, atLeast: number): Promise<number | null> {
 		try {
-			return await this.redis.incr(key)
+			return Number(await this.redis.eval(BUMP_VERSION, 1, key, String(Math.floor(atLeast))))
 		} catch (err) {
-			log.warn("cache incr failed", { key, error: (err as Error).message })
+			log.warn("cache bumpVersion failed", { key, error: (err as Error).message })
 			return null
 		}
 	}
 
-	async sAdd(key: string, members: readonly string[]): Promise<void> {
-		if (members.length === 0) return
+	/** Adds members to a set; false when the write failed. */
+	async sAdd(key: string, members: readonly string[]): Promise<boolean> {
+		if (members.length === 0) return true
 		try {
 			await this.redis.sadd(key, ...members)
+			return true
 		} catch (err) {
 			log.warn("cache sAdd failed", { key, error: (err as Error).message })
+			return false
+		}
+	}
+
+	async sCard(key: string): Promise<number | null> {
+		try {
+			return await this.redis.scard(key)
+		} catch (err) {
+			log.warn("cache sCard failed", { key, error: (err as Error).message })
+			return null
 		}
 	}
 

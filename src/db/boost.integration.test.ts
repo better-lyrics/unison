@@ -37,7 +37,7 @@ describeIntegration("boost store (integration)", () => {
 			async put(key: string, value: string) {
 				this.store.set(key, value)
 			},
-			async incr() {
+			async bumpVersion() {
 				return 1
 			},
 			async sAdd() {},
