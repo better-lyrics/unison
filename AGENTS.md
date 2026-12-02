@@ -113,7 +113,7 @@ first. If you cannot tell why a test fails, stop and say so.
 Every concept has one owner. Some of them, so you know the pattern:
 
 - Ranking: `RANKING_EXPR` in `src/db/lyrics.ts`. Shared SQL predicates (what is hidden, which votes
-  count): `src/db/predicates.ts`.
+  count): `src/db/predicates.ts`. Curator board credit: `src/db/board-credit.ts`.
 - Reputation: `updateReputations` in `src/db/reputation.ts` is its only writer. XP: the
   `contribution_events` ledger in `src/db/contribution-events.ts`. Tiers and levels:
   `src/utils/tiers.ts`, `src/utils/xp.ts`. Clients read these fields and never recompute them.

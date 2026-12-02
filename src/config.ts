@@ -195,6 +195,13 @@ const defaults = {
 		},
 	},
 
+	board: {
+		creditFrom: 1796256000,
+		unprovenCap: 1,
+		soleProofAlert: 20,
+		soleProofWindowSec: 30 * 86400,
+	},
+
 	linking: {
 		stateTtlSeconds: 600, // OAuth round-trip window for the Discord link flow
 		discordScope: "identify",
@@ -613,7 +620,7 @@ const defaults = {
 
 const loaded = applyOverrides(
 	defaults,
-	["voteIntegrity", "freshKey", "standing", "voteBudget"],
+	["voteIntegrity", "freshKey", "standing", "voteBudget", "board"],
 	"VOTE_INTEGRITY_OVERRIDES",
 	process.env.VOTE_INTEGRITY_OVERRIDES
 )
