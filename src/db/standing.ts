@@ -188,14 +188,12 @@ function writeStanding(env: Env, granted: number[]): Promise<number[]> {
 			.prepare(
 				`SELECT u.id FROM users u
 				WHERE ${probationEndsAt("u")} <= ${NOW_EPOCH}
-					AND ${probationEndsAt("u")} > ${NOW_EPOCH} - ?
 					AND EXISTS (
 						SELECT 1 FROM votes v JOIN lyrics l ON l.id = v.lyrics_id
 						WHERE v.user_id = u.id AND l.deleted_at IS NULL
 							AND COALESCE(l.score_updated_at, 0) < ${probationEndsAt("u")}
 					)`
 			)
-			.bind(config.standing.settledLookbackSec)
 			.all<{ id: number }>()
 		const stale = [...new Set([...ids, ...settled.results.map((r) => Number(r.id))])]
 		if (stale.length > 0) await markVotedLyricsStale(tx, stale)

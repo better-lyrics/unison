@@ -686,34 +686,6 @@ describeIntegration("standing (integration)", () => {
 		})
 	})
 
-	it("regression: only keys whose probation ended within the lookback get their votes rescored", async () => {
-		await withProbationFrom(T0, async () => {
-			const scoreGen = async (lyricsId: number): Promise<number> =>
-				(
-					await db.pool.query("SELECT score_gen::int AS score_gen FROM lyrics WHERE id = $1", [
-						lyricsId,
-					])
-				).rows[0].score_gen
-			const endedAgo = async (sec: number) => {
-				const key = await seedCouncilMember(db, `council-${++seq}`)
-				await db.pool.query(
-					"UPDATE users SET standing_at = EXTRACT(EPOCH FROM NOW())::int - $2 WHERE id = $1",
-					[key, config.standing.probationSec + sec]
-				)
-				const target = await lyric(await user())
-				await vote(target, key, -1, config.standing.scoredVotesFrom + 1)
-				return { target, before: await scoreGen(target) }
-			}
-			const recent = await endedAgo(60)
-			const old = await endedAgo(config.standing.settledLookbackSec + 3600)
-
-			await refreshStanding(db.env)
-
-			expect(await scoreGen(recent.target)).toBe(recent.before + 1)
-			expect(await scoreGen(old.target)).toBe(old.before)
-		})
-	})
-
 	it("a holder from before probationFrom scores at once while a later grant waits", async () => {
 		await withProbationFrom(T0, async () => {
 			const before = await user()
