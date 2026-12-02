@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest"
 
 vi.mock("@/db/lyrics", () => ({
 	invalidateCacheForLyric: vi.fn(() => Promise.resolve()),
+	refreshCacheForLyric: vi.fn(() => Promise.resolve()),
 }))
 
 interface MockDBResult {
@@ -507,6 +508,9 @@ describe("recomputeAllScores", () => {
 			{ id: 1 },
 			{ video_id: "v1" },
 			[{ vote: 1, reputation: 1.0, avg_vote: 0.2, is_self_vote: 0 }],
+			null, // served snapshot before
+			[], // vote hide flips
+			null, // served snapshot after
 			{ stale: false },
 			null,
 			{ id: 2 },

@@ -49,6 +49,8 @@ export interface MigrationSnapshot {
 	vote_strikes?: unknown[]
 	vote_budget_ledger?: unknown[]
 	vote_strike_holds?: unknown[]
+	provider_votes?: unknown[]
+	provider_reports?: unknown[]
 }
 
 export interface MigrationResult {
@@ -270,13 +272,39 @@ export async function runMigration(
 			)
 			await tx
 				.prepare(
-					`INSERT INTO vote_budget_ledger (user_id, lyrics_id, direction, first_at, counts_at)
-					SELECT ?, lyrics_id, direction, first_at, counts_at FROM vote_budget_ledger WHERE user_id = ?
+					`INSERT INTO vote_budget_ledger
+						(user_id, entry_kind, lyrics_id, provider_entry_id, direction, first_at, counts_at)
+					SELECT ?, entry_kind, lyrics_id, provider_entry_id, direction, first_at, counts_at
+					FROM vote_budget_ledger WHERE user_id = ?
 					ON CONFLICT DO NOTHING`
 				)
 				.bind(oldId, newId)
 				.run()
 			await tx.prepare("DELETE FROM vote_budget_ledger WHERE user_id = ?").bind(newId).run()
+
+			// The new key's provider votes and reports join the account; on a clash the account's own stay.
+			snapshot.provider_votes = await all(
+				tx,
+				"SELECT * FROM provider_votes WHERE user_id = ANY(?)",
+				[ids]
+			)
+			snapshot.provider_reports = await all(
+				tx,
+				"SELECT * FROM provider_reports WHERE user_id = ANY(?)",
+				[ids]
+			)
+			for (const table of ["provider_votes", "provider_reports"]) {
+				await tx
+					.prepare(
+						`DELETE FROM ${table} WHERE user_id = ? AND entry_id IN (SELECT entry_id FROM ${table} WHERE user_id = ?)`
+					)
+					.bind(newId, oldId)
+					.run()
+				await tx
+					.prepare(`UPDATE ${table} SET user_id = ? WHERE user_id = ?`)
+					.bind(oldId, newId)
+					.run()
+			}
 
 			reportCollisions = await countTx(
 				tx,
@@ -870,10 +898,30 @@ interface SnapVote {
 }
 interface SnapBudgetEntry {
 	user_id: number
-	lyrics_id: number
+	entry_kind?: "lyric" | "provider"
+	lyrics_id: number | null
+	provider_entry_id?: number | null
 	direction: number
 	first_at: number
 	counts_at: number | null
+}
+interface SnapProviderVote {
+	id: number
+	entry_id: number
+	user_id: number
+	vote: number
+	created_at: number
+	first_cast_at: number
+	counts_at: number | null
+}
+interface SnapProviderReport {
+	id: number
+	entry_id: number
+	user_id: number
+	provider: string
+	reason: string
+	details: string | null
+	created_at: number
 }
 interface SnapReport {
 	id: number
@@ -1242,9 +1290,47 @@ export async function restoreFromSnapshot(
 			for (const b of snapLedger) {
 				await tx
 					.prepare(
-						"INSERT INTO vote_budget_ledger (user_id, lyrics_id, direction, first_at, counts_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+						`INSERT INTO vote_budget_ledger
+							(user_id, entry_kind, lyrics_id, provider_entry_id, direction, first_at, counts_at)
+						VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
 					)
-					.bind(b.user_id, b.lyrics_id, b.direction, b.first_at, b.counts_at)
+					.bind(
+						b.user_id,
+						b.entry_kind ?? "lyric",
+						b.lyrics_id,
+						b.provider_entry_id ?? null,
+						b.direction,
+						b.first_at,
+						b.counts_at
+					)
+					.run()
+			}
+		}
+
+		const snapProviderVotes = snap.provider_votes as SnapProviderVote[] | undefined
+		if (snapProviderVotes) {
+			await tx.prepare("DELETE FROM provider_votes WHERE user_id = ANY(?)").bind(ids).run()
+			for (const v of snapProviderVotes) {
+				await tx
+					.prepare(
+						`INSERT INTO provider_votes (id, entry_id, user_id, vote, created_at, first_cast_at, counts_at)
+						VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+					)
+					.bind(v.id, v.entry_id, v.user_id, v.vote, v.created_at, v.first_cast_at, v.counts_at)
+					.run()
+			}
+		}
+
+		const snapProviderReports = snap.provider_reports as SnapProviderReport[] | undefined
+		if (snapProviderReports) {
+			await tx.prepare("DELETE FROM provider_reports WHERE user_id = ANY(?)").bind(ids).run()
+			for (const r of snapProviderReports) {
+				await tx
+					.prepare(
+						`INSERT INTO provider_reports (id, entry_id, user_id, provider, reason, details, created_at)
+						VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+					)
+					.bind(r.id, r.entry_id, r.user_id, r.provider, r.reason, r.details, r.created_at)
 					.run()
 			}
 		}

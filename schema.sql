@@ -1023,3 +1023,76 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_source TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_action_cleared_at INTEGER;
 CREATE INDEX IF NOT EXISTS idx_users_ban_source ON users(ban_source, banned_at) WHERE ban_source IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_reports_user ON reports(user_id);
+
+-- Crowd-ranked lyric sources: votes on what other providers serve, keyed by a client fingerprint.
+-- These rows never hold lyrics, so they stay out of the dump, search, the feed and the leaderboards.
+CREATE TABLE IF NOT EXISTS provider_entries (
+    id SERIAL PRIMARY KEY,
+    video_id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    providers TEXT[] NOT NULL,
+    sync_type TEXT NOT NULL CHECK (sync_type IN ('syllable', 'word', 'line', 'unsynced')),
+    line_count INTEGER NOT NULL,
+    upvotes INTEGER NOT NULL DEFAULT 0,
+    downvotes INTEGER NOT NULL DEFAULT 0,
+    vote_count INTEGER NOT NULL DEFAULT 0,
+    effective_score DOUBLE PRECISION NOT NULL DEFAULT 0,
+    confidence TEXT NOT NULL DEFAULT 'low' CHECK (confidence IN ('low', 'medium', 'high')),
+    standing_up INTEGER NOT NULL DEFAULT 0,
+    standing_down INTEGER NOT NULL DEFAULT 0,
+    score_gen BIGINT NOT NULL DEFAULT 0,
+    score_done_gen BIGINT NOT NULL DEFAULT 0,
+    score_updated_at INTEGER,
+    vote_hidden_since INTEGER,
+    report_hidden_at INTEGER,
+    first_seen_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
+    UNIQUE (video_id, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS idx_provider_entries_stale ON provider_entries(id) WHERE score_gen <> score_done_gen;
+
+CREATE TABLE IF NOT EXISTS provider_votes (
+    id SERIAL PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES provider_entries(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    vote SMALLINT NOT NULL CHECK (vote IN (-1, 1)),
+    created_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
+    first_cast_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
+    counts_at INTEGER,
+    UNIQUE (entry_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_provider_votes_user ON provider_votes(user_id);
+CREATE INDEX IF NOT EXISTS idx_provider_votes_counts_at ON provider_votes(counts_at) WHERE counts_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_provider_votes_created ON provider_votes(created_at);
+
+CREATE TABLE IF NOT EXISTS provider_reports (
+    id SERIAL PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES provider_entries(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (reason IN ('wrong_song', 'bad_sync', 'other')),
+    details TEXT,
+    created_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
+    UNIQUE (entry_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_provider_reports_user ON provider_reports(user_id);
+
+-- One daily downvote budget covers lyric and provider votes. The partial unique indexes replace the
+-- old (user_id, lyrics_id, direction) key; they are built before that key is dropped.
+ALTER TABLE vote_budget_ledger ADD COLUMN IF NOT EXISTS entry_kind TEXT NOT NULL DEFAULT 'lyric';
+ALTER TABLE vote_budget_ledger ADD COLUMN IF NOT EXISTS provider_entry_id INTEGER
+    REFERENCES provider_entries(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_vote_budget_ledger_lyric
+    ON vote_budget_ledger(user_id, lyrics_id, direction) WHERE entry_kind = 'lyric';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_vote_budget_ledger_provider
+    ON vote_budget_ledger(user_id, provider_entry_id, direction) WHERE entry_kind = 'provider';
+ALTER TABLE vote_budget_ledger DROP CONSTRAINT IF EXISTS vote_budget_ledger_pkey;
+ALTER TABLE vote_budget_ledger ALTER COLUMN lyrics_id DROP NOT NULL;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vote_budget_ledger_entry_check') THEN
+        ALTER TABLE vote_budget_ledger ADD CONSTRAINT vote_budget_ledger_entry_check CHECK (
+            (entry_kind = 'lyric' AND lyrics_id IS NOT NULL AND provider_entry_id IS NULL)
+            OR (entry_kind = 'provider' AND provider_entry_id IS NOT NULL AND lyrics_id IS NULL)
+        );
+    END IF;
+END $$;

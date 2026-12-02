@@ -37,6 +37,10 @@ describeIntegration("boost store (integration)", () => {
 			async put(key: string, value: string) {
 				this.store.set(key, value)
 			},
+			async incr() {
+				return 1
+			},
+			async sAdd() {},
 			async delete(key: string) {
 				this.store.delete(key)
 			},

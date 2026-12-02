@@ -50,6 +50,10 @@ function makeMockCache(initial: Record<string, string> = {}) {
 		async get(key: string) {
 			return store.get(key) ?? null
 		},
+		async incr() {
+			return 1
+		},
+		async sAdd() {},
 		async put() {},
 		async delete(key: string) {
 			deleteCalls.push(key)
@@ -97,7 +101,7 @@ describe("backfillConfidence", () => {
 		const result = await backfillConfidence(env)
 
 		expect(result.updated).toBe(3)
-		expect(cache.deleteCalls.sort()).toEqual(["v:vidA", "v:vidB"])
+		expect(cache.deleteCalls.sort()).toEqual(["r:vidA", "r:vidB", "v:vidA", "v:vidB"])
 		expect(db.calls.some((c) => /UPDATE\s+lyrics/i.test(c.sql))).toBe(true)
 	})
 

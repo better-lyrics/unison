@@ -55,7 +55,13 @@ describeIntegration("video link service (integration)", () => {
 		await pool.query(schema)
 		env = {
 			DB: new D1Compat(pool),
-			CACHE: { get: async () => null, put: async () => {}, delete: async () => {} },
+			CACHE: {
+				get: async () => null,
+				put: async () => {},
+				delete: async () => {},
+				incr: async () => 1,
+				sAdd: async () => {},
+			},
 		} as unknown as Env
 	})
 

@@ -43,6 +43,10 @@ describeIntegration("curator leaderboard (integration)", () => {
 				return null
 			},
 			async put() {},
+			async incr() {
+				return 1
+			},
+			async sAdd() {},
 			async delete() {},
 		}
 		env = { DB: new D1Compat(pool), CACHE: cache } as unknown as Env

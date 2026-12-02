@@ -22,6 +22,19 @@ export async function closeRedis(): Promise<void> {
 	}
 }
 
+// Writes a JSON value only when its `version` is above the stored one, so a late writer cannot roll it back.
+const PUT_IF_NEWER = `
+local current = redis.call("GET", KEYS[1])
+if current then
+	local ok, decoded = pcall(cjson.decode, current)
+	if ok and type(decoded) == "table" and tonumber(decoded.version) and tonumber(decoded.version) >= tonumber(ARGV[2]) then
+		return 0
+	end
+end
+redis.call("SET", KEYS[1], ARGV[1], "EX", ARGV[3])
+return 1
+`
+
 export class KVCompat {
 	private redis: Redis
 
@@ -95,6 +108,54 @@ export class KVCompat {
 				error: (err as Error).message,
 			})
 			return true
+		}
+	}
+
+	async incr(key: string): Promise<number | null> {
+		try {
+			return await this.redis.incr(key)
+		} catch (err) {
+			log.warn("cache incr failed", { key, error: (err as Error).message })
+			return null
+		}
+	}
+
+	async sAdd(key: string, members: readonly string[]): Promise<void> {
+		if (members.length === 0) return
+		try {
+			await this.redis.sadd(key, ...members)
+		} catch (err) {
+			log.warn("cache sAdd failed", { key, error: (err as Error).message })
+		}
+	}
+
+	async sPop(key: string, count: number): Promise<string[]> {
+		try {
+			return await this.redis.spop(key, count)
+		} catch (err) {
+			log.warn("cache sPop failed", { key, error: (err as Error).message })
+			return []
+		}
+	}
+
+	async putIfNewer<T extends { version: number }>(
+		key: string,
+		value: T,
+		ttlSeconds: number
+	): Promise<boolean> {
+		try {
+			const written = await this.redis.eval(
+				PUT_IF_NEWER,
+				1,
+				key,
+				JSON.stringify(value),
+				String(value.version),
+				String(ttlSeconds)
+			)
+			return written === 1
+		} catch (err) {
+			log.warn("cache putIfNewer failed", { key, error: (err as Error).message })
+			return false
 		}
 	}
 }

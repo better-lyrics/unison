@@ -40,6 +40,10 @@ function makeMapCache() {
 			store.set(k, v)
 			if (opts?.expirationTtl) ttls.set(k, opts.expirationTtl)
 		},
+		async incr() {
+			return 1
+		},
+		async sAdd() {},
 		async delete(k: string): Promise<void> {
 			store.delete(k)
 		},

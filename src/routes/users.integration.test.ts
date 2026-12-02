@@ -24,6 +24,10 @@ function makeCache() {
 		async put(key: string, value: string) {
 			store.set(key, value)
 		},
+		async incr() {
+			return 1
+		},
+		async sAdd() {},
 		async delete(key: string) {
 			store.delete(key)
 		},
