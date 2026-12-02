@@ -80,6 +80,10 @@ function makeMockCache(store: Record<string, string> = {}) {
 		async get(key: string) {
 			return store[key] ?? null
 		},
+		async incr() {
+			return 1
+		},
+		async sAdd() {},
 		async put() {},
 		async delete() {},
 		async keys() {
@@ -617,6 +621,10 @@ describe("GET /lyrics/mine", () => {
 			async get(key: string) {
 				return key === "curator:tier-map" ? JSON.stringify([[boosterKeyId, "legendary"]]) : null
 			},
+			async incr() {
+				return 1
+			},
+			async sAdd() {},
 			async put() {},
 			async delete() {},
 			async keys() {
@@ -777,6 +785,10 @@ describe("GET /lyrics/variants/:videoId", () => {
 				if (key === "session:good-token") return sessionRecord.value
 				return null
 			},
+			async incr() {
+				return 1
+			},
+			async sAdd() {},
 			async put() {},
 			async delete() {},
 			async keys() {
@@ -821,6 +833,10 @@ describe("GET /lyrics/variants/:videoId", () => {
 			async get() {
 				return null
 			},
+			async incr() {
+				return 1
+			},
+			async sAdd() {},
 			async put() {},
 			async delete() {},
 			async keys() {

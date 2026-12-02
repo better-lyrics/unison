@@ -29,6 +29,7 @@ import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
 import { runDumpJob } from "@/jobs/dump"
 import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
 import { pruneNotifications, queueOwnerReminders } from "@/jobs/notifications"
+import { startRefreshFlusher } from "@/jobs/refresh-flusher"
 import { RELEASE_CRON, releaseFreshUploads } from "@/jobs/release-fresh-uploads"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { prepareStanding, settleBans, updateScores } from "@/jobs/score-updater"
@@ -58,6 +59,7 @@ import { lyricsRoutes } from "@/routes/lyrics"
 import { migrationRoutes } from "@/routes/migrations"
 import { notificationRoutes } from "@/routes/notifications"
 import { ogRoutes } from "@/routes/og"
+import { providerEntryRoutes, rankingRoutes } from "@/routes/provider-entries"
 import { requestRoutes } from "@/routes/requests"
 import { reviewQueueBotRoutes, reviewQueueRoutes } from "@/routes/review-queue"
 import { revisionBotRoutes, revisionRoutes } from "@/routes/revisions"
@@ -376,6 +378,8 @@ const app = new Elysia({ adapter: node() })
 	.use(lyricsRoutes(env))
 	.use(feedRoutes(env))
 	.use(voteRoutes(env))
+	.use(providerEntryRoutes(env))
+	.use(rankingRoutes(env))
 	.use(videoLinkRoutes(env))
 	.use(revisionRoutes(env))
 	.use(voteBotRoutes(env))
@@ -416,6 +420,7 @@ const port = process.env.PORT || "3000"
 log.info(`listening on port ${port}`)
 
 startWatchdog()
+startRefreshFlusher(env)
 log.info("spa serving", {
 	cwd: process.cwd(),
 	spaDist: SPA.dist,

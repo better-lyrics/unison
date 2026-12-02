@@ -183,6 +183,21 @@ const scoresCountedVote = () =>
 
 export const scoredVotePredicate = () => `(${COUNTED_VOTE_PREDICATE} AND ${scoresCountedVote()})`
 
+// A key that owns a live Unison lyric for the video would gain from burying the providers beside it.
+export const providerRivalDownvote = (videoIdExpr: string) => `(v.vote = -1 AND EXISTS (
+	SELECT 1 FROM lyrics rv_own
+	WHERE rv_own.submitter_id = v.user_id AND rv_own.deleted_at IS NULL
+		AND ${videoServesExpr("rv_own.", videoIdExpr)}
+))`
+
+/**
+ * scoredVotePredicate for provider_votes `v` joined to users `u`, on an entry for `videoIdExpr`.
+ * Provider votes have no pre-standing history to grandfather, so a downvote always needs standing.
+ */
+export const providerScoredVotePredicate = (videoIdExpr: string) =>
+	`(${COUNTED_VOTER_PREDICATE} AND ${VOTE_COUNTS_NOW} AND NOT ${providerRivalDownvote(videoIdExpr)}
+		AND (v.vote = 1 OR ${hasStanding("u")}))`
+
 export const voteHideKeepRule = () => `COALESCE((
 	SELECT COUNT(*) >= 2 AND COUNT(*) FILTER (WHERE v.vote = -1) >= ${autoHide.downvoteRatio} * COUNT(*)
 	FROM votes v

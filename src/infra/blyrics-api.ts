@@ -35,3 +35,38 @@ export function notifyLyricsInvalidated(env: Env, videoIds: readonly string[]): 
 			})
 	}
 }
+
+/** The refresh endpoint sits beside the invalidate one on the same Worker. */
+export function refreshUrl(invalidateUrl: string): string {
+	return new URL("/unison/refresh", invalidateUrl).toString()
+}
+
+/**
+ * Posts rebuilt shared payloads to the Worker, which keeps each one only when its version is newer
+ * than what it holds. Resolves to whether the Worker accepted the batch.
+ */
+export async function pushRefresh(
+	env: Env,
+	items: readonly { videoId: string }[],
+	body: string,
+	timeoutMs: number
+): Promise<boolean> {
+	const target = env.BLYRICS_API_INVALIDATE
+	if (!target || items.length === 0) return true
+	try {
+		const res = await fetch(refreshUrl(target.url), {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${target.secret}`,
+			},
+			body,
+			signal: AbortSignal.timeout(timeoutMs),
+		})
+		if (!res.ok) log.warn("refresh rejected", { status: res.status, count: items.length })
+		return res.ok
+	} catch (err) {
+		log.warn("refresh failed", { error: (err as Error).message, count: items.length })
+		return false
+	}
+}

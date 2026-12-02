@@ -55,6 +55,10 @@ function makeMockCache() {
 		async get() {
 			return null
 		},
+		async incr() {
+			return 1
+		},
+		async sAdd() {},
 		async put() {},
 		async delete() {},
 		async keys() {

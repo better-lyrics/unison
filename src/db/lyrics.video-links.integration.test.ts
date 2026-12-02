@@ -41,7 +41,13 @@ describeIntegration("video-id lyric lookups route through the link table (integr
 		sample = await compress("never gonna give you up\nnever gonna let you down")
 		env = {
 			DB: new D1Compat(pool),
-			CACHE: { get: async () => null, put: async () => {}, delete: async () => {} },
+			CACHE: {
+				get: async () => null,
+				put: async () => {},
+				delete: async () => {},
+				incr: async () => 1,
+				sAdd: async () => {},
+			},
 		} as unknown as Env
 	})
 
@@ -256,6 +262,8 @@ describeIntegration("video-id lyric lookups route through the link table (integr
 				CACHE: {
 					get: async () => null,
 					put: async () => {},
+					incr: async () => 1,
+					sAdd: async () => {},
 					delete: async (key: string) => {
 						deleted.push(key)
 					},
@@ -264,7 +272,9 @@ describeIntegration("video-id lyric lookups route through the link table (integr
 
 			await invalidateCacheForLyric(fanEnv, a1)
 
-			expect(deleted.sort()).toEqual([`v:${VIDEO_A}`, `v:${VIDEO_C}`].sort())
+			expect(deleted.filter((key) => key.startsWith("v:")).sort()).toEqual(
+				[`v:${VIDEO_A}`, `v:${VIDEO_C}`].sort()
+			)
 		})
 	})
 })

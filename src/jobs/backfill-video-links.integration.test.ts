@@ -22,7 +22,12 @@ describeIntegration("backfillVideoLinks (integration)", () => {
 		await pool.query(schema)
 		env = {
 			DB: new D1Compat(pool),
-			CACHE: { delete: async () => {}, put: async () => {} },
+			CACHE: {
+				delete: async () => {},
+				put: async () => {},
+				incr: async () => 1,
+				sAdd: async () => {},
+			},
 		} as unknown as Env
 	})
 

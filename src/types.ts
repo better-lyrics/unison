@@ -111,6 +111,8 @@ export interface LyricsRow {
 	hidden?: boolean
 	held_until?: number | null
 	editor_ids?: number[] | null
+	standing_up?: number
+	committee_approved_at?: number | null
 }
 
 export interface BadgeRef {

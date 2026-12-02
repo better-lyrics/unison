@@ -38,6 +38,10 @@ describeIntegration("badges award and read model (integration)", () => {
 			},
 			async put() {},
 			async delete() {},
+			async incr() {
+				return 1
+			},
+			async sAdd() {},
 		}
 		env = { DB: new D1Compat(pool), CACHE: cache } as unknown as Env
 	})
