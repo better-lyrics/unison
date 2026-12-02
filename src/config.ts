@@ -248,6 +248,12 @@ const defaults = {
 		maxRefreshPasses: 10,
 		scoredVotesFrom: 1796256000,
 		sealCutoff: true,
+		maxNew: 25,
+		newWindowSec: 24 * 3600,
+		probationFrom: 1796194800,
+		probationSec: 7 * 86400,
+		alertNewPerRun: 10,
+		alertQuietSec: 24 * 3600,
 	},
 
 	voteBudget: {

@@ -87,11 +87,20 @@ export const freshKeyExempt = (user: string) =>
 
 export const voteBudgetExempt = (user: string) => councilMember(`${user}.id`)
 
-export const hasStanding = (user: string) =>
+export const probationEndsAt = (user: string) =>
+	`CASE WHEN ${user}.standing_at >= ${config.standing.probationFrom} THEN ${user}.standing_at + ${config.standing.probationSec} END`
+
+const settledStanding = (user: string) =>
+	`(${user}.standing_at IS NOT NULL AND COALESCE(${probationEndsAt(user)} <= ${NOW_EPOCH}, TRUE))`
+
+export const holdsStanding = (user: string) =>
 	`(${user}.standing_at IS NOT NULL OR ${councilMember(`${user}.id`)})`
 
+export const hasStanding = (user: string) =>
+	`(${settledStanding(user)} OR ${councilMember(`${user}.id`)})`
+
 export const exemptFromAutoAction = (user: string) =>
-	`(${user}.standing_at IS NOT NULL OR ${freshKeyExempt(user)})`
+	`(${settledStanding(user)} OR ${freshKeyExempt(user)})`
 
 export const freshKeyEndsAt = (user: string) => `(${user}.created_at + ${holdSec})`
 

@@ -11,7 +11,7 @@ import {
 	seedUser,
 	wipeRevisionData,
 } from "@/test/integration-harness"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 const T0 = 1_790_000_000
 
@@ -59,6 +59,62 @@ describeIntegration("standing (integration)", () => {
 		(await db.pool.query("SELECT standing_at FROM users WHERE id = $1", [userId])).rows[0]
 			.standing_at !== null
 
+	async function earnerGroups(groups: number, lyricsEach: number): Promise<number[]> {
+		const keys: number[] = []
+		for (let g = 0; g < groups; g++) {
+			const group = []
+			for (let i = 0; i < config.standing.earlyVoters; i++) group.push(await user())
+			for (let s = 0; s < lyricsEach; s++) await consensusOn(await lyric(await user()), group, 1)
+			keys.push(...group)
+		}
+		return keys
+	}
+
+	const holding = async (keys: number[]): Promise<number> =>
+		(
+			await db.pool.query(
+				"SELECT COUNT(*)::int AS n FROM users WHERE id = ANY($1::int[]) AND standing_at IS NOT NULL",
+				[keys]
+			)
+		).rows[0].n
+
+	const downvoteCounts = async (lyricsId: number) =>
+		(await db.pool.query("SELECT downvotes, standing_down FROM lyrics WHERE id = $1", [lyricsId]))
+			.rows[0]
+
+	async function withStandingConfig(
+		patch: Partial<Record<keyof typeof config.standing, number>>,
+		run: () => Promise<void>
+	) {
+		const previous = { ...config.standing }
+		Object.assign(config.standing, patch)
+		try {
+			await run()
+		} finally {
+			Object.assign(config.standing, previous)
+		}
+	}
+
+	const withProbationFrom = (probationFrom: number, run: () => Promise<void>) =>
+		withStandingConfig({ probationFrom }, run)
+
+	async function standingAlerts(run: () => Promise<unknown>, status = 200): Promise<string[]> {
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () => new Response(null, { status }))
+		const previous = process.env.NTFY_TOPIC_URL
+		process.env.NTFY_TOPIC_URL = "https://ntfy.invalid/topic"
+		try {
+			await run()
+			return fetchSpy.mock.calls
+				.map((c) => String((c[1]?.headers as Record<string, string>).Title))
+				.filter((title) => title === "Unison standing")
+		} finally {
+			process.env.NTFY_TOPIC_URL = previous
+			fetchSpy.mockRestore()
+		}
+	}
+
 	beforeAll(async () => {
 		db = await openIntegrationDb()
 	})
@@ -70,6 +126,7 @@ describeIntegration("standing (integration)", () => {
 
 	beforeEach(async () => {
 		await wipeRevisionData(db)
+		await db.pool.query("UPDATE users SET standing_at = NULL WHERE standing_at IS NOT NULL")
 	})
 
 	it("an early voter who agreed across two submitters gains standing, a bandwagon voter does not", async () => {
@@ -555,5 +612,154 @@ describeIntegration("standing (integration)", () => {
 		)
 		expect(rows[0].first_cast_at).toBe(T0)
 		expect(rows[0].created_at).toBeGreaterThan(T0)
+	})
+
+	it("grants at most maxNew new keys a window, highest net first, and keeps existing holders", async () => {
+		const { maxNew, earlyVoters } = config.standing
+		const strong = await earnerGroups(1, 3)
+		const [holder] = strong
+		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [holder])
+		const weak = await earnerGroups(Math.ceil(maxNew / earlyVoters), 2)
+		const fresh = [...strong.slice(1), ...weak]
+
+		await refreshStanding(db.env)
+
+		expect(await holding(fresh)).toBe(maxNew)
+		expect(await holding(strong)).toBe(strong.length)
+	}, 60_000)
+
+	it("regression: refreshes in one window grant no more than maxNew in total", async () => {
+		const { maxNew, earlyVoters } = config.standing
+		const fresh = await earnerGroups(Math.ceil(maxNew / earlyVoters) + 1, 2)
+
+		await refreshStanding(db.env)
+		await refreshStanding(db.env)
+
+		expect(await holding(fresh)).toBe(maxNew)
+	}, 60_000)
+
+	it("regression: a holder confirmed only by a deferred key keeps its standing", async () => {
+		await withStandingConfig({ maxNew: 1 }, async () => {
+			const [ahead] = await earnerGroups(1, 3)
+			const [confirmer] = await earnerGroups(1, 2)
+			const holder = await user()
+			await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [holder])
+			for (let s = 0; s < 2; s++) {
+				const target = await lyric(await user())
+				const crowd = []
+				for (let i = 0; i < config.standing.earlyVoters - 1; i++) crowd.push(await user())
+				await consensusOn(target, [holder, ...crowd], 1, T0, false)
+				await vote(target, confirmer, 1, T0 + 4000)
+				await recalculateScore(db.env, target)
+			}
+
+			await refreshStanding(db.env)
+
+			expect(await hasStanding(ahead)).toBe(true)
+			expect(await hasStanding(confirmer)).toBe(false)
+			const { rows } = await db.pool.query("SELECT standing_at FROM users WHERE id = $1", [holder])
+			expect(rows[0].standing_at).toBe(1)
+		})
+	}, 60_000)
+
+	it("a downvote from a key in probation scores only after probation ends", async () => {
+		await withProbationFrom(T0, async () => {
+			const [key] = await earnerGroups(1, 2)
+			await refreshStanding(db.env)
+			expect(await hasStanding(key)).toBe(true)
+			const target = await lyric(await user())
+			await vote(target, key, -1, config.standing.scoredVotesFrom + 1)
+			await recalculateScore(db.env, target)
+			expect(await downvoteCounts(target)).toEqual({ downvotes: 0, standing_down: 0 })
+
+			await db.pool.query(
+				"UPDATE users SET standing_at = EXTRACT(EPOCH FROM NOW())::int - $2 WHERE id = $1",
+				[key, config.standing.probationSec]
+			)
+			await prepareStanding(db.env)
+
+			expect(await downvoteCounts(target)).toEqual({ downvotes: 1, standing_down: 1 })
+		})
+	})
+
+	it("a holder from before probationFrom scores at once while a later grant waits", async () => {
+		await withProbationFrom(T0, async () => {
+			const before = await user()
+			const after = await user()
+			await db.pool.query("UPDATE users SET standing_at = $2 WHERE id = $1", [before, T0 - 1])
+			await db.pool.query(
+				"UPDATE users SET standing_at = EXTRACT(EPOCH FROM NOW())::int WHERE id = $1",
+				[after]
+			)
+			const early = await lyric(await user())
+			const late = await lyric(await user())
+			await vote(early, before, -1, config.standing.scoredVotesFrom + 1)
+			await vote(late, after, -1, config.standing.scoredVotesFrom + 1)
+			await recalculateScore(db.env, early)
+			await recalculateScore(db.env, late)
+
+			expect(await downvoteCounts(early)).toEqual({ downvotes: 1, standing_down: 1 })
+			expect(await downvoteCounts(late)).toEqual({ downvotes: 0, standing_down: 0 })
+		})
+	})
+
+	it("sends one alert when a run grants alertNewPerRun new keys, then stays quiet", async () => {
+		db.cache.store.clear()
+		const groups = Math.ceil(config.standing.alertNewPerRun / config.standing.earlyVoters)
+		await earnerGroups(groups, 2)
+		const first = await standingAlerts(() => prepareStanding(db.env))
+		await earnerGroups(groups, 2)
+		const second = await standingAlerts(() => prepareStanding(db.env))
+
+		expect(first).toHaveLength(1)
+		expect(second).toEqual([])
+	}, 60_000)
+
+	it("regression: a failed alert send does not start the quiet period", async () => {
+		db.cache.store.clear()
+		const groups = Math.ceil(config.standing.alertNewPerRun / config.standing.earlyVoters)
+		await earnerGroups(groups, 2)
+		await standingAlerts(() => prepareStanding(db.env), 500)
+		await earnerGroups(groups, 2)
+		const retried = await standingAlerts(() => prepareStanding(db.env))
+
+		expect(retried).toHaveLength(1)
+	}, 60_000)
+
+	it("regression: a paced refresh matches the open refresh while the budget is not used up", async () => {
+		const [h, k, n] = [await user(), await user(), await user()]
+		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = ANY($1::int[])", [[h, k]])
+		const crowd = async () => [await user(), await user(), await user(), await user()]
+		const confirmedBy = async (early: number, value: 1 | -1, confirmer: number) => {
+			const target = await lyric(await user())
+			await vote(target, early, value, T0)
+			for (const [i, voter] of (await crowd()).entries()) await vote(target, voter, 1, T0 + 1 + i)
+			await vote(target, confirmer, 1, T0 + 4000)
+			await recalculateScore(db.env, target)
+		}
+		for (const key of [h, n]) {
+			for (let s = 0; s < 2; s++) {
+				await consensusOn(await lyric(await user()), [key, ...(await crowd()).slice(1)], 1)
+			}
+		}
+		await confirmedBy(n, -1, h)
+		await confirmedBy(k, 1, h)
+		await confirmedBy(k, 1, h)
+		await confirmedBy(k, -1, n)
+
+		await refreshStanding(db.env)
+
+		expect({
+			h: await hasStanding(h),
+			n: await hasStanding(n),
+			k: await hasStanding(k),
+		}).toEqual({ h: true, n: true, k: false })
+	}, 60_000)
+
+	it("regression: no alert when nothing was granted and the budget is zero", async () => {
+		db.cache.store.clear()
+		await withStandingConfig({ maxNew: 0 }, async () => {
+			expect(await standingAlerts(() => prepareStanding(db.env))).toEqual([])
+		})
 	})
 })

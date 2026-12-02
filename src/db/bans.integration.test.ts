@@ -958,7 +958,7 @@ describeIntegration("shadowban (integration)", () => {
 			])
 
 			const standing = await seedFreshKey("standing-key", "token-s")
-			await db.pool.query("UPDATE users SET standing_at = $2 WHERE id = $1", [standing, CREATED_AT])
+			await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [standing])
 
 			for (const keyId of ["member-key", "older-key", "cleared-key", "standing-key"]) {
 				expect(await setBanned(db.env, keyId, true, { source: "edge" })).toBe(false)

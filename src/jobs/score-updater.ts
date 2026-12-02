@@ -21,11 +21,12 @@ import {
 	voteHideKeepRule,
 } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
-import { refreshStanding } from "@/db/standing"
+import { type StandingRefresh, refreshStanding } from "@/db/standing"
 import { syncVoteCase, syncVoteCases } from "@/db/vote-cases"
 import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
+import { notify } from "@/utils/ntfy"
 
 const log = new Logger("cron")
 
@@ -353,9 +354,32 @@ export async function recomputeAllScores(env: Env): Promise<{ updated: number }>
 const DIRTY_LYRICS =
 	"SELECT id FROM lyrics WHERE score_gen <> score_done_gen AND deleted_at IS NULL"
 
+const STANDING_ALERT_KEY = "standing:new-alert"
+
+async function alertOnNewStanding(
+	env: Env,
+	{ added, deferred, left }: Pick<StandingRefresh, "added" | "deferred" | "left">
+): Promise<void> {
+	const { alertNewPerRun, maxNew, newWindowSec, alertQuietSec } = config.standing
+	const spent = left === 0 && added + deferred > 0
+	if (!spent && (added === 0 || added < Math.min(alertNewPerRun, maxNew))) return
+	if ((await env.CACHE.get(STANDING_ALERT_KEY)) !== null) return
+	const sent = await notify(
+		`One standing refresh granted ${added} new keys, ${deferred} deferred, ${left} left of ${maxNew} per ${newWindowSec / 3600} hours.`,
+		{ title: "Unison standing" }
+	)
+	if (sent) await env.CACHE.put(STANDING_ALERT_KEY, "1", { expirationTtl: alertQuietSec })
+}
+
 async function applyStanding(env: Env): Promise<void> {
-	const { flipped, passes } = await refreshStanding(env)
-	if (flipped.length > 0) log.info("standing changed", { users: flipped.length, passes })
+	const refresh = await refreshStanding(env)
+	const { flipped, passes, added, deferred, left } = refresh
+	if (flipped.length > 0) {
+		log.info("standing changed", { users: flipped.length, passes, added, deferred, left })
+	}
+	await alertOnNewStanding(env, refresh).catch((err) =>
+		log.error("standing alert failed", { error: String(err) })
+	)
 	await lapseUnqualifiedCases(env).catch((err) =>
 		log.error("report case lapse failed", { error: String(err) })
 	)
