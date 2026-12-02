@@ -607,7 +607,7 @@ const defaults = {
 
 const loaded = applyOverrides(
 	defaults,
-	["voteIntegrity", "freshKey"],
+	["voteIntegrity", "freshKey", "standing", "voteBudget"],
 	"VOTE_INTEGRITY_OVERRIDES",
 	process.env.VOTE_INTEGRITY_OVERRIDES
 )
