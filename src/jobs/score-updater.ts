@@ -21,7 +21,7 @@ import {
 	voteHideKeepRule,
 } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
-import { refreshStanding } from "@/db/standing"
+import { type StandingRefresh, refreshStanding } from "@/db/standing"
 import { syncVoteCase, syncVoteCases } from "@/db/vote-cases"
 import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
@@ -356,23 +356,28 @@ const DIRTY_LYRICS =
 
 const STANDING_ALERT_KEY = "standing:new-alert"
 
-async function alertOnNewStanding(env: Env, added: number, deferred: number): Promise<void> {
-	const { alertNewPerRun, maxNewPerRun, alertQuietSec } = config.standing
-	if (added < Math.min(alertNewPerRun, maxNewPerRun)) return
+async function alertOnNewStanding(
+	env: Env,
+	{ added, deferred, left }: Pick<StandingRefresh, "added" | "deferred" | "left">
+): Promise<void> {
+	const { alertNewPerRun, maxNew, newWindowSec, alertQuietSec } = config.standing
+	const spent = left === 0 && added + deferred > 0
+	if (added < Math.min(alertNewPerRun, maxNew) && !spent) return
 	if ((await env.CACHE.get(STANDING_ALERT_KEY)) !== null) return
-	await env.CACHE.put(STANDING_ALERT_KEY, "1", { expirationTtl: alertQuietSec })
-	await notify(
-		`One standing refresh granted ${added} new keys (limit ${maxNewPerRun}, ${deferred} deferred).`,
+	const sent = await notify(
+		`One standing refresh granted ${added} new keys, ${deferred} deferred, ${left} left of ${maxNew} per ${newWindowSec / 3600} hours.`,
 		{ title: "Unison standing" }
 	)
+	if (sent) await env.CACHE.put(STANDING_ALERT_KEY, "1", { expirationTtl: alertQuietSec })
 }
 
 async function applyStanding(env: Env): Promise<void> {
-	const { flipped, passes, added, deferred } = await refreshStanding(env)
+	const refresh = await refreshStanding(env)
+	const { flipped, passes, added, deferred, left } = refresh
 	if (flipped.length > 0) {
-		log.info("standing changed", { users: flipped.length, passes, added, deferred })
+		log.info("standing changed", { users: flipped.length, passes, added, deferred, left })
 	}
-	await alertOnNewStanding(env, added, deferred).catch((err) =>
+	await alertOnNewStanding(env, refresh).catch((err) =>
 		log.error("standing alert failed", { error: String(err) })
 	)
 	await lapseUnqualifiedCases(env).catch((err) =>

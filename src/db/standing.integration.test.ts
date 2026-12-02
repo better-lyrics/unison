@@ -82,18 +82,26 @@ describeIntegration("standing (integration)", () => {
 		(await db.pool.query("SELECT downvotes, standing_down FROM lyrics WHERE id = $1", [lyricsId]))
 			.rows[0]
 
-	async function withProbationFrom(at: number, run: () => Promise<void>) {
-		const previous = config.standing.probationFrom
-		Object.assign(config.standing, { probationFrom: at })
+	async function withStandingConfig(
+		patch: Partial<Record<keyof typeof config.standing, number>>,
+		run: () => Promise<void>
+	) {
+		const previous = { ...config.standing }
+		Object.assign(config.standing, patch)
 		try {
 			await run()
 		} finally {
-			Object.assign(config.standing, { probationFrom: previous })
+			Object.assign(config.standing, previous)
 		}
 	}
 
-	async function standingAlerts(run: () => Promise<unknown>): Promise<string[]> {
-		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null))
+	const withProbationFrom = (probationFrom: number, run: () => Promise<void>) =>
+		withStandingConfig({ probationFrom }, run)
+
+	async function standingAlerts(run: () => Promise<unknown>, status = 200): Promise<string[]> {
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () => new Response(null, { status }))
 		const previous = process.env.NTFY_TOPIC_URL
 		process.env.NTFY_TOPIC_URL = "https://ntfy.invalid/topic"
 		try {
@@ -118,6 +126,7 @@ describeIntegration("standing (integration)", () => {
 
 	beforeEach(async () => {
 		await wipeRevisionData(db)
+		await db.pool.query("UPDATE users SET standing_at = NULL WHERE standing_at IS NOT NULL")
 	})
 
 	it("an early voter who agreed across two submitters gains standing, a bandwagon voter does not", async () => {
@@ -605,22 +614,52 @@ describeIntegration("standing (integration)", () => {
 		expect(rows[0].created_at).toBeGreaterThan(T0)
 	})
 
-	it("grants at most maxNewPerRun new keys a run, highest net first, and keeps existing holders", async () => {
-		const { maxNewPerRun, earlyVoters } = config.standing
+	it("grants at most maxNew new keys a window, highest net first, and keeps existing holders", async () => {
+		const { maxNew, earlyVoters } = config.standing
 		const strong = await earnerGroups(1, 3)
 		const [holder] = strong
 		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [holder])
-		const weak = await earnerGroups(Math.ceil(maxNewPerRun / earlyVoters), 2)
+		const weak = await earnerGroups(Math.ceil(maxNew / earlyVoters), 2)
 		const fresh = [...strong.slice(1), ...weak]
 
 		await refreshStanding(db.env)
 
-		expect(await holding(fresh)).toBe(maxNewPerRun)
+		expect(await holding(fresh)).toBe(maxNew)
 		expect(await holding(strong)).toBe(strong.length)
+	}, 60_000)
+
+	it("regression: refreshes in one window grant no more than maxNew in total", async () => {
+		const { maxNew, earlyVoters } = config.standing
+		const fresh = await earnerGroups(Math.ceil(maxNew / earlyVoters) + 1, 2)
 
 		await refreshStanding(db.env)
+		await refreshStanding(db.env)
 
-		expect(await holding(fresh)).toBe(fresh.length)
+		expect(await holding(fresh)).toBe(maxNew)
+	}, 60_000)
+
+	it("regression: a holder confirmed only by a deferred key keeps its standing", async () => {
+		await withStandingConfig({ maxNew: 1 }, async () => {
+			const [ahead] = await earnerGroups(1, 3)
+			const [confirmer] = await earnerGroups(1, 2)
+			const holder = await user()
+			await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [holder])
+			for (let s = 0; s < 2; s++) {
+				const target = await lyric(await user())
+				const crowd = []
+				for (let i = 0; i < config.standing.earlyVoters - 1; i++) crowd.push(await user())
+				await consensusOn(target, [holder, ...crowd], 1, T0, false)
+				await vote(target, confirmer, 1, T0 + 4000)
+				await recalculateScore(db.env, target)
+			}
+
+			await refreshStanding(db.env)
+
+			expect(await hasStanding(ahead)).toBe(true)
+			expect(await hasStanding(confirmer)).toBe(false)
+			const { rows } = await db.pool.query("SELECT standing_at FROM users WHERE id = $1", [holder])
+			expect(rows[0].standing_at).toBe(1)
+		})
 	}, 60_000)
 
 	it("a downvote from a key in probation scores only after probation ends", async () => {
@@ -674,5 +713,16 @@ describeIntegration("standing (integration)", () => {
 
 		expect(first).toHaveLength(1)
 		expect(second).toEqual([])
+	}, 60_000)
+
+	it("regression: a failed alert send does not start the quiet period", async () => {
+		db.cache.store.clear()
+		const groups = Math.ceil(config.standing.alertNewPerRun / config.standing.earlyVoters)
+		await earnerGroups(groups, 2)
+		await standingAlerts(() => prepareStanding(db.env), 500)
+		await earnerGroups(groups, 2)
+		const retried = await standingAlerts(() => prepareStanding(db.env))
+
+		expect(retried).toHaveLength(1)
 	}, 60_000)
 })

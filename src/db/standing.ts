@@ -93,19 +93,11 @@ export interface StandingRefresh {
 	passes: number
 	added: number
 	deferred: number
+	left: number
 }
 
-export async function refreshStanding(env: Env): Promise<StandingRefresh> {
-	const uncapped = new Set(
-		(
-			await env.DB.prepare(
-				`SELECT u.id FROM users u WHERE u.standing_at IS NOT NULL OR ${freshKeyExempt("u")}`
-			).all<{ id: number }>()
-		).results.map((r) => Number(r.id))
-	)
-	const granted = new Set<number>()
-	const deferred = new Set<number>()
-	let added = 0
+async function grantUntilStable(env: Env, start: number[], admit: (id: number) => boolean) {
+	const granted = new Set(start)
 	let passes = 0
 	while (passes < maxRefreshPasses) {
 		passes++
@@ -115,17 +107,57 @@ export async function refreshStanding(env: Env): Promise<StandingRefresh> {
 		const before = granted.size
 		for (const r of earned.results) {
 			const id = Number(r.user_id)
-			if (granted.has(id)) continue
-			if (uncapped.has(id)) granted.add(id)
-			else if (added < config.standing.maxNewPerRun) {
-				granted.add(id)
-				added++
-			} else deferred.add(id)
+			if (!granted.has(id) && admit(id)) granted.add(id)
 		}
 		if (granted.size === before) break
 	}
-	const flipped = await writeStanding(env, [...granted])
-	return { flipped, passes, added, deferred: deferred.size }
+	return { granted, passes }
+}
+
+async function newStandingBudget(env: Env) {
+	const { maxNew, newWindowSec } = config.standing
+	const rows = await env.DB.prepare(
+		`SELECT u.id, u.standing_at IS NOT NULL AS holder, ${freshKeyExempt("u")} AS exempt,
+			COALESCE(u.standing_at > ${NOW_EPOCH} - ?, FALSE) AS recent
+		FROM users u WHERE u.standing_at IS NOT NULL OR ${freshKeyExempt("u")}`
+	)
+		.bind(newWindowSec)
+		.all<{ id: number; holder: boolean; exempt: boolean; recent: boolean }>()
+	const holders = new Set<number>()
+	const exempt = new Set<number>()
+	let recent = 0
+	for (const r of rows.results) {
+		const id = Number(r.id)
+		if (r.holder) holders.add(id)
+		if (r.exempt) exempt.add(id)
+		else if (r.recent) recent++
+	}
+	return { holders, exempt, budget: Math.max(0, maxNew - recent) }
+}
+
+export async function refreshStanding(env: Env): Promise<StandingRefresh> {
+	const { holders, exempt, budget } = await newStandingBudget(env)
+	const open = await grantUntilStable(env, [], () => true)
+	const kept = [...open.granted].filter((id) => holders.has(id) || exempt.has(id))
+	const deferred = new Set<number>()
+	let added = 0
+	const paced = await grantUntilStable(env, kept, (id) => {
+		if (exempt.has(id)) return true
+		if (added < budget) {
+			added++
+			return true
+		}
+		deferred.add(id)
+		return false
+	})
+	const flipped = await writeStanding(env, [...paced.granted])
+	return {
+		flipped,
+		passes: open.passes + paced.passes,
+		added,
+		deferred: deferred.size,
+		left: budget - added,
+	}
 }
 
 function writeStanding(env: Env, granted: number[]): Promise<number[]> {
