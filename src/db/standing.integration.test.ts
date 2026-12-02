@@ -672,10 +672,14 @@ describeIntegration("standing (integration)", () => {
 			await recalculateScore(db.env, target)
 			expect(await downvoteCounts(target)).toEqual({ downvotes: 0, standing_down: 0 })
 
-			await db.pool.query(
-				"UPDATE users SET standing_at = EXTRACT(EPOCH FROM NOW())::int - $2 WHERE id = $1",
+			const { rows } = await db.pool.query<{ at: number }>(
+				"UPDATE users SET standing_at = EXTRACT(EPOCH FROM NOW())::int - $2 - 1 WHERE id = $1 RETURNING standing_at AS at",
 				[key, config.standing.probationSec]
 			)
+			await db.pool.query("UPDATE lyrics SET score_updated_at = $2 WHERE id = $1", [
+				target,
+				rows[0].at,
+			])
 			await prepareStanding(db.env)
 
 			expect(await downvoteCounts(target)).toEqual({ downvotes: 1, standing_down: 1 })
