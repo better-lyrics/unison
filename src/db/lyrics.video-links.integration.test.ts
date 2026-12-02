@@ -45,7 +45,7 @@ describeIntegration("video-id lyric lookups route through the link table (integr
 				get: async () => null,
 				put: async () => {},
 				delete: async () => {},
-				incr: async () => 1,
+				bumpVersion: async () => 1,
 				sAdd: async () => {},
 			},
 		} as unknown as Env
@@ -262,7 +262,7 @@ describeIntegration("video-id lyric lookups route through the link table (integr
 				CACHE: {
 					get: async () => null,
 					put: async () => {},
-					incr: async () => 1,
+					bumpVersion: async () => 1,
 					sAdd: async () => {},
 					delete: async (key: string) => {
 						deleted.push(key)

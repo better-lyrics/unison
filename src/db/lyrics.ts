@@ -23,7 +23,12 @@ import {
 } from "@/db/predicates"
 import { closeOpenCasesForDeletedLyric, lockLyricCases } from "@/db/report-cases"
 import { updateReputations } from "@/db/reputation"
-import { markVideosDirty, markVideosRemoved, primaryCacheKey } from "@/db/serve-cache"
+import {
+	dropServedCopies,
+	markVideosDirty,
+	markVideosRemoved,
+	primaryCacheKey,
+} from "@/db/serve-cache"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import { type D1Compat, LOCK_NAMESPACE, advisoryXactLockIds } from "@/infra/database"
 import { Logger } from "@/infra/logger"
@@ -650,6 +655,11 @@ async function videosOfLyric(env: Env, lyricsId: number): Promise<string[]> {
 /** A lyric's served state changed but it was not removed: refresh the Worker instead of wiping it. */
 export async function refreshCacheForLyric(env: Env, lyricsId: number): Promise<void> {
 	await markVideosDirty(env, await videosOfLyric(env, lyricsId))
+}
+
+/** Drops Unison's own copies of what a lyric's videos serve, without pushing anything to the Worker. */
+export async function dropCacheForLyric(env: Env, lyricsId: number): Promise<void> {
+	await dropServedCopies(env, await videosOfLyric(env, lyricsId))
 }
 
 export async function invalidateCacheForLyric(

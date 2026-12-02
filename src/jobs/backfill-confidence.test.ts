@@ -50,7 +50,7 @@ function makeMockCache(initial: Record<string, string> = {}) {
 		async get(key: string) {
 			return store.get(key) ?? null
 		},
-		async incr() {
+		async bumpVersion() {
 			return 1
 		},
 		async sAdd() {},

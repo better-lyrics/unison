@@ -50,8 +50,8 @@ export function makeMemoryCache() {
 			store.set(key, value)
 			return true
 		},
-		async incr(key: string) {
-			const next = Number(store.get(key) ?? 0) + 1
+		async bumpVersion(key: string, atLeast: number) {
+			const next = Math.max(Number(store.get(key) ?? 0) + 1, Math.floor(atLeast))
 			store.set(key, String(next))
 			return next
 		},
@@ -59,6 +59,10 @@ export function makeMemoryCache() {
 			const set = sets.get(key) ?? new Set<string>()
 			for (const member of members) set.add(member)
 			sets.set(key, set)
+			return true
+		},
+		async sCard(key: string) {
+			return sets.get(key)?.size ?? 0
 		},
 		async sPop(key: string, count: number) {
 			const set = sets.get(key)

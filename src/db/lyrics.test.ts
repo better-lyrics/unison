@@ -91,7 +91,7 @@ interface MockCache {
 	put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void>
 	delete(key: string): Promise<void>
 	keys(pattern: string): Promise<string[]>
-	incr(key: string): Promise<number>
+	bumpVersion(key: string, atLeast: number): Promise<number>
 	sAdd(key: string, members: readonly string[]): Promise<void>
 }
 
@@ -112,7 +112,7 @@ function createMockCache(initial: Record<string, string> = {}): MockCache {
 			getCalls.push(key)
 			return store.get(key) ?? null
 		},
-		async incr() {
+		async bumpVersion() {
 			return 1
 		},
 		async sAdd() {},

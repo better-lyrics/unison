@@ -43,7 +43,7 @@ describeIntegration("curator leaderboard (integration)", () => {
 				return null
 			},
 			async put() {},
-			async incr() {
+			async bumpVersion() {
 				return 1
 			},
 			async sAdd() {},

@@ -193,23 +193,28 @@ export async function personalRanking(
 ): Promise<RankingPayload> {
 	if (userId === null || !shared.voting) return shared
 	const voted = await env.DB.prepare(
-		`SELECT ${ENTRY_COLUMNS}, v.vote FROM provider_votes v
+		`SELECT ${ENTRY_COLUMNS}, v.vote, v.provider AS claimed FROM provider_votes v
 		JOIN provider_entries e ON e.id = v.entry_id
 		WHERE v.user_id = ? AND e.video_id = ?
 		ORDER BY e.id
 		LIMIT ?`
 	)
 		.bind(userId, shared.videoId, config.providerRanking.maxEntries)
-		.all<EntryRow & { vote: number }>()
+		.all<EntryRow & { vote: number; claimed: string }>()
 	const votes = new Map(voted.results.map((r) => [r.fingerprint, Number(r.vote) as 1 | -1]))
 	const listed = new Set(shared.entries.map((e) => e.fingerprint))
 	return {
 		...shared,
 		entries: [
 			...shared.entries.map((e) => ({ ...e, userVote: votes.get(e.fingerprint) ?? null })),
+			// An entry only the caller has rated may list no provider yet (their vote is held): show it
+			// under the provider the caller saw, for the caller alone.
 			...voted.results
 				.filter((r) => !listed.has(r.fingerprint))
-				.map((r) => ({ ...toEntry(r), userVote: Number(r.vote) as 1 | -1 })),
+				.map((r) => ({
+					...toEntry(r.providers.length > 0 ? r : { ...r, providers: [r.claimed] }),
+					userVote: Number(r.vote) as 1 | -1,
+				})),
 		],
 	}
 }

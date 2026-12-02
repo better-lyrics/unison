@@ -141,7 +141,8 @@ Every concept has one owner. Some of them, so you know the pattern:
   `src/utils/provider-ranking.ts`, tunables in `config.providerRanking`. These tables stay out of the
   dump, search, the feed, leaderboards, standing, reputation and XP.
 - Served caches and the Worker refresh push: `src/db/serve-cache.ts` (`v:`, `r:`, `rv:` keys and the
-  dirty set), flushed by `src/jobs/refresh-flusher.ts`. Removals still invalidate.
+  dirty set), flushed by `src/jobs/refresh-flusher.ts`. Ranking versions never drop below the epoch in
+  milliseconds, so they survive a Redis loss. Removals still invalidate.
 - Badges: `src/db/badges/`. Committee seals: `src/db/committee.ts`, `src/db/boost.ts`,
   `src/routes/marks.ts`.
 - Supporter badge: memberships written only by `src/db/supporters.ts`, standing derived on read by

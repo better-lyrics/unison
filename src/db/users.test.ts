@@ -55,7 +55,7 @@ function makeMockCache() {
 		async get() {
 			return null
 		},
-		async incr() {
+		async bumpVersion() {
 			return 1
 		},
 		async sAdd() {},

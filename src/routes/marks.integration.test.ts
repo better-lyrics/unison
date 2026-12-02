@@ -39,7 +39,7 @@ describeIntegration("seal marks (integration)", () => {
 			async put(key: string, value: string) {
 				store.set(key, value)
 			},
-			async incr() {
+			async bumpVersion() {
 				return 1
 			},
 			async sAdd() {},
@@ -336,7 +336,7 @@ describe("buildSealMarks fast path (no approvals)", () => {
 					return null
 				},
 				async put() {},
-				async incr() {
+				async bumpVersion() {
 					return 1
 				},
 				async sAdd() {},

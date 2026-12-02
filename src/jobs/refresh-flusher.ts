@@ -1,13 +1,16 @@
 import { config } from "@/config"
 import { getPrimary } from "@/db/lyrics"
 import { type RankingPayload, buildSharedRanking, cacheSharedRanking } from "@/db/rankings"
-import { DIRTY_VIDEOS_KEY, rankingVersionKey } from "@/db/serve-cache"
+import { DIRTY_VIDEOS_KEY, nextRankingVersion } from "@/db/serve-cache"
 import { notifyLyricsInvalidated, pushRefresh } from "@/infra/blyrics-api"
 import { Logger } from "@/infra/logger"
 import { lyricResponse } from "@/services/served-lyric"
 import type { Env, LyricsResponse } from "@/types"
 
 const log = new Logger("refresh")
+
+/** The most items the Worker's /unison/refresh accepts in one request. */
+export const WORKER_REFRESH_LIMIT = 100
 
 export interface RefreshItem {
 	videoId: string
@@ -21,7 +24,7 @@ export interface RefreshItem {
  * the reads, so a payload read later can never carry a lower version than one read earlier.
  */
 export async function buildRefreshItem(env: Env, videoId: string): Promise<RefreshItem | null> {
-	const version = await env.CACHE.incr(rankingVersionKey(videoId))
+	const version = await nextRankingVersion(env, videoId)
 	if (version === null) return null
 	const primary = await getPrimary(env, videoId, { fresh: true })
 	const ranking = await buildSharedRanking(env, videoId, version, primary)
@@ -57,12 +60,21 @@ function chunkBySize(parts: { videoId: string; json: string }[], maxBytes: numbe
  * cannot be rebuilt or pushed falls back to the plain invalidation, so the Worker never keeps a copy
  * Unison could not vouch for.
  */
-export async function flushDirtyVideos(
-	env: Env
-): Promise<{ videos: number; pushed: number; invalidated: number }> {
-	const { batch, maxBodyBytes, timeoutMs } = config.providerRanking.refresh
+export type FlushResult = {
+	videos: number
+	pushed: number
+	invalidated: number
+	/** Videos still queued after this batch, when the batch was full; 0 otherwise. */
+	backlog: number
+}
+
+export async function flushDirtyVideos(env: Env): Promise<FlushResult> {
+	const { maxBodyBytes, timeoutMs } = config.providerRanking.refresh
+	const batch = Math.max(1, Math.min(config.providerRanking.refresh.batch, WORKER_REFRESH_LIMIT))
 	const videoIds = await env.CACHE.sPop(DIRTY_VIDEOS_KEY, batch)
-	if (videoIds.length === 0) return { videos: 0, pushed: 0, invalidated: 0 }
+	if (videoIds.length === 0) return { videos: 0, pushed: 0, invalidated: 0, backlog: 0 }
+	// Only a full batch can have left videos behind, so an idle queue costs no extra round trip.
+	const backlog = videoIds.length < batch ? 0 : ((await env.CACHE.sCard(DIRTY_VIDEOS_KEY)) ?? 0)
 
 	const parts: { videoId: string; json: string }[] = []
 	const fallback: string[] = []
@@ -84,7 +96,7 @@ export async function flushDirtyVideos(
 		else fallback.push(...chunk.map((p) => p.videoId))
 	}
 	notifyLyricsInvalidated(env, fallback)
-	return { videos: videoIds.length, pushed, invalidated: fallback.length }
+	return { videos: videoIds.length, pushed, invalidated: fallback.length, backlog }
 }
 
 export function startRefreshFlusher(env: Env): () => void {
@@ -94,6 +106,9 @@ export function startRefreshFlusher(env: Env): () => void {
 		running = true
 		flushDirtyVideos(env)
 			.then((result) => {
+				if (result.backlog > config.providerRanking.refresh.backlogWarn) {
+					log.warn("refresh backlog growing", result)
+				}
 				if (result.invalidated > 0) log.warn("refresh fell back to invalidation", result)
 				else if (result.videos > 0) log.debug("refresh flushed", result)
 			})

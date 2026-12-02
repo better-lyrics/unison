@@ -1,5 +1,5 @@
 import { NOW_EPOCH } from "@/db/predicates"
-import { markVideosDirty } from "@/db/serve-cache"
+import { dropServedCopies, markVideosDirty } from "@/db/serve-cache"
 import { spendVoteBudgetOn } from "@/db/vote-budget"
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
@@ -29,29 +29,22 @@ export interface ProviderVoteResult {
 	countsAt: number | null
 }
 
-// An entry is in the shared ranking once a vote counts on it or it is hidden; see rankings.ts.
-const IN_RANKING =
-	"(vote_count > 0 OR vote_hidden_since IS NOT NULL OR report_hidden_at IS NOT NULL)"
-
 /**
- * Finds or creates the entry, recording the provider as one that serves it. The row exists only
- * because someone rated it; a newly seen provider changes the ranking only when the entry is in it.
+ * Finds or creates the entry. A new entry lists no provider: a provider joins `providers[]` only
+ * through a vote that counts (see countedProviders in the score updater), so neither a report, a
+ * held vote nor a repeated one can lift the entry's prior. The sync type and line count are the first
+ * writer's.
  */
 async function upsertEntry(env: Env, ref: ProviderEntryRef): Promise<number> {
 	const row = await env.DB.prepare(
 		`INSERT INTO provider_entries (video_id, fingerprint, providers, sync_type, line_count)
-		VALUES (?, ?, ARRAY[?]::text[], ?, ?)
-		ON CONFLICT (video_id, fingerprint) DO UPDATE
-			SET providers = array_append(provider_entries.providers, EXCLUDED.providers[1])
-			WHERE NOT (EXCLUDED.providers[1] = ANY(provider_entries.providers))
-		RETURNING id, ${IN_RANKING} AS ranked`
+		VALUES (?, ?, '{}'::text[], ?, ?)
+		ON CONFLICT (video_id, fingerprint) DO NOTHING
+		RETURNING id`
 	)
-		.bind(ref.videoId, ref.fingerprint, ref.provider, ref.syncType, ref.lineCount)
-		.first<{ id: number; ranked: boolean }>()
-	if (row) {
-		if (row.ranked) await markVideosDirty(env, [ref.videoId], { primary: false })
-		return Number(row.id)
-	}
+		.bind(ref.videoId, ref.fingerprint, ref.syncType, ref.lineCount)
+		.first<{ id: number }>()
+	if (row) return Number(row.id)
 	const existing = await findEntryId(env, ref.videoId, ref.fingerprint)
 	if (existing === null) throw new Error("provider entry vanished during upsert")
 	return existing
@@ -93,12 +86,12 @@ async function castAttempt(
 	}
 
 	const write = existing
-		? `UPDATE provider_votes SET vote = ?, created_at = ${NOW_EPOCH}
+		? `UPDATE provider_votes SET vote = ?, provider = ?, created_at = ${NOW_EPOCH}
 			WHERE entry_id = ? AND user_id = ? RETURNING 1 AS written`
-		: `INSERT INTO provider_votes (vote, entry_id, user_id) VALUES (?, ?, ?)
+		: `INSERT INTO provider_votes (vote, provider, entry_id, user_id) VALUES (?, ?, ?, ?)
 			ON CONFLICT (entry_id, user_id) DO NOTHING RETURNING 1 AS written`
 	const { written, gen, countsAt } = await writeProviderVote(env, entryId, async (tx) => {
-		const row = await tx.prepare(write).bind(vote, entryId, userId).first()
+		const row = await tx.prepare(write).bind(vote, ref.provider, entryId, userId).first()
 		if (!row) return false
 		const release = await spendVoteBudgetOn(tx, userId, { kind: "provider", id: entryId }, vote)
 		const held = await tx
@@ -116,7 +109,7 @@ async function castAttempt(
 		return { success: false, message: "Already voted", countsAt: null }
 	}
 
-	await recalculateAfterVote(env, entryId, gen)
+	await recalculateAfterVote(env, entryId, ref.videoId, gen)
 	log.info(existing ? "provider vote changed" : "provider vote cast", {
 		entryId,
 		videoId: ref.videoId,
@@ -148,7 +141,7 @@ export async function removeProviderVote(
 	})
 	if (!written) return { success: false, message: "No vote to remove" }
 
-	await recalculateAfterVote(env, entryId, gen)
+	await recalculateAfterVote(env, entryId, videoId, gen)
 	log.info("provider vote removed", { entryId, videoId, userId })
 	return { success: true, message: "Vote removed" }
 }
@@ -171,13 +164,26 @@ async function writeProviderVote(
 	})
 }
 
-// The recalculation marks the video dirty only when the entry's served score or hide moved, so a
-// held vote never reaches the Worker.
-async function recalculateAfterVote(env: Env, entryId: number, gen: string | null): Promise<void> {
+// The recalculation pushes the video to the Worker only when the entry's served state moved, so a
+// held vote never reaches it. Unison's own ranking copy is dropped either way: it is cheap, and it
+// heals a copy a missed refresh left behind.
+async function recalculateAfterVote(
+	env: Env,
+	entryId: number,
+	videoId: string,
+	gen: string | null
+): Promise<void> {
 	if (gen === null) return
-	await recalculateProviderEntry(env, entryId, { marked: gen }).catch((err) =>
+	try {
+		if (await recalculateProviderEntry(env, entryId, { marked: gen })) return
+		await dropServedCopies(env, [videoId], { primary: false })
+	} catch (err) {
 		log.error("provider vote recalculation failed", { entryId, error: String(err) })
-	)
+		// Nothing proved the vote a no-op, so refresh as if it moved the ranking.
+		await markVideosDirty(env, [videoId], { primary: false }).catch((refreshErr) =>
+			log.error("provider vote refresh failed", { entryId, error: String(refreshErr) })
+		)
+	}
 }
 
 export async function submitProviderReport(

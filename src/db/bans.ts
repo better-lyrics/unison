@@ -11,7 +11,7 @@ import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import { recordReleasedFillsFor } from "@/jobs/release-fresh-uploads"
-import { settleBans } from "@/jobs/score-updater"
+import { recalculateProviderVotesOf, settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 
 const log = new Logger("db")
@@ -84,6 +84,12 @@ export async function setBannedMany(
 				[...lyricsIds].sort((a, b) => a - b),
 				invalidated,
 				releasedWhileBanned
+			)
+		}
+		// Provider votes stop (or start) counting now, not at the next drift check.
+		if (count > 0) {
+			await recalculateProviderVotesOf(env, userIds).catch((err) =>
+				log.error("ban follow-up failed", { step: "provider entries", error: String(err) })
 			)
 		}
 	}
