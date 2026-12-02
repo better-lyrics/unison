@@ -11,7 +11,7 @@ import {
 	seedUser,
 	wipeRevisionData,
 } from "@/test/integration-harness"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 const T0 = 1_790_000_000
 
@@ -58,6 +58,54 @@ describeIntegration("standing (integration)", () => {
 	const hasStanding = async (userId: number): Promise<boolean> =>
 		(await db.pool.query("SELECT standing_at FROM users WHERE id = $1", [userId])).rows[0]
 			.standing_at !== null
+
+	async function earnerGroups(groups: number, lyricsEach: number): Promise<number[]> {
+		const keys: number[] = []
+		for (let g = 0; g < groups; g++) {
+			const group = []
+			for (let i = 0; i < config.standing.earlyVoters; i++) group.push(await user())
+			for (let s = 0; s < lyricsEach; s++) await consensusOn(await lyric(await user()), group, 1)
+			keys.push(...group)
+		}
+		return keys
+	}
+
+	const holding = async (keys: number[]): Promise<number> =>
+		(
+			await db.pool.query(
+				"SELECT COUNT(*)::int AS n FROM users WHERE id = ANY($1::int[]) AND standing_at IS NOT NULL",
+				[keys]
+			)
+		).rows[0].n
+
+	const downvoteCounts = async (lyricsId: number) =>
+		(await db.pool.query("SELECT downvotes, standing_down FROM lyrics WHERE id = $1", [lyricsId]))
+			.rows[0]
+
+	async function withProbationFrom(at: number, run: () => Promise<void>) {
+		const previous = config.standing.probationFrom
+		Object.assign(config.standing, { probationFrom: at })
+		try {
+			await run()
+		} finally {
+			Object.assign(config.standing, { probationFrom: previous })
+		}
+	}
+
+	async function standingAlerts(run: () => Promise<unknown>): Promise<string[]> {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null))
+		const previous = process.env.NTFY_TOPIC_URL
+		process.env.NTFY_TOPIC_URL = "https://ntfy.invalid/topic"
+		try {
+			await run()
+			return fetchSpy.mock.calls
+				.map((c) => String((c[1]?.headers as Record<string, string>).Title))
+				.filter((title) => title === "Unison standing")
+		} finally {
+			process.env.NTFY_TOPIC_URL = previous
+			fetchSpy.mockRestore()
+		}
+	}
 
 	beforeAll(async () => {
 		db = await openIntegrationDb()
@@ -556,4 +604,75 @@ describeIntegration("standing (integration)", () => {
 		expect(rows[0].first_cast_at).toBe(T0)
 		expect(rows[0].created_at).toBeGreaterThan(T0)
 	})
+
+	it("grants at most maxNewPerRun new keys a run, highest net first, and keeps existing holders", async () => {
+		const { maxNewPerRun, earlyVoters } = config.standing
+		const strong = await earnerGroups(1, 3)
+		const [holder] = strong
+		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [holder])
+		const weak = await earnerGroups(Math.ceil(maxNewPerRun / earlyVoters), 2)
+		const fresh = [...strong.slice(1), ...weak]
+
+		await refreshStanding(db.env)
+
+		expect(await holding(fresh)).toBe(maxNewPerRun)
+		expect(await holding(strong)).toBe(strong.length)
+
+		await refreshStanding(db.env)
+
+		expect(await holding(fresh)).toBe(fresh.length)
+	}, 60_000)
+
+	it("a downvote from a key in probation scores only after probation ends", async () => {
+		await withProbationFrom(T0, async () => {
+			const [key] = await earnerGroups(1, 2)
+			await refreshStanding(db.env)
+			expect(await hasStanding(key)).toBe(true)
+			const target = await lyric(await user())
+			await vote(target, key, -1, config.standing.scoredVotesFrom + 1)
+			await recalculateScore(db.env, target)
+			expect(await downvoteCounts(target)).toEqual({ downvotes: 0, standing_down: 0 })
+
+			await db.pool.query(
+				"UPDATE users SET standing_at = EXTRACT(EPOCH FROM NOW())::int - $2 WHERE id = $1",
+				[key, config.standing.probationSec]
+			)
+			await prepareStanding(db.env)
+
+			expect(await downvoteCounts(target)).toEqual({ downvotes: 1, standing_down: 1 })
+		})
+	})
+
+	it("a holder from before probationFrom scores at once while a later grant waits", async () => {
+		await withProbationFrom(T0, async () => {
+			const before = await user()
+			const after = await user()
+			await db.pool.query("UPDATE users SET standing_at = $2 WHERE id = $1", [before, T0 - 1])
+			await db.pool.query(
+				"UPDATE users SET standing_at = EXTRACT(EPOCH FROM NOW())::int WHERE id = $1",
+				[after]
+			)
+			const early = await lyric(await user())
+			const late = await lyric(await user())
+			await vote(early, before, -1, config.standing.scoredVotesFrom + 1)
+			await vote(late, after, -1, config.standing.scoredVotesFrom + 1)
+			await recalculateScore(db.env, early)
+			await recalculateScore(db.env, late)
+
+			expect(await downvoteCounts(early)).toEqual({ downvotes: 1, standing_down: 1 })
+			expect(await downvoteCounts(late)).toEqual({ downvotes: 0, standing_down: 0 })
+		})
+	})
+
+	it("sends one alert when a run grants alertNewPerRun new keys, then stays quiet", async () => {
+		db.cache.store.clear()
+		const groups = Math.ceil(config.standing.alertNewPerRun / config.standing.earlyVoters)
+		await earnerGroups(groups, 2)
+		const first = await standingAlerts(() => prepareStanding(db.env))
+		await earnerGroups(groups, 2)
+		const second = await standingAlerts(() => prepareStanding(db.env))
+
+		expect(first).toHaveLength(1)
+		expect(second).toEqual([])
+	}, 60_000)
 })

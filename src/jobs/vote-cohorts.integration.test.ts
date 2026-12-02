@@ -1321,7 +1321,7 @@ describeIntegration("vote cohort detector", () => {
 			}
 			await runCliquePass(db.env, NOW, LIVE)
 			const [strike] = await strikes()
-			await db.pool.query("UPDATE users SET standing_at = $1 WHERE id = $2", [NOW, farm[0]])
+			await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = $1", [farm[0]])
 
 			await banHeldVoters(db.env, strike.id, await seedCouncilMember(db, `stand-${process.pid}`))
 

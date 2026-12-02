@@ -26,6 +26,7 @@ import { syncVoteCase, syncVoteCases } from "@/db/vote-cases"
 import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
+import { notify } from "@/utils/ntfy"
 
 const log = new Logger("cron")
 
@@ -353,9 +354,27 @@ export async function recomputeAllScores(env: Env): Promise<{ updated: number }>
 const DIRTY_LYRICS =
 	"SELECT id FROM lyrics WHERE score_gen <> score_done_gen AND deleted_at IS NULL"
 
+const STANDING_ALERT_KEY = "standing:new-alert"
+
+async function alertOnNewStanding(env: Env, added: number, deferred: number): Promise<void> {
+	const { alertNewPerRun, maxNewPerRun, alertQuietSec } = config.standing
+	if (added < Math.min(alertNewPerRun, maxNewPerRun)) return
+	if ((await env.CACHE.get(STANDING_ALERT_KEY)) !== null) return
+	await env.CACHE.put(STANDING_ALERT_KEY, "1", { expirationTtl: alertQuietSec })
+	await notify(
+		`One standing refresh granted ${added} new keys (limit ${maxNewPerRun}, ${deferred} deferred).`,
+		{ title: "Unison standing" }
+	)
+}
+
 async function applyStanding(env: Env): Promise<void> {
-	const { flipped, passes } = await refreshStanding(env)
-	if (flipped.length > 0) log.info("standing changed", { users: flipped.length, passes })
+	const { flipped, passes, added, deferred } = await refreshStanding(env)
+	if (flipped.length > 0) {
+		log.info("standing changed", { users: flipped.length, passes, added, deferred })
+	}
+	await alertOnNewStanding(env, added, deferred).catch((err) =>
+		log.error("standing alert failed", { error: String(err) })
+	)
 	await lapseUnqualifiedCases(env).catch((err) =>
 		log.error("report case lapse failed", { error: String(err) })
 	)
