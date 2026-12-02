@@ -47,7 +47,7 @@ import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
-import { recalculateScore, settleBans } from "@/jobs/score-updater"
+import { recalculateProviderVotesOf, recalculateScore, settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 import { sha256Hex } from "@/utils/hash"
 import type { CohortStrikeKind } from "@/utils/strike-kinds"
@@ -206,6 +206,10 @@ async function refreshVotedLyrics(env: Env, submitterId: number, keyIds: number[
 	}
 	const scope = new Set([submitterId, ...keyIds, ...(await votersOn(env, lyricsIds))])
 	await updateReputations(env, [...scope])
+	// The struck keys' provider votes are reweighed now too, not at the next drift check.
+	await recalculateProviderVotesOf(env, keyIds).catch((err) =>
+		log.error("provider entry recalculation failed", { keys: keyIds.length, error: String(err) })
+	)
 }
 
 export async function undoVoteStrike(

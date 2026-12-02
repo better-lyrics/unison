@@ -23,8 +23,10 @@ export function scoreEveryCountedVote(): void {
 
 export function makeMemoryCache() {
 	const store = new Map<string, string>()
+	const sets = new Map<string, Set<string>>()
 	return {
 		store,
+		sets,
 		async get(key: string) {
 			return store.get(key) ?? null
 		},
@@ -46,6 +48,33 @@ export function makeMemoryCache() {
 		async setNX(key: string, value: string) {
 			if (store.has(key)) return false
 			store.set(key, value)
+			return true
+		},
+		async bumpVersion(key: string, atLeast: number) {
+			const next = Math.max(Number(store.get(key) ?? 0) + 1, Math.floor(atLeast))
+			store.set(key, String(next))
+			return next
+		},
+		async sAdd(key: string, members: readonly string[]) {
+			const set = sets.get(key) ?? new Set<string>()
+			for (const member of members) set.add(member)
+			sets.set(key, set)
+			return true
+		},
+		async sCard(key: string) {
+			return sets.get(key)?.size ?? 0
+		},
+		async sPop(key: string, count: number) {
+			const set = sets.get(key)
+			if (!set) return []
+			const popped = [...set].slice(0, count)
+			for (const member of popped) set.delete(member)
+			return popped
+		},
+		async putIfNewer<T extends { version: number }>(key: string, value: T) {
+			const current = store.get(key)
+			if (current && Number(JSON.parse(current).version) >= value.version) return false
+			store.set(key, JSON.stringify(value))
 			return true
 		},
 	}
@@ -164,6 +193,7 @@ export async function wipeRevisionData(db: IntegrationDb): Promise<void> {
 	await db.pool.query("DELETE FROM committee_members")
 	await db.pool.query("DELETE FROM contribution_events")
 	await db.pool.query("DELETE FROM request_fulfillments")
+	await db.pool.query("DELETE FROM provider_entries")
 	await db.pool.query("DELETE FROM votes")
 	await db.pool.query("DELETE FROM reports")
 	await db.pool.query("DELETE FROM lyrics")
@@ -174,6 +204,7 @@ export async function wipeRevisionData(db: IntegrationDb): Promise<void> {
 	await db.pool.query("DELETE FROM vote_strikes")
 	await db.pool.query("DELETE FROM users")
 	db.cache.store.clear()
+	db.cache.sets.clear()
 }
 
 export async function seedUser(

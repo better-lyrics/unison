@@ -409,6 +409,48 @@ const defaults = {
 		},
 	},
 
+	// Crowd-ranked lyric sources. Priors are keyed by the extension's LyricSourceKey and seeded from its
+	// default order (1 - index/15); bump priorsVersion whenever they change.
+	providerRanking: {
+		providerVoting: true,
+		priorsVersion: 1,
+		w: 2,
+		priors: {
+			"bLyrics-richsynced": 1,
+			"unison-richsynced": 14 / 15,
+			"spicy-richsynced": 13 / 15,
+			"binimum-richsynced": 12 / 15,
+			"unison-wordsynced": 11 / 15,
+			"portato-richsynced": 10 / 15,
+			"bLyrics-synced": 9 / 15,
+			"unison-synced": 8 / 15,
+			"spicy-synced": 7 / 15,
+			"yt-captions": 6 / 15,
+			"binimum-synced": 5 / 15,
+			"lrclib-synced": 4 / 15,
+			"legato-synced": 3 / 15,
+			"yt-lyrics": 2 / 15,
+			"unison-plain": 1 / 15,
+			"lrclib-plain": 0,
+		},
+		maxEntries: 50,
+		maxLineCount: 10_000,
+		cacheTtlSeconds: 3600,
+		reportHide: {
+			threshold: 3,
+			reasons: ["wrong_song"],
+		},
+		refresh: {
+			intervalMs: 5000,
+			/** Videos per push; capped at the Worker's limit of 100 whatever an override says. */
+			batch: 100,
+			maxBodyBytes: 4 * 1024 * 1024,
+			timeoutMs: 5000,
+			/** Queued videos left after a flush above which each flush logs a backlog warning. */
+			backlogWarn: 1000,
+		},
+	},
+
 	exploration: {
 		enabled: true,
 		epsilon: { low: 0.3, medium: 0.1, high: 0.03 },
@@ -620,9 +662,10 @@ const defaults = {
 
 const loaded = applyOverrides(
 	defaults,
-	["voteIntegrity", "freshKey", "standing", "voteBudget", "board"],
+	["voteIntegrity", "freshKey", "standing", "voteBudget", "board", "providerRanking"],
 	"VOTE_INTEGRITY_OVERRIDES",
-	process.env.VOTE_INTEGRITY_OVERRIDES
+	process.env.VOTE_INTEGRITY_OVERRIDES,
+	["providerRanking.w", "providerRanking.priors"]
 )
 
 export const config = loaded.config

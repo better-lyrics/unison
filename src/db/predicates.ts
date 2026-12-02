@@ -183,6 +183,24 @@ const scoresCountedVote = () =>
 
 export const scoredVotePredicate = () => `(${COUNTED_VOTE_PREDICATE} AND ${scoresCountedVote()})`
 
+/** The user owns a live Unison lyric serving the video, so burying the providers beside it pays. */
+export const ownsLiveLyricFor = (userIdExpr: string, videoIdExpr: string) => `EXISTS (
+	SELECT 1 FROM lyrics rv_own
+	WHERE rv_own.submitter_id = ${userIdExpr} AND rv_own.deleted_at IS NULL
+		AND ${videoServesExpr("rv_own.", videoIdExpr)}
+)`
+
+export const providerRivalDownvote = (videoIdExpr: string) =>
+	`(v.vote = -1 AND ${ownsLiveLyricFor("v.user_id", videoIdExpr)})`
+
+/**
+ * scoredVotePredicate for provider_votes `v` joined to users `u`, on an entry for `videoIdExpr`.
+ * Provider votes have no pre-standing history to grandfather, so a downvote always needs standing.
+ */
+export const providerScoredVotePredicate = (videoIdExpr: string) =>
+	`(${COUNTED_VOTER_PREDICATE} AND ${VOTE_COUNTS_NOW} AND NOT ${providerRivalDownvote(videoIdExpr)}
+		AND (v.vote = 1 OR ${hasStanding("u")}))`
+
 export const voteHideKeepRule = () => `COALESCE((
 	SELECT COUNT(*) >= 2 AND COUNT(*) FILTER (WHERE v.vote = -1) >= ${autoHide.downvoteRatio} * COUNT(*)
 	FROM votes v

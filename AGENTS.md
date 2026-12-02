@@ -130,6 +130,14 @@ Every concept has one owner. Some of them, so you know the pattern:
 - Vote cohorts and cliques: `runCohortDetector` and `runCliquePass` in `src/jobs/vote-integrity.ts`
   (reads in `src/db/vote-cohorts.ts`, rules in `src/utils/vote-cohort.ts`, strikes and holds written
   only by `src/db/vote-strikes.ts`).
+- Provider ranking (votes on other sources' lyrics, by fingerprint): writes in
+  `src/db/provider-entries.ts`, scoring and hides in `src/jobs/score-updater.ts`
+  (`recalculateProviderEntry`), the payload in `src/db/rankings.ts`, priors and rank math in
+  `src/utils/provider-ranking.ts`, tunables in `config.providerRanking`. These tables stay out of the
+  dump, search, the feed, leaderboards, standing, reputation and XP.
+- Served caches and the Worker refresh push: `src/db/serve-cache.ts` (`v:`, `r:`, `rv:` keys and the
+  dirty set), flushed by `src/jobs/refresh-flusher.ts`. Ranking versions never drop below the epoch in
+  milliseconds, so they survive a Redis loss. Removals still invalidate.
 - Badges: `src/db/badges/`. Committee seals: `src/db/committee.ts`, `src/db/boost.ts`,
   `src/routes/marks.ts`.
 - Lyric content and revisions: `src/db/lyric-revisions.ts`, `src/services/lyric-revisions.ts`.

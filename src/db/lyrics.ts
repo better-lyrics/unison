@@ -23,6 +23,12 @@ import {
 } from "@/db/predicates"
 import { closeOpenCasesForDeletedLyric, lockLyricCases } from "@/db/report-cases"
 import { updateReputations } from "@/db/reputation"
+import {
+	dropServedCopies,
+	markVideosDirty,
+	markVideosRemoved,
+	primaryCacheKey,
+} from "@/db/serve-cache"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import { type D1Compat, LOCK_NAMESPACE, advisoryXactLockIds } from "@/infra/database"
 import { Logger } from "@/infra/logger"
@@ -74,14 +80,19 @@ async function hydrateSubmitter(env: Env, row: LyricsRow): Promise<void> {
 	}
 }
 
-export const primaryCacheKey = (videoId: string) => `v:${videoId}`
+export { primaryCacheKey }
 
 const SERVABLE_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_WITH_SUBMITTER}`
 const OWN_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${OWNER_HIDE_PREDICATE_JOINED}`
 const PRIMARY_ORDER = `ORDER BY (CASE WHEN ${PROVEN_EXPR_JOINED} THEN 1 ELSE 0 END) DESC, ${RANKING_EXPR_VARIANT} DESC`
 
-async function getPrimary(env: Env, videoId: string): Promise<LyricsRow | null> {
-	const cached = await env.CACHE.get(primaryCacheKey(videoId))
+/** The lyric everyone is served for a video. `fresh` skips the cached copy and rewrites it. */
+export async function getPrimary(
+	env: Env,
+	videoId: string,
+	opts: { fresh?: boolean } = {}
+): Promise<LyricsRow | null> {
+	const cached = opts.fresh ? null : await env.CACHE.get(primaryCacheKey(videoId))
 	if (cached) {
 		try {
 			const row = JSON.parse(cached) as LyricsRow
@@ -111,6 +122,7 @@ async function getPrimary(env: Env, videoId: string): Promise<LyricsRow | null> 
 		await cacheResult(env, result, videoId)
 		log.debug("found by videoId", { videoId, id: result.id })
 	} else {
+		if (opts.fresh) await env.CACHE.delete(primaryCacheKey(videoId))
 		log.debug("not found by videoId", { videoId })
 	}
 
@@ -195,12 +207,20 @@ export async function findByVideoId(
 	return (await findServedByVideoId(env, videoId, keyId, keyFresh))?.row ?? null
 }
 
+export interface ServedLookup {
+	row: LyricsRow
+	variant: ServedVariant
+	/** With client-side exploration: the cold challenger the caller may try instead of `row`. */
+	challenger?: LyricsRow
+}
+
 export async function findServedByVideoId(
 	env: Env,
 	videoId: string,
 	keyId: string | null = null,
-	keyFresh = false
-): Promise<{ row: LyricsRow; variant: ServedVariant } | null> {
+	keyFresh = false,
+	opts: { explore?: "server" | "client" } = {}
+): Promise<ServedLookup | null> {
 	const primary = await getPrimary(env, videoId)
 	if (!primary) {
 		const own = keyId && keyFresh ? await findOwnVariant(env, videoId, keyId) : null
@@ -213,14 +233,17 @@ export async function findServedByVideoId(
 	if (own) return { row: own, variant: "own" }
 	if (!config.exploration.enabled) return served
 
+	// The client flips its own coin, so it gets the arm Unison would pick whenever one exists.
+	const clientExplores = opts.explore === "client"
 	const bucket = hashBucket(keyId, videoId)
 	const eps = epsilonForTier(primary.confidence)
-	if (bucket >= eps) return served
+	if (!clientExplores && bucket >= eps) return served
 
 	const challengers = await findEligibleChallengers(env, videoId, primary)
 	if (challengers.length === 0) return served
 
 	const arm = selectArm(challengers, hashSeed(keyId, videoId))
+	if (clientExplores) return { ...served, challenger: arm }
 	exploreLog.info("explore.serve", {
 		videoId,
 		incumbentId: primary.id,
@@ -613,16 +636,12 @@ export async function invalidateCacheForVideos(
 	videoIds: string[],
 	sink?: Set<string>
 ): Promise<void> {
-	await Promise.all(videoIds.map((videoId) => env.CACHE.delete(primaryCacheKey(videoId))))
+	await markVideosRemoved(env, videoIds)
 	if (sink) for (const videoId of videoIds) sink.add(videoId)
 	else notifyLyricsInvalidated(env, videoIds)
 }
 
-export async function invalidateCacheForLyric(
-	env: Env,
-	lyricsId: number,
-	sink?: Set<string>
-): Promise<void> {
+async function videosOfLyric(env: Env, lyricsId: number): Promise<string[]> {
 	const rows = await env.DB.prepare(
 		`SELECT video_id FROM lyrics_video_ids WHERE lyrics_id = ?
 		 UNION
@@ -630,11 +649,25 @@ export async function invalidateCacheForLyric(
 	)
 		.bind(lyricsId, lyricsId)
 		.all<{ video_id: string }>()
-	await invalidateCacheForVideos(
-		env,
-		rows.results.map((r) => r.video_id),
-		sink
-	)
+	return rows.results.map((r) => r.video_id)
+}
+
+/** A lyric's served state changed but it was not removed: refresh the Worker instead of wiping it. */
+export async function refreshCacheForLyric(env: Env, lyricsId: number): Promise<void> {
+	await markVideosDirty(env, await videosOfLyric(env, lyricsId))
+}
+
+/** Drops Unison's own copies of what a lyric's videos serve, without pushing anything to the Worker. */
+export async function dropCacheForLyric(env: Env, lyricsId: number): Promise<void> {
+	await dropServedCopies(env, await videosOfLyric(env, lyricsId))
+}
+
+export async function invalidateCacheForLyric(
+	env: Env,
+	lyricsId: number,
+	sink?: Set<string>
+): Promise<void> {
+	await invalidateCacheForVideos(env, await videosOfLyric(env, lyricsId), sink)
 }
 
 export async function invalidateCacheForSubmitter(

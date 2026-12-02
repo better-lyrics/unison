@@ -36,7 +36,7 @@ describe("resyncVoteCounts", () => {
 		const result = await resyncVoteCounts({ DB: db } as unknown as Env)
 
 		expect(result.repaired).toBe(0)
-		expect(calls).toHaveLength(1)
+		expect(calls.map((c) => c.sql.match(/FROM (\w+)/)?.[1])).toEqual(["lyrics", "provider_entries"])
 	})
 
 	it("recalculates every drifted live row through recalculateScore", async () => {

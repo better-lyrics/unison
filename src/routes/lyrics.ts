@@ -4,6 +4,7 @@ import { parseFeedFilters } from "@/db/feed-filters"
 import { getFulfillmentByLyricsId } from "@/db/fulfillments"
 import { getRevisionBar, getRevisionBars, listSuggestionsForOwner } from "@/db/lyric-revisions"
 import {
+	type ServedVariant,
 	findServedByVideoId,
 	findVariantsByVideoId,
 	getLyricsById,
@@ -12,6 +13,7 @@ import {
 	softDeleteLyrics,
 	submitLyrics,
 } from "@/db/lyrics"
+import { getRanking } from "@/db/rankings"
 import { keyAccount } from "@/db/users"
 import { getUserVote, getUserVotesForIds } from "@/db/votes"
 import { Logger } from "@/infra/logger"
@@ -19,8 +21,9 @@ import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { toFeedResponse } from "@/routes/feed"
 import { toResponse, toSearchResponse } from "@/routes/lyrics.transformers"
 import { buildSealMarks, peopleIds, resolveActors } from "@/routes/marks"
+import { lyricResponse } from "@/services/served-lyric"
 import { findLyricsByTrack } from "@/services/track-lookup"
-import type { Env, LyricsResponse, LyricsSubmission } from "@/types"
+import type { Env, LyricsResponse, LyricsRow, LyricsSubmission } from "@/types"
 import { ALBUM_HINT, isValidAlbum } from "@/utils/album"
 import { eitherAuth } from "@/utils/either-auth"
 import { ErrorCode, buildError } from "@/utils/errors"
@@ -28,6 +31,7 @@ import { ISRC_HINT, normalizeIsrc } from "@/utils/isrc"
 import { normalizeLanguage } from "@/utils/language-code"
 import { lyricEtag, matchesEtag } from "@/utils/lyric-etag"
 import { PROVIDER_ID_HINT, readProviderIds } from "@/utils/provider-id"
+import { isRankingVideoId } from "@/utils/provider-ranking"
 import { readRateLimit } from "@/utils/read-rate-limit"
 import { bearerKeyId } from "@/utils/session"
 import { validateLyricContent } from "@/utils/validate-lyrics"
@@ -36,6 +40,7 @@ import { Elysia, t } from "elysia"
 
 const log = new Logger("app")
 
+// Covers provider entries too: owning a live lyric for a video voids the key's downvotes on its providers.
 const resyncDownvotedLater = (env: Env, userId: number) =>
 	resyncVoteCounts(env, { downvotedBy: userId }).catch((err) =>
 		log.error("rival downvote refresh failed", { userId, error: String(err) })
@@ -92,6 +97,30 @@ export const lyricsRoutes = (env: Env) =>
 						return new Response(null, { status: 304, headers: { etag } })
 					}
 					return { success: true, data }
+				}
+				if (query.v && query.ranking === "1") {
+					if (!isRankingVideoId(query.v)) {
+						return status(400, buildError(ErrorCode.INVALID_ID, { hint: VIDEO_ID_HINT }))
+					}
+					set.headers["cache-control"] = "no-store"
+					const explore = query.explore === "client" ? "client" : "server"
+					const [served, ranking] = await Promise.all([
+						findServedByVideoId(env, query.v, lyricsKeyId, lyricsKeyFresh, { explore }),
+						getRanking(env, query.v, lyricsUserId),
+					])
+					const withVote = async (row: LyricsRow, variant: ServedVariant) => ({
+						...(await lyricResponse(env, row)),
+						userVote: lyricsUserId ? await getUserVote(env, row.id, lyricsUserId) : null,
+						variant,
+					})
+					return {
+						success: true,
+						data: served ? await withVote(served.row, served.variant) : null,
+						ranking,
+						...(served?.challenger
+							? { challenger: await withVote(served.challenger, "explore") }
+							: {}),
+					}
 				}
 				if (query.v) {
 					const served = await findServedByVideoId(env, query.v, lyricsKeyId, lyricsKeyFresh)
@@ -153,6 +182,8 @@ export const lyricsRoutes = (env: Env) =>
 			{
 				query: t.Object({
 					v: t.Optional(t.String()),
+					ranking: t.Optional(t.String()),
+					explore: t.Optional(t.String()),
 					isrc: t.Optional(t.String()),
 					spotify: t.Optional(t.String()),
 					apple_music: t.Optional(t.String()),

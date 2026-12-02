@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest"
 
 vi.mock("@/db/lyrics", () => ({
 	invalidateCacheForLyric: vi.fn(() => Promise.resolve()),
+	refreshCacheForLyric: vi.fn(() => Promise.resolve()),
 }))
 
 interface MockDBResult {
@@ -72,6 +73,25 @@ describe("calculateScore", () => {
 
 		expect(result.effective_score).toBeCloseTo(0.333, 2)
 		expect(result.vote_count).toBe(3)
+	})
+
+	it("counts effective votes as (Σw)² / Σw², leaving out votes that carry no weight", () => {
+		const votes = [
+			{ vote: 1, reputation: 5.0, avg_vote: 0.5, is_self_vote: 0 },
+			{ vote: 1, reputation: 1.0, avg_vote: 0.5, is_self_vote: 0 },
+			{ vote: 1, reputation: 1.0, avg_vote: 0.5, is_self_vote: 0 },
+			{ vote: 1, reputation: 1.0, avg_vote: 0.5, is_self_vote: 0 },
+			{ vote: 1, reputation: 1.0, avg_vote: 0.5, is_self_vote: 0 },
+			// Below the reputation floor, and a self vote: in vote_count, not in the effective count.
+			{ vote: 1, reputation: 0.1, avg_vote: 0.5, is_self_vote: 0 },
+			{ vote: 1, reputation: 1.0, avg_vote: 0.5, is_self_vote: 1 },
+		]
+
+		const result = calculateScore(1, votes)
+
+		expect(result.vote_count).toBe(7)
+		expect(result.effective_votes).toBeCloseTo(81 / 29, 12)
+		expect(calculateScore(1, []).effective_votes).toBe(0)
 	})
 
 	it("weights votes by user reputation", () => {
@@ -481,9 +501,10 @@ describe("recalculateScore vote-count resync", () => {
 		)
 		expect(update).toBeDefined()
 		expect(update?.sql).toMatch(/downvotes\s*=\s*\?/)
-		// bind order: effective_score, vote_count, upvotes, downvotes, ...
-		expect(update?.params[2]).toBe(2)
-		expect(update?.params[3]).toBe(1)
+		// bind order: effective_score, vote_count, effective_votes, upvotes, downvotes, ...
+		expect(update?.params[2]).toBeCloseTo(3, 12)
+		expect(update?.params[3]).toBe(2)
+		expect(update?.params[4]).toBe(1)
 	})
 
 	it("zeroes upvotes and downvotes when a row has no votes", async () => {
@@ -497,6 +518,7 @@ describe("recalculateScore vote-count resync", () => {
 		)
 		expect(update?.params[2]).toBe(0)
 		expect(update?.params[3]).toBe(0)
+		expect(update?.params[4]).toBe(0)
 	})
 })
 
@@ -507,6 +529,9 @@ describe("recomputeAllScores", () => {
 			{ id: 1 },
 			{ video_id: "v1" },
 			[{ vote: 1, reputation: 1.0, avg_vote: 0.2, is_self_vote: 0 }],
+			null, // served snapshot before
+			[], // vote hide flips
+			null, // served snapshot after
 			{ stale: false },
 			null,
 			{ id: 2 },

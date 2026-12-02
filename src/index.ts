@@ -15,6 +15,7 @@ import { backfillAvatarPresets } from "@/jobs/backfill-avatar-presets"
 import { backfillBadges } from "@/jobs/backfill-badges"
 import { backfillConfidence } from "@/jobs/backfill-confidence"
 import { backfillCouncilEvents } from "@/jobs/backfill-council-events"
+import { backfillEffectiveVotes } from "@/jobs/backfill-effective-votes"
 import { backfillFormatDetection } from "@/jobs/backfill-format-detection"
 import { backfillLanguage } from "@/jobs/backfill-language"
 import { backfillNorms } from "@/jobs/backfill-norms"
@@ -29,6 +30,7 @@ import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
 import { runDumpJob } from "@/jobs/dump"
 import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
 import { pruneNotifications, queueOwnerReminders } from "@/jobs/notifications"
+import { startRefreshFlusher } from "@/jobs/refresh-flusher"
 import { RELEASE_CRON, releaseFreshUploads } from "@/jobs/release-fresh-uploads"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { prepareStanding, settleBans, updateScores } from "@/jobs/score-updater"
@@ -56,6 +58,7 @@ import { lyricsRoutes } from "@/routes/lyrics"
 import { migrationRoutes } from "@/routes/migrations"
 import { notificationRoutes } from "@/routes/notifications"
 import { ogRoutes } from "@/routes/og"
+import { providerEntryRoutes, rankingRoutes } from "@/routes/provider-entries"
 import { requestRoutes } from "@/routes/requests"
 import { reviewQueueBotRoutes, reviewQueueRoutes } from "@/routes/review-queue"
 import { revisionBotRoutes, revisionRoutes } from "@/routes/revisions"
@@ -358,6 +361,8 @@ const app = new Elysia({ adapter: node() })
 	.use(lyricsRoutes(env))
 	.use(feedRoutes(env))
 	.use(voteRoutes(env))
+	.use(providerEntryRoutes(env))
+	.use(rankingRoutes(env))
 	.use(videoLinkRoutes(env))
 	.use(revisionRoutes(env))
 	.use(voteBotRoutes(env))
@@ -395,6 +400,7 @@ const port = process.env.PORT || "3000"
 log.info(`listening on port ${port}`)
 
 startWatchdog()
+startRefreshFlusher(env)
 log.info("spa serving", {
 	cwd: process.cwd(),
 	spaDist: SPA.dist,
@@ -520,6 +526,12 @@ backfillConfidence(env)
 		if (awarded > 0) log.info("badge backfill complete", { evaluated, awarded })
 	})
 	.catch((err) => log.error("badge backfill failed", { error: (err as Error).message }))
+
+backfillEffectiveVotes(env)
+	.then(({ updated }) => {
+		if (updated > 0) log.info("effective votes backfill complete", { updated })
+	})
+	.catch((err) => log.error("effective votes backfill failed", { error: (err as Error).message }))
 
 backfillNorms(env)
 	.then(({ scanned, updated }) => {

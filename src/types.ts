@@ -108,6 +108,10 @@ export interface LyricsRow {
 	hidden?: boolean
 	held_until?: number | null
 	editor_ids?: number[] | null
+	standing_up?: number
+	/** Kish effective sample size of the counted votes; null until rescored. */
+	effective_votes?: number | null
+	committee_approved_at?: number | null
 }
 
 export interface BadgeRef {

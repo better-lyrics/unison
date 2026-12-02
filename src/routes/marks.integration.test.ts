@@ -39,6 +39,10 @@ describeIntegration("seal marks (integration)", () => {
 			async put(key: string, value: string) {
 				store.set(key, value)
 			},
+			async bumpVersion() {
+				return 1
+			},
+			async sAdd() {},
 			async delete(key: string) {
 				store.delete(key)
 			},
@@ -332,6 +336,10 @@ describe("buildSealMarks fast path (no approvals)", () => {
 					return null
 				},
 				async put() {},
+				async bumpVersion() {
+					return 1
+				},
+				async sAdd() {},
 				async delete() {},
 			},
 		} as unknown as Env
