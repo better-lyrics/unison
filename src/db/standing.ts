@@ -138,11 +138,12 @@ async function newStandingBudget(env: Env) {
 export async function refreshStanding(env: Env): Promise<StandingRefresh> {
 	const { holders, exempt, budget } = await newStandingBudget(env)
 	const open = await grantUntilStable(env, [], () => true)
-	const kept = [...open.granted].filter((id) => holders.has(id) || exempt.has(id))
+	const kept = new Set([...open.granted].filter((id) => holders.has(id) || exempt.has(id)))
 	const deferred = new Set<number>()
 	let added = 0
-	const paced = await grantUntilStable(env, kept, (id) => {
-		if (exempt.has(id)) return true
+	const paced = await grantUntilStable(env, [], (id) => {
+		if (!open.granted.has(id)) return false
+		if (kept.has(id)) return true
 		if (added < budget) {
 			added++
 			return true
@@ -150,6 +151,7 @@ export async function refreshStanding(env: Env): Promise<StandingRefresh> {
 		deferred.add(id)
 		return false
 	})
+	for (const id of kept) paced.granted.add(id)
 	const flipped = await writeStanding(env, [...paced.granted])
 	return {
 		flipped,

@@ -725,4 +725,41 @@ describeIntegration("standing (integration)", () => {
 
 		expect(retried).toHaveLength(1)
 	}, 60_000)
+
+	it("regression: a paced refresh matches the open refresh while the budget is not used up", async () => {
+		const [h, k, n] = [await user(), await user(), await user()]
+		await db.pool.query("UPDATE users SET standing_at = 1 WHERE id = ANY($1::int[])", [[h, k]])
+		const crowd = async () => [await user(), await user(), await user(), await user()]
+		const confirmedBy = async (early: number, value: 1 | -1, confirmer: number) => {
+			const target = await lyric(await user())
+			await vote(target, early, value, T0)
+			for (const [i, voter] of (await crowd()).entries()) await vote(target, voter, 1, T0 + 1 + i)
+			await vote(target, confirmer, 1, T0 + 4000)
+			await recalculateScore(db.env, target)
+		}
+		for (const key of [h, n]) {
+			for (let s = 0; s < 2; s++) {
+				await consensusOn(await lyric(await user()), [key, ...(await crowd()).slice(1)], 1)
+			}
+		}
+		await confirmedBy(n, -1, h)
+		await confirmedBy(k, 1, h)
+		await confirmedBy(k, 1, h)
+		await confirmedBy(k, -1, n)
+
+		await refreshStanding(db.env)
+
+		expect({
+			h: await hasStanding(h),
+			n: await hasStanding(n),
+			k: await hasStanding(k),
+		}).toEqual({ h: true, n: true, k: false })
+	}, 60_000)
+
+	it("regression: no alert when nothing was granted and the budget is zero", async () => {
+		db.cache.store.clear()
+		await withStandingConfig({ maxNew: 0 }, async () => {
+			expect(await standingAlerts(() => prepareStanding(db.env))).toEqual([])
+		})
+	})
 })

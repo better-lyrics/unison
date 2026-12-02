@@ -362,7 +362,7 @@ async function alertOnNewStanding(
 ): Promise<void> {
 	const { alertNewPerRun, maxNew, newWindowSec, alertQuietSec } = config.standing
 	const spent = left === 0 && added + deferred > 0
-	if (added < Math.min(alertNewPerRun, maxNew) && !spent) return
+	if (!spent && (added === 0 || added < Math.min(alertNewPerRun, maxNew))) return
 	if ((await env.CACHE.get(STANDING_ALERT_KEY)) !== null) return
 	const sent = await notify(
 		`One standing refresh granted ${added} new keys, ${deferred} deferred, ${left} left of ${maxNew} per ${newWindowSec / 3600} hours.`,
