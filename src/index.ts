@@ -15,6 +15,7 @@ import { backfillAvatarPresets } from "@/jobs/backfill-avatar-presets"
 import { backfillBadges } from "@/jobs/backfill-badges"
 import { backfillConfidence } from "@/jobs/backfill-confidence"
 import { backfillCouncilEvents } from "@/jobs/backfill-council-events"
+import { backfillEffectiveVotes } from "@/jobs/backfill-effective-votes"
 import { backfillFormatDetection } from "@/jobs/backfill-format-detection"
 import { backfillLanguage } from "@/jobs/backfill-language"
 import { backfillNorms } from "@/jobs/backfill-norms"
@@ -525,6 +526,12 @@ backfillConfidence(env)
 		if (awarded > 0) log.info("badge backfill complete", { evaluated, awarded })
 	})
 	.catch((err) => log.error("badge backfill failed", { error: (err as Error).message }))
+
+backfillEffectiveVotes(env)
+	.then(({ updated }) => {
+		if (updated > 0) log.info("effective votes backfill complete", { updated })
+	})
+	.catch((err) => log.error("effective votes backfill failed", { error: (err as Error).message }))
 
 backfillNorms(env)
 	.then(({ scanned, updated }) => {

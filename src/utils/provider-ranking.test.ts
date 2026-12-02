@@ -6,6 +6,7 @@ import {
 	isFingerprint,
 	priorOf,
 	providerServesSync,
+	scoreBounds,
 	scoreParts,
 	unisonRank,
 	voteScore,
@@ -14,6 +15,7 @@ import {
 const unvoted = {
 	effectiveScore: 0,
 	voteCount: 0,
+	effectiveVotes: 0,
 	upvotes: 0,
 	downvotes: 0,
 	standingUp: 0,
@@ -34,9 +36,46 @@ describe("provider ranking", () => {
 		expect(voteScore(0.9, 0)).toBe(0)
 	})
 
-	it("adds w · effective score · ln(votes + 2)", () => {
-		const voted = { ...unvoted, effectiveScore: -0.5, voteCount: 4, downvotes: 3, upvotes: 1 }
-		expect(entryRank(["bLyrics-richsynced"], voted)).toBeCloseTo(1 - 0.5 * Math.log(6), 12)
+	it("adds w · (max(0, lower) + min(0, upper)) on the 95% Wilson bounds over effective votes", () => {
+		// 10 unanimous upvotes: p = 1, n = 10, z = 1.96; lower = 2 · 10 / (10 + z²) − 1.
+		const z2 = 1.96 * 1.96
+		const lower = (2 * 10) / (10 + z2) - 1
+		const voted = { ...unvoted, effectiveScore: 1, voteCount: 10, effectiveVotes: 10, upvotes: 10 }
+		expect(entryRank(["lrclib-synced"], voted)).toBeCloseTo(
+			priorOf("lrclib-synced") + 2 * lower,
+			12
+		)
+		expect(voteScore(-1, 10)).toBeCloseTo(-2 * lower, 12)
+	})
+
+	it("counts votes only once they are clearly positive or negative", () => {
+		expect(voteScore(1, 2)).toBe(0)
+		expect(voteScore(-1, 2)).toBe(0)
+		expect(voteScore(0.2, 10)).toBe(0)
+		expect(voteScore(1, 5)).toBeGreaterThan(0)
+		expect(voteScore(-1, 5)).toBeLessThan(0)
+	})
+
+	it("caps the vote term at w either way", () => {
+		expect(voteScore(1, 1e6)).toBeLessThanOrEqual(2)
+		expect(voteScore(1, 1e6)).toBeGreaterThan(1.99)
+		expect(voteScore(-1, 1e6)).toBeGreaterThanOrEqual(-2)
+	})
+
+	it("uses the effective vote count, not the raw one", () => {
+		const heavy = { ...unvoted, effectiveScore: 1, voteCount: 5, effectiveVotes: 81 / 29 }
+		const even = { ...heavy, effectiveVotes: 5 }
+		expect(scoreParts(heavy).voteScore).toBeLessThan(scoreParts(even).voteScore)
+	})
+
+	it("bounds the score inside [-1, 1] and the whole range without votes", () => {
+		expect(scoreBounds(0.5, 0)).toEqual({ lower: -1, upper: 1 })
+		const { lower, upper } = scoreBounds(0.6, 20)
+		expect(lower).toBeGreaterThan(-1)
+		expect(lower).toBeLessThan(0.6)
+		expect(upper).toBeGreaterThan(0.6)
+		expect(upper).toBeLessThan(1)
+		expect(voteScore(Number.NaN, Number.NaN)).toBe(0)
 	})
 
 	it("ranks the Unison primary by its sync type's source key plus the seal bonus", () => {

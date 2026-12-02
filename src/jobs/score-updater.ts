@@ -47,6 +47,8 @@ interface LyricsScoreUpdate {
 	id: number
 	effective_score: number
 	vote_count: number
+	/** Kish effective sample size of the votes that counted: (Σw)² / Σw². */
+	effective_votes: number
 	diversity_bonus: number
 	confidence: Confidence
 }
@@ -63,9 +65,9 @@ interface RecalcPass {
 // Everything a pass writes that a lookup serves, ranks or orders the primary by.
 const SERVED_COLUMNS = {
 	lyrics:
-		"score, effective_score, vote_count, confidence, standing_up, (vote_hidden_since IS NULL) AS shown",
+		"score, effective_score, vote_count, COALESCE(effective_votes, vote_count) AS effective_votes, confidence, standing_up, (vote_hidden_since IS NULL) AS shown",
 	provider_entries:
-		"effective_score, vote_count, upvotes, downvotes, confidence, standing_up, providers, (vote_hidden_since IS NULL) AS shown",
+		"effective_score, vote_count, effective_votes, upvotes, downvotes, confidence, standing_up, providers, (vote_hidden_since IS NULL) AS shown",
 } as const
 
 const servedSnapshot = async (
@@ -181,6 +183,7 @@ async function recalcPass(
 		UPDATE lyrics SET
 			effective_score = ?,
 			vote_count = ?,
+			effective_votes = ?,
 			upvotes = ?,
 			downvotes = ?,
 			score = ?,
@@ -196,6 +199,7 @@ async function recalcPass(
 		.bind(
 			update.effective_score,
 			update.vote_count,
+			update.effective_votes,
 			upvotes,
 			downvotes,
 			upvotes - downvotes,
@@ -489,6 +493,7 @@ export function calculateScore(
 ): LyricsScoreUpdate {
 	let weightedSum = 0
 	let totalWeight = 0
+	let squaredWeight = 0
 	let harshUpvotes = 0
 	let generousUpvotes = 0
 
@@ -500,6 +505,7 @@ export function calculateScore(
 
 		weightedSum += v.vote * weight
 		totalWeight += weight
+		squaredWeight += weight * weight
 
 		// Track clustering for diversity bonus
 		if (v.vote > 0) {
@@ -527,6 +533,7 @@ export function calculateScore(
 		id: lyricsId,
 		effective_score: effectiveScore,
 		vote_count: votes.length,
+		effective_votes: squaredWeight > 0 ? (totalWeight * totalWeight) / squaredWeight : 0,
 		diversity_bonus: diversityBonus ? 1 : 0,
 		confidence,
 	}
@@ -624,7 +631,7 @@ async function providerRecalcPass(
 
 	await env.DB.prepare(
 		`UPDATE provider_entries SET
-			effective_score = ?, vote_count = ?, upvotes = ?, downvotes = ?, confidence = ?,
+			effective_score = ?, vote_count = ?, effective_votes = ?, upvotes = ?, downvotes = ?, confidence = ?,
 			standing_up = ?, standing_down = ?, providers = COALESCE(?::text[], providers),
 			score_done_gen = ?::bigint, score_updated_at = ${NOW_EPOCH}
 		WHERE id = ?`
@@ -632,6 +639,7 @@ async function providerRecalcPass(
 		.bind(
 			update.effective_score,
 			update.vote_count,
+			update.effective_votes,
 			upvotes,
 			voteRows.length - upvotes,
 			update.confidence,

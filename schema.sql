@@ -843,6 +843,10 @@ ALTER TABLE votes ALTER COLUMN first_cast_at SET NOT NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS standing_at INTEGER;
 
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_up INTEGER NOT NULL DEFAULT 0;
+-- Kish effective sample size of the counted votes, (Σw)² / Σw², which the ranking's vote term uses so a
+-- few heavy-weight voters do not look like many. NULL until the lyric is next rescored (or backfilled);
+-- readers fall back to vote_count.
+ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS effective_votes DOUBLE PRECISION;
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS standing_down INTEGER NOT NULL DEFAULT 0;
 
 ALTER TABLE votes ADD COLUMN IF NOT EXISTS counts_at INTEGER;
@@ -1037,6 +1041,8 @@ CREATE TABLE IF NOT EXISTS provider_entries (
     downvotes INTEGER NOT NULL DEFAULT 0,
     vote_count INTEGER NOT NULL DEFAULT 0,
     effective_score DOUBLE PRECISION NOT NULL DEFAULT 0,
+    -- Kish effective sample size of the counted votes; see lyrics.effective_votes.
+    effective_votes DOUBLE PRECISION NOT NULL DEFAULT 0,
     confidence TEXT NOT NULL DEFAULT 'low' CHECK (confidence IN ('low', 'medium', 'high')),
     standing_up INTEGER NOT NULL DEFAULT 0,
     standing_down INTEGER NOT NULL DEFAULT 0,

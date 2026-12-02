@@ -414,7 +414,7 @@ const defaults = {
 	providerRanking: {
 		providerVoting: true,
 		priorsVersion: 1,
-		w: 1,
+		w: 2,
 		priors: {
 			"bLyrics-richsynced": 1,
 			"unison-richsynced": 14 / 15,
