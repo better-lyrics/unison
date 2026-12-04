@@ -127,6 +127,8 @@ async function checkVoucher(env: Env, body: V2SignedBody, p: BindPayload): Promi
 		if (p.kind !== "device" || p.keyId !== p.deviceKeyId) {
 			return fail(400, ErrorCode.INVALID_SIGNED_BODY)
 		}
+		// A repeat bind of the first device: the transaction re-issues its certificate.
+		if ((await getDeviceKey(env, p.deviceKeyId))?.keyId === p.keyId) return null
 		const taken =
 			(await getPublicKey(env, p.keyId)) !== null ||
 			(await bannedAt(env, p.keyId)) !== null ||
