@@ -51,6 +51,7 @@ import { compatRoutes } from "@/routes/compat"
 import { councilRoutes } from "@/routes/council"
 import { examRoutes } from "@/routes/exam"
 import { feedRoutes } from "@/routes/feed"
+import { identityRoutes } from "@/routes/identity"
 import { leaderboardRoutes } from "@/routes/leaderboard"
 import { linkRoutes, linkStartRoutes } from "@/routes/links"
 import { lyricsRoutes } from "@/routes/lyrics"
@@ -392,6 +393,7 @@ const app = new Elysia({ adapter: node() })
 	.use(userRoutes(env))
 	.use(notificationRoutes(env))
 	.use(authRoutes(env))
+	.use(identityRoutes(env))
 	.use(linkStartRoutes(env))
 	.use(linkRoutes(env))
 	.use(migrationRoutes(env))
