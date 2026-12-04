@@ -350,6 +350,20 @@ describeIntegration("identity v2 (integration)", () => {
 		expect(over).toMatchObject({ status: 409, body: { code: "DEVICE_LIMIT" } })
 	})
 
+	it("regression: binding a new identity's first device again re-issues its certificate", async () => {
+		const device = await makeDevice()
+		const first = bindPayload(device.deviceKeyId, device, { via: "new" })
+		expect(
+			(await post("/identity/bind", { payload: first, ...(await device.sign(first)) })).status
+		).toBe(200)
+		expect((await post("/write", await v2Body(device.deviceKeyId, device))).status).toBe(200)
+
+		const again = bindPayload(device.deviceKeyId, device, { via: "new" })
+		const res = await post("/identity/bind", { payload: again, ...(await device.sign(again)) })
+		expect(res.status).toBe(200)
+		expect(res.body.data?.certificate?.cert.boundVia).toBe("new")
+	})
+
 	it("creates a new identity from its first device, but not over an existing keyId", async () => {
 		const device = await makeDevice()
 		const payload = bindPayload(device.deviceKeyId, device, { via: "new" })
