@@ -83,6 +83,14 @@ export class KVCompat {
 		}
 	}
 
+	async incr(key: string, ttlSeconds: number): Promise<void> {
+		try {
+			await this.redis.multi().incr(key).expire(key, ttlSeconds).exec()
+		} catch (err) {
+			log.warn("cache incr failed", { key, error: (err as Error).message })
+		}
+	}
+
 	// Fail-open: brief Redis outages disable nonce replay protection,
 	// but the ±5min timestamp window in isTimestampFresh is the secondary defense.
 	async setNX(key: string, value: string, ttlSeconds: number): Promise<boolean> {

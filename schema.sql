@@ -1038,3 +1038,25 @@ CREATE TABLE IF NOT EXISTS supporters (
     updated_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER)
 );
 CREATE INDEX IF NOT EXISTS idx_supporters_user ON supporters(user_id) WHERE user_id IS NOT NULL;
+
+-- Identity v2 (docs/identity-v2.md): P-384 + ML-DSA-65 keys bound to an identity's key_id
+CREATE TABLE IF NOT EXISTS identity_device_keys (
+    device_key_id TEXT PRIMARY KEY,
+    key_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('device', 'export')),
+    label TEXT,
+    ec_public_key TEXT NOT NULL,
+    pq_public_key TEXT NOT NULL,
+    bound_via TEXT NOT NULL CHECK (bound_via IN ('p256', 'new', 'device', 'export', 'admin')),
+    vouched_by TEXT,
+    bound_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
+    bound_ip_hash TEXT,
+    bound_asn BIGINT,
+    cert_not_after INTEGER,
+    last_used_at INTEGER,
+    revoked_at INTEGER,
+    revoked_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_identity_device_keys_key ON identity_device_keys(key_id);
+CREATE INDEX IF NOT EXISTS idx_identity_device_keys_revoked ON identity_device_keys(revoked_at)
+    WHERE revoked_at IS NOT NULL;
