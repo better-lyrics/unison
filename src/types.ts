@@ -4,6 +4,7 @@ import type { RedisRateLimiter } from "@/infra/rate-limiter"
 import type { Storage } from "@/infra/storage"
 import type { JevGate } from "@/services/jev-gate"
 import type { TypesafeClient } from "@/services/typesafe"
+import type { IssuerKey } from "@/utils/identity-v2"
 import type { TierName } from "@/utils/tiers"
 
 export interface B2Config {
@@ -39,6 +40,7 @@ export interface Env {
 	BINILINK_LOOKUP_ENABLED?: boolean
 	EDGE_SHARED_SECRET?: string | null
 	KEY_ORIGIN_SALT?: string | null
+	IDENTITY_ISSUER?: IssuerKey | null
 }
 
 export interface RateLimiter {

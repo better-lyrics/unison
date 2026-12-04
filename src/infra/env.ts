@@ -2,6 +2,7 @@ import { config } from "@/config"
 import { type JevGate, createTypesafeJevGate, disabledJevGate } from "@/services/jev-gate"
 import { type TypesafeClient, createTypesafeClient } from "@/services/typesafe"
 import type { B2Config, Env } from "@/types"
+import { type IssuerKey, base64ToBytes, issuerFromSeed } from "@/utils/identity-v2"
 import { KVCompat, getRedis } from "./cache"
 import { D1Compat, getPool } from "./database"
 import { Logger } from "./logger"
@@ -99,6 +100,16 @@ function readBlyricsApiInvalidate(): Env["BLYRICS_API_INVALIDATE"] {
 	return { url, secret }
 }
 
+function readIdentityIssuer(): IssuerKey | null {
+	const id = process.env.IDENTITY_ISSUER_ID?.trim()
+	const seed = process.env.IDENTITY_ISSUER_SEED?.trim()
+	if (!id || !seed) {
+		log.warn("identity issuer not configured; device keys cannot be bound")
+		return null
+	}
+	return issuerFromSeed(id, base64ToBytes(seed))
+}
+
 export function createEnv(): Env {
 	const databaseUrl = process.env.DATABASE_URL
 	if (!databaseUrl) throw new Error("DATABASE_URL is required")
@@ -109,7 +120,10 @@ export function createEnv(): Env {
 	const pool = getPool(databaseUrl)
 	const redis = getRedis(redisUrl)
 	const unlimited = readFlag("RATE_LIMITS_DISABLED")
-	const limiter = ({ maxRequests, windowSeconds }: { maxRequests: number; windowSeconds: number }) =>
+	const limiter = ({
+		maxRequests,
+		windowSeconds,
+	}: { maxRequests: number; windowSeconds: number }) =>
 		new RedisRateLimiter(redis, unlimited ? Number.MAX_SAFE_INTEGER : maxRequests, windowSeconds)
 
 	return {
@@ -137,5 +151,6 @@ export function createEnv(): Env {
 		BINILINK_LOOKUP_ENABLED: readFlag("BINILINK_LOOKUP_ENABLED"),
 		EDGE_SHARED_SECRET: process.env.EDGE_SHARED_SECRET?.trim() || null,
 		KEY_ORIGIN_SALT: process.env.KEY_ORIGIN_SALT?.trim() || null,
+		IDENTITY_ISSUER: readIdentityIssuer(),
 	}
 }

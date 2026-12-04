@@ -140,6 +140,11 @@ All write operations require signed requests using ECDSA P-256:
 - `signature`: ECDSA signature over the canonical JSON payload
 - `publicKey`: Required on first request to register the key
 
+These P-256 signatures are being replaced by identity v2: per-browser device keys that sign with
+both ECDSA P-384 and ML-DSA-65, and Unison-issued certificates that other services verify on their
+own. Unison accepts both formats until the switch-over. The wire format, endpoints and test vectors
+are in [docs/identity-v2.md](docs/identity-v2.md).
+
 ## Database dump
 
 There's a daily snapshot of the public lyrics corpus at
