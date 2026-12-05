@@ -2,7 +2,7 @@ import { config } from "@/config"
 import { type JevGate, createTypesafeJevGate, disabledJevGate } from "@/services/jev-gate"
 import { type TypesafeClient, createTypesafeClient } from "@/services/typesafe"
 import type { B2Config, Env } from "@/types"
-import { type IssuerKey, base64ToBytes, issuerFromSeed } from "@/utils/identity-v2"
+import { type IssuerKey, base64ToBytes, issuerFromSecrets } from "@/utils/identity-v2"
 import { KVCompat, getRedis } from "./cache"
 import { D1Compat, getPool } from "./database"
 import { Logger } from "./logger"
@@ -103,11 +103,12 @@ function readBlyricsApiInvalidate(): Env["BLYRICS_API_INVALIDATE"] {
 function readIdentityIssuer(): IssuerKey | null {
 	const id = process.env.IDENTITY_ISSUER_ID?.trim()
 	const seed = process.env.IDENTITY_ISSUER_SEED?.trim()
-	if (!id || !seed) {
+	const ecJwk = process.env.IDENTITY_ISSUER_EC_JWK?.trim()
+	if (!id || !seed || !ecJwk) {
 		log.warn("identity issuer not configured; device keys cannot be bound")
 		return null
 	}
-	return issuerFromSeed(id, base64ToBytes(seed))
+	return issuerFromSecrets(id, base64ToBytes(seed), JSON.parse(ecJwk) as JsonWebKey)
 }
 
 export function createEnv(): Env {

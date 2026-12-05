@@ -1035,6 +1035,9 @@ CREATE TABLE IF NOT EXISTS identity_device_keys (
     bound_via TEXT NOT NULL CHECK (bound_via IN ('p256', 'new', 'device', 'export', 'admin')),
     vouched_by TEXT,
     bound_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
+    -- When the P-256 voucher at the root of this key's chain of bindings was used. Copied from the
+    -- voucher on device/export binds, so the P-256 distrust rule reaches every key it led to.
+    p256_bound_at INTEGER,
     bound_ip_hash TEXT,
     bound_asn BIGINT,
     cert_not_after INTEGER,

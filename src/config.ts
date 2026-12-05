@@ -234,6 +234,8 @@ const defaults = {
 
 	// docs/identity-v2.md
 	identity: {
+		// What v2 payloads name as `aud`. Bodies signed for another service are refused.
+		audience: "unison",
 		certTtlMs: 90 * 24 * 60 * 60 * 1000,
 		maxActive: { device: 5, export: 3 },
 		labelMaxLength: 64,

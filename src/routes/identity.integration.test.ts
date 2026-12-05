@@ -10,11 +10,14 @@ import { canonicalJson, hashPublicKey } from "@/utils/crypto"
 import {
 	type Certificate,
 	type EcPublicJwk,
+	type IssuerKey,
+	type IssuerPublicKey,
 	REQUEST_CONTEXT,
 	bytesToBase64,
 	checkCertificate,
 	deviceKeyIdOf,
-	issuerFromSeed,
+	generateIssuer,
+	issuerPublicKeyOf,
 } from "@/utils/identity-v2"
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js"
 import { Elysia } from "elysia"
@@ -22,8 +25,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest"
 import { identityRoutes } from "./identity"
 
 const encoder = new TextEncoder()
-const issuer = issuerFromSeed("test-issuer-1", new Uint8Array(32).fill(7))
-const issuers = new Map([[issuer.id, issuer.publicKey]])
+let issuer: IssuerKey
+let issuers: Map<string, IssuerPublicKey>
 
 interface Device {
 	deviceKeyId: string
@@ -89,6 +92,8 @@ function bindPayload(keyId: string, device: Device, extra: Record<string, unknow
 	return {
 		action: "bind",
 		v: 2,
+		aud: "unison",
+		route: "POST /identity/bind",
 		keyId,
 		deviceKeyId: device.deviceKeyId,
 		kind: "device",
@@ -119,10 +124,28 @@ async function vouchedBody(
 	return { payload, ...(await device.sign(payload)), voucher: await voucher.sign(payload) }
 }
 
-async function v2Body(keyId: string, device: Device, fields: Record<string, unknown> = {}) {
-	const payload = { ...fields, v: 2, keyId, deviceKeyId: device.deviceKeyId, ...fresh() }
+async function v2Body(
+	keyId: string,
+	device: Device,
+	fields: Record<string, unknown> = {},
+	route = "POST /write"
+) {
+	const payload = {
+		...fields,
+		v: 2,
+		aud: "unison",
+		route,
+		keyId,
+		deviceKeyId: device.deviceKeyId,
+		...fresh(),
+	}
 	return { payload, ...(await device.sign(payload)) }
 }
+
+const renewBody = (keyId: string, device: Device) =>
+	v2Body(keyId, device, { action: "renew" }, "POST /identity/renew")
+const revokeBody = (keyId: string, device: Device, target: string) =>
+	v2Body(keyId, device, { action: "revoke", target }, "POST /identity/devices/revoke")
 
 interface Reply {
 	status: number
@@ -145,6 +168,8 @@ describeIntegration("identity v2 (integration)", () => {
 
 	beforeAll(async () => {
 		db = await openIntegrationDb()
+		issuer = (await generateIssuer("test-issuer-1")).issuer
+		issuers = new Map([[issuer.id, issuerPublicKeyOf(issuer)]])
 		db.env.IDENTITY_ISSUER = issuer
 		app = new Elysia().use(identityRoutes(db.env)).use(
 			new Elysia()
@@ -289,19 +314,19 @@ describeIntegration("identity v2 (integration)", () => {
 
 		const self = await post(
 			"/identity/devices/revoke",
-			await v2Body(id.keyId, device, { action: "revoke", target: device.deviceKeyId })
+			await revokeBody(id.keyId, device, device.deviceKeyId)
 		)
 		expect(self).toMatchObject({ status: 400, body: { code: "CANNOT_REVOKE_SELF" } })
 
 		const revoked = await post(
 			"/identity/devices/revoke",
-			await v2Body(id.keyId, device, { action: "revoke", target: second.deviceKeyId })
+			await revokeBody(id.keyId, device, second.deviceKeyId)
 		)
 		expect(revoked.status).toBe(200)
 
 		const write = await post("/write", await v2Body(id.keyId, second))
 		expect(write).toMatchObject({ status: 403, body: { code: "DEVICE_REVOKED" } })
-		const renew = await post("/identity/renew", await v2Body(id.keyId, second, { action: "renew" }))
+		const renew = await post("/identity/renew", await renewBody(id.keyId, second))
 		expect(renew).toMatchObject({ status: 403, body: { code: "DEVICE_REVOKED" } })
 		const rebind = await post("/identity/bind", await migrateBody(id, second))
 		expect(rebind).toMatchObject({ status: 403, body: { code: "DEVICE_REVOKED" } })
@@ -312,10 +337,7 @@ describeIntegration("identity v2 (integration)", () => {
 
 	it("renews from its own record and keeps boundAt", async () => {
 		const { id, device, certificate } = await migrated()
-		const renewed = await post(
-			"/identity/renew",
-			await v2Body(id.keyId, device, { action: "renew" })
-		)
+		const renewed = await post("/identity/renew", await renewBody(id.keyId, device))
 		expect(renewed.status).toBe(200)
 		const next = renewed.body.data?.certificate as Certificate
 		expect(next.cert.boundAt).toBe(certificate.cert.boundAt)
@@ -328,7 +350,7 @@ describeIntegration("identity v2 (integration)", () => {
 
 		const write = await post("/write", await v2Body(id.keyId, device))
 		expect(write).toMatchObject({ status: 403, body: { code: "CERT_DISTRUSTED" } })
-		const renew = await post("/identity/renew", await v2Body(id.keyId, device, { action: "renew" }))
+		const renew = await post("/identity/renew", await renewBody(id.keyId, device))
 		expect(renew).toMatchObject({ status: 403, body: { code: "CERT_DISTRUSTED" } })
 
 		const late = await post("/identity/bind", await migrateBody(id, await makeDevice()))
@@ -379,5 +401,97 @@ describeIntegration("identity v2 (integration)", () => {
 			...(await squatter.sign(taken)),
 		})
 		expect(refused).toMatchObject({ status: 409, body: { code: "IDENTITY_EXISTS" } })
+	})
+
+	it("regression: the P-256 distrust rule reaches devices vouched for by a P-256-bound device", async () => {
+		const { id, device } = await migrated()
+		const chained = await makeDevice()
+		const bound = await post(
+			"/identity/bind",
+			await vouchedBody(id.keyId, chained, device, "device")
+		)
+		expect(bound.status).toBe(200)
+		const certificate = bound.body.data?.certificate as Certificate
+		expect(certificate.cert).toMatchObject({ boundVia: "device" })
+		expect(certificate.cert.p256BoundAt).not.toBeNull()
+
+		Object.assign(config.identity, { p256DistrustAt: Date.now() - 60_000 })
+		expect(await checkCertificate(certificate, issuers, Date.now(), Date.now() - 60_000)).toEqual({
+			ok: false,
+			problem: "CERT_DISTRUSTED",
+		})
+		const write = await post("/write", await v2Body(id.keyId, chained))
+		expect(write).toMatchObject({ status: 403, body: { code: "CERT_DISTRUSTED" } })
+		const further = await post(
+			"/identity/bind",
+			await vouchedBody(id.keyId, await makeDevice(), chained, "device")
+		)
+		expect(further).toMatchObject({ status: 403, body: { code: "VOUCHER_INVALID" } })
+	})
+
+	it("keeps devices of a new identity out of the P-256 distrust rule", async () => {
+		const device = await makeDevice()
+		const payload = bindPayload(device.deviceKeyId, device, { via: "new" })
+		const res = await post("/identity/bind", { payload, ...(await device.sign(payload)) })
+		expect(res.body.data?.certificate?.cert.p256BoundAt).toBeNull()
+		Object.assign(config.identity, { p256DistrustAt: 1 })
+		expect((await post("/write", await v2Body(device.deviceKeyId, device))).status).toBe(200)
+	})
+
+	it("refuses a v2 body signed for another service or route", async () => {
+		const { id, device } = await migrated()
+		const forRenew = await renewBody(id.keyId, device)
+		const replayed = await post("/write", forRenew)
+		expect(replayed).toMatchObject({ status: 401, body: { code: "WRONG_ENDPOINT" } })
+
+		const payload = { ...(await v2Body(id.keyId, device)).payload, aud: "theme-store" }
+		const store = await post("/write", { payload, ...(await device.sign(payload)) })
+		expect(store).toMatchObject({ status: 401, body: { code: "WRONG_ENDPOINT" } })
+
+		const fresh = await makeDevice()
+		const bind = bindPayload(id.keyId, fresh, { via: "p256", route: "POST /identity/renew" })
+		const res = await post("/identity/bind", {
+			payload: bind,
+			...(await fresh.sign(bind)),
+			voucher: { signature: await id.sign(bind) },
+		})
+		expect(res).toMatchObject({ status: 401, body: { code: "WRONG_ENDPOINT" } })
+	})
+
+	it("doesn't count devices whose certificate expired toward the cap", async () => {
+		const { id, device } = await migrated()
+		const others: Device[] = []
+		for (let i = 1; i < config.identity.maxActive.device; i++) {
+			const next = await makeDevice()
+			others.push(next)
+			await post("/identity/bind", await vouchedBody(id.keyId, next, device, "device"))
+		}
+		const extra = await makeDevice()
+		expect(
+			(await post("/identity/bind", await vouchedBody(id.keyId, extra, device, "device"))).status
+		).toBe(409)
+
+		await db.pool.query(
+			"UPDATE identity_device_keys SET cert_not_after = 1 WHERE device_key_id = $1",
+			[others[0].deviceKeyId]
+		)
+		const bound = await post("/identity/bind", await vouchedBody(id.keyId, extra, device, "device"))
+		expect(bound.status).toBe(200)
+		// The dormant browser still works and renews when it comes back.
+		expect((await post("/identity/renew", await renewBody(id.keyId, others[0]))).status).toBe(200)
+	})
+
+	it("refuses labels with control or bidi-override characters", async () => {
+		const id = await makeP256()
+		const device = await makeDevice()
+		for (const label of ["Firefox\nAdmin", "Firefox\u202Eon Linux"]) {
+			const payload = bindPayload(id.keyId, device, { via: "p256", label })
+			const res = await post("/identity/bind", {
+				payload,
+				...(await device.sign(payload)),
+				voucher: { signature: await id.sign(payload), publicKey: id.publicKey },
+			})
+			expect(res).toMatchObject({ status: 400, body: { code: "INVALID_SIGNED_BODY" } })
+		}
 	})
 })

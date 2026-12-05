@@ -5,7 +5,14 @@ import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
 import { isTimestampFresh, verifyKeyId, verifySignature } from "@/utils/crypto"
 import { ErrorCode } from "@/utils/errors"
-import { claimsV2, distrusted, isV2Body, verifyHybrid } from "@/utils/identity-v2"
+import {
+	type Endpoint,
+	claimsV2,
+	distrusted,
+	isForEndpoint,
+	isV2Body,
+	verifyHybrid,
+} from "@/utils/identity-v2"
 
 const log = new Logger("signed-body")
 
@@ -33,7 +40,15 @@ export type SignedBodyResult =
 	| { ok: false; status: 400 | 401 | 403 | 409 | 426; code: ErrorCode }
 
 /** Fields every signed payload carries. Routes see only the rest. */
-export const SIGNED_PAYLOAD_RESERVED = new Set(["timestamp", "nonce", "keyId", "v", "deviceKeyId"])
+export const SIGNED_PAYLOAD_RESERVED = new Set([
+	"timestamp",
+	"nonce",
+	"keyId",
+	"v",
+	"deviceKeyId",
+	"aud",
+	"route",
+])
 
 export function isV1Body(body: unknown): body is V1Body {
 	if (!body || typeof body !== "object") return false
@@ -113,12 +128,16 @@ async function verifyV1(env: Env, body: unknown): Promise<SignedBodyResult> {
 	return { ok: true, keyId: payload.keyId, payload, version: 1, device: null }
 }
 
-async function verifyV2(env: Env, body: unknown): Promise<SignedBodyResult> {
+async function verifyV2(env: Env, body: unknown, endpoint: Endpoint): Promise<SignedBodyResult> {
 	if (!isV2Body(body)) {
 		log.warn("invalid v2 signed request format")
 		return { ok: false, status: 400, code: ErrorCode.INVALID_SIGNED_BODY }
 	}
 	const { payload, ecSignature, pqSignature } = body
+	if (!isForEndpoint(payload, config.identity.audience, endpoint)) {
+		log.warn("v2 body signed for another endpoint", { keyId: payload.keyId, route: payload.route })
+		return { ok: false, status: 401, code: ErrorCode.WRONG_ENDPOINT }
+	}
 	if (!isTimestampFresh(payload.timestamp)) {
 		return { ok: false, status: 401, code: ErrorCode.TIMESTAMP_EXPIRED }
 	}
@@ -135,7 +154,7 @@ async function verifyV2(env: Env, body: unknown): Promise<SignedBodyResult> {
 		log.warn("revoked device key used", { keyId: device.keyId, deviceKeyId: device.deviceKeyId })
 		return { ok: false, status: 403, code: ErrorCode.DEVICE_REVOKED }
 	}
-	if (distrusted(device.boundVia, device.boundAt * 1000, config.identity.p256DistrustAt)) {
+	if (distrusted(p256BoundAtMs(device), config.identity.p256DistrustAt)) {
 		return { ok: false, status: 403, code: ErrorCode.CERT_DISTRUSTED }
 	}
 	if (!(await verifyHybrid(payload, ecSignature, pqSignature, device))) {
@@ -149,16 +168,22 @@ async function verifyV2(env: Env, body: unknown): Promise<SignedBodyResult> {
 	return { ok: true, keyId: device.keyId, payload, version: 2, device }
 }
 
+export function p256BoundAtMs(device: DeviceKey): number | null {
+	return device.p256BoundAt === null ? null : device.p256BoundAt * 1000
+}
+
 /**
- * The one check for signed bodies, v1 and v2. A body that claims v2 never falls back to v1. Export
- * keys pass only where the caller asks for them: they can't sign ordinary writes.
+ * The one check for signed bodies, v1 and v2. A body that claims v2 never falls back to v1, and must
+ * name this service and the route it was sent to. Export keys pass only where the caller asks for
+ * them: they can't sign ordinary writes.
  */
 export async function verifySignedBody(
 	env: Env,
 	body: unknown,
+	endpoint: Endpoint,
 	options: { allowExportKeys?: boolean } = {}
 ): Promise<SignedBodyResult> {
-	const result = claimsV2(body) ? await verifyV2(env, body) : await verifyV1(env, body)
+	const result = claimsV2(body) ? await verifyV2(env, body, endpoint) : await verifyV1(env, body)
 	if (result.ok && result.device?.kind === "export" && !options.allowExportKeys) {
 		return { ok: false, status: 403, code: ErrorCode.EXPORT_KEY_NOT_ALLOWED }
 	}
