@@ -232,6 +232,27 @@ const defaults = {
 		write: { maxRequests: 20, windowSeconds: 3600 },
 	},
 
+	// docs/identity-v2.md
+	identity: {
+		// What v2 payloads name as `aud`. Bodies signed for another service are refused.
+		audience: "unison",
+		certTtlMs: 90 * 24 * 60 * 60 * 1000,
+		maxActive: { device: 5, export: 3 },
+		labelMaxLength: 64,
+		// Stage C turns v1 writes off; P-256 is then only accepted to bind a device key.
+		v1Writes: true,
+		// Stage E closes P-256 migration once P-256 is judged unsafe.
+		p256Migration: true,
+		// Earliest credible date of a practical P-256 attack, in ms. Bindings via P-256 made on or
+		// after it stop working everywhere. Unset until then.
+		p256DistrustAt: Number(process.env.P256_DISTRUST_AT) || null,
+		bind: { maxRequests: 10, windowSeconds: 3600 },
+		// Checked before any signature work, so junk binds can't burn CPU.
+		bindPerIp: { maxRequests: 30, windowSeconds: 3600 },
+		renew: { maxRequests: 10, windowSeconds: 3600 },
+		revocationsCacheControl: "public, max-age=300",
+	},
+
 	migration: {
 		sessionTtlSeconds: 900, // time to open the new extension and finish the OAuth prove
 		commitLockSeconds: 60,

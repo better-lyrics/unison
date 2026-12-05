@@ -32,6 +32,20 @@ export const ErrorCode = {
 	PUBLIC_KEY_REQUIRED: "PUBLIC_KEY_REQUIRED",
 	KEY_ID_MISMATCH: "KEY_ID_MISMATCH",
 	INVALID_SIGNATURE: "INVALID_SIGNATURE",
+	WRONG_ENDPOINT: "WRONG_ENDPOINT",
+	DEVICE_UNKNOWN: "DEVICE_UNKNOWN",
+	DEVICE_REVOKED: "DEVICE_REVOKED",
+	EXPORT_KEY_NOT_ALLOWED: "EXPORT_KEY_NOT_ALLOWED",
+	CERT_DISTRUSTED: "CERT_DISTRUSTED",
+	VOUCHER_INVALID: "VOUCHER_INVALID",
+	DEVICE_KEY_TAKEN: "DEVICE_KEY_TAKEN",
+	DEVICE_LIMIT: "DEVICE_LIMIT",
+	IDENTITY_EXISTS: "IDENTITY_EXISTS",
+	P256_MIGRATION_CLOSED: "P256_MIGRATION_CLOSED",
+	IDENTITY_BANNED: "IDENTITY_BANNED",
+	ISSUER_UNAVAILABLE: "ISSUER_UNAVAILABLE",
+	CLIENT_UPGRADE_REQUIRED: "CLIENT_UPGRADE_REQUIRED",
+	CANNOT_REVOKE_SELF: "CANNOT_REVOKE_SELF",
 	INVALID_VOTE: "INVALID_VOTE",
 	INVALID_REPORT_REASON: "INVALID_REPORT_REASON",
 	REPORT_DETAILS_TOO_LONG: "REPORT_DETAILS_TOO_LONG",
@@ -206,6 +220,62 @@ const TEMPLATES: Record<ErrorCode, Template> = {
 	INVALID_SIGNATURE: {
 		error: "INVALID_SIGNATURE",
 		hint: "Couldn't verify this request. Try again. If it keeps happening, the extension may need an update.",
+	},
+	WRONG_ENDPOINT: {
+		error: "WRONG_ENDPOINT",
+		hint: "This request was signed for a different service or route. Try again. If it keeps happening, the extension may need an update.",
+	},
+	DEVICE_UNKNOWN: {
+		error: "DEVICE_UNKNOWN",
+		hint: "This browser's key isn't bound to your identity yet. The extension binds it automatically; try again in a moment.",
+	},
+	DEVICE_REVOKED: {
+		error: "DEVICE_REVOKED",
+		hint: "This browser's key was revoked. Import your identity again or recover it through Discord.",
+	},
+	EXPORT_KEY_NOT_ALLOWED: {
+		error: "EXPORT_KEY_NOT_ALLOWED",
+		hint: "An export key can only add a new browser or sign in on the website. It can't sign this request.",
+	},
+	CERT_DISTRUSTED: {
+		error: "CERT_DISTRUSTED",
+		hint: "This browser was bound after P-256 stopped being trusted. Recover your identity through Discord.",
+	},
+	VOUCHER_INVALID: {
+		error: "VOUCHER_INVALID",
+		hint: "The key vouching for this browser isn't valid for this identity.",
+	},
+	DEVICE_KEY_TAKEN: {
+		error: "DEVICE_KEY_TAKEN",
+		hint: "This browser key already belongs to another identity. The extension will make a new one.",
+	},
+	DEVICE_LIMIT: {
+		error: "DEVICE_LIMIT",
+		hint: "This identity has too many active keys. Revoke one in Devices, or wait: a browser stops counting after about three months unused.",
+	},
+	IDENTITY_EXISTS: {
+		error: "IDENTITY_EXISTS",
+		hint: "That identity already exists.",
+	},
+	P256_MIGRATION_CLOSED: {
+		error: "P256_MIGRATION_CLOSED",
+		hint: "Old identity keys can no longer be upgraded automatically. Recover your identity through Discord.",
+	},
+	IDENTITY_BANNED: {
+		error: "IDENTITY_BANNED",
+		hint: "This identity is banned.",
+	},
+	ISSUER_UNAVAILABLE: {
+		error: "ISSUER_UNAVAILABLE",
+		hint: "Identity upgrades are unavailable right now. Try again later.",
+	},
+	CLIENT_UPGRADE_REQUIRED: {
+		error: "CLIENT_UPGRADE_REQUIRED",
+		hint: "This version of the extension is too old. Update Better Lyrics.",
+	},
+	CANNOT_REVOKE_SELF: {
+		error: "CANNOT_REVOKE_SELF",
+		hint: "A browser can't revoke its own key. Revoke it from another browser.",
 	},
 	INVALID_VOTE: {
 		error: "Vote must be 1 or -1",

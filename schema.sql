@@ -1023,3 +1023,28 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_source TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_action_cleared_at INTEGER;
 CREATE INDEX IF NOT EXISTS idx_users_ban_source ON users(ban_source, banned_at) WHERE ban_source IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_reports_user ON reports(user_id);
+
+-- Identity v2 (docs/identity-v2.md): P-384 + ML-DSA-65 keys bound to an identity's key_id
+CREATE TABLE IF NOT EXISTS identity_device_keys (
+    device_key_id TEXT PRIMARY KEY,
+    key_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('device', 'export')),
+    label TEXT,
+    ec_public_key TEXT NOT NULL,
+    pq_public_key TEXT NOT NULL,
+    bound_via TEXT NOT NULL CHECK (bound_via IN ('p256', 'new', 'device', 'export', 'admin')),
+    vouched_by TEXT,
+    bound_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
+    -- When the P-256 voucher at the root of this key's chain of bindings was used. Copied from the
+    -- voucher on device/export binds, so the P-256 distrust rule reaches every key it led to.
+    p256_bound_at INTEGER,
+    bound_ip_hash TEXT,
+    bound_asn BIGINT,
+    cert_not_after INTEGER,
+    last_used_at INTEGER,
+    revoked_at INTEGER,
+    revoked_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_identity_device_keys_key ON identity_device_keys(key_id);
+CREATE INDEX IF NOT EXISTS idx_identity_device_keys_revoked ON identity_device_keys(revoked_at)
+    WHERE revoked_at IS NOT NULL;
