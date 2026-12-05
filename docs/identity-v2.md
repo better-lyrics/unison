@@ -209,6 +209,19 @@ Only Unison's answer is authoritative. When another service answers `DEVICE_REVO
 revocation list), a client confirms with Unison, for example by renewing, before it discards any key
 material.
 
+## Known gap: P-256 while migration is open
+
+Until P-256 migration closes, the P-256 key still vouches for new device keys and signs v1 writes,
+even for identities that already have device keys. Whoever holds it (a stolen browser profile, a
+leaked export file) can bind new browsers after the owner revokes them, up to the cap.
+
+This stays open on purpose for now: export files hold only the P-256 key, so it is the only way to
+restore an identity onto another browser. The plan:
+
+1. The extension creates v2 export keys, and export files carry them.
+2. Then, once an identity has a device key, Unison and store-api refuse v1 writes and `via: "p256"`
+   binds for it, and the extension stops falling back to P-256 after `DEVICE_REVOKED`.
+
 ## Rollout order
 
 Clients send v2 everywhere once they hold a certificate, with no fallback to v1, so:
