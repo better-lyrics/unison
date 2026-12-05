@@ -32,6 +32,17 @@
     ]
   },
   {
+    "name": "Axiotune",
+    "description": "A free web-based aesthetic music streaming website with syllablus lyrics.",
+    "url": "https://axiotune.onrender.com/",
+    "icon": "/showcase/axiotune-dccc0117.png",
+    "platforms": [
+      "Windows",
+      "macos",
+      "browsers"
+    ]
+  },
+  {
     "name": "Better Lyrics",
     "description": "Synced lyrics for YouTube Music in your browser. Unison was built for it.",
     "url": "https://betterlyrics.org",
