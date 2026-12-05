@@ -20,12 +20,14 @@ import {
 	type BoundVia,
 	type Certificate,
 	type EcPublicJwk,
+	type Endpoint,
 	type IssuerKey,
 	type V2SignedBody,
 	bytesToBase64,
 	deviceKeyIdOf,
 	distrusted,
 	isEcPublicJwk,
+	isForEndpoint,
 	isKeyId,
 	isPqPublicKey,
 	isV2Body,
@@ -33,7 +35,7 @@ import {
 	verifyHybrid,
 } from "@/utils/identity-v2"
 import type { ClientOrigin } from "@/utils/read-rate-limit"
-import { verifyP256 } from "@/utils/signed-body"
+import { p256BoundAtMs, verifyP256 } from "@/utils/signed-body"
 
 const log = new Logger("identity")
 
@@ -61,17 +63,23 @@ interface BindPayload {
 	voucherKeyId?: string
 }
 
+// Control and bidi-override characters: labels are shown in device lists and admin tools.
+const LABEL_FORBIDDEN = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u
+
+function isLabel(value: unknown): boolean {
+	return (
+		typeof value === "string" &&
+		value.length <= config.identity.labelMaxLength &&
+		!LABEL_FORBIDDEN.test(value)
+	)
+}
+
 function parseBindPayload(body: V2SignedBody): BindPayload | null {
 	const p = body.payload
 	if (p.action !== "bind") return null
 	if (!KINDS.includes(p.kind as DeviceKind)) return null
 	if (!VIAS.includes(p.via as Via)) return null
-	if (
-		p.label !== undefined &&
-		(typeof p.label !== "string" || p.label.length > config.identity.labelMaxLength)
-	) {
-		return null
-	}
+	if (p.label !== undefined && !isLabel(p.label)) return null
 	if (!isEcPublicJwk(p.ecPublicKey) || !isPqPublicKey(p.pqPublicKey)) return null
 	const vouchedByKey = p.via === "device" || p.via === "export"
 	if (vouchedByKey !== isKeyId(p.voucherKeyId)) return null
@@ -88,9 +96,18 @@ async function isBanned(env: Env, keyId: string): Promise<boolean> {
 	return ((await bannedAt(env, keyId))?.banned_at ?? null) !== null
 }
 
-export function issuerPublicKeys(env: Env): { id: string; publicKey: string }[] {
+export function issuerPublicKeys(
+	env: Env
+): { id: string; pqPublicKey: string; ecPublicKey: EcPublicJwk }[] {
 	const issuer = env.IDENTITY_ISSUER
-	return issuer ? [{ id: issuer.id, publicKey: bytesToBase64(issuer.publicKey) }] : []
+	if (!issuer) return []
+	return [
+		{
+			id: issuer.id,
+			pqPublicKey: bytesToBase64(issuer.pqPublicKey),
+			ecPublicKey: issuer.ecPublicKey,
+		},
+	]
 }
 
 async function issueCertificate(
@@ -100,7 +117,7 @@ async function issueCertificate(
 ): Promise<Certificate> {
 	const issuedAt = Date.now()
 	const notAfter = issuedAt + config.identity.certTtlMs
-	const certificate = signCertificate(
+	const certificate = await signCertificate(
 		{
 			v: 2,
 			keyId: device.keyId,
@@ -109,6 +126,7 @@ async function issueCertificate(
 			pqPublicKey: device.pqPublicKey,
 			boundVia: device.boundVia,
 			boundAt: device.boundAt * 1000,
+			p256BoundAt: p256BoundAtMs(device),
 			issuedAt,
 			notAfter,
 			issuer: issuer.id,
@@ -119,7 +137,16 @@ async function issueCertificate(
 	return certificate
 }
 
-async function checkVoucher(env: Env, body: V2SignedBody, p: BindPayload): Promise<Failure | null> {
+/**
+ * Checks who vouches for the new key. On success, returns the p256BoundAt the new key inherits:
+ * now for a P-256 voucher, the voucher's own for a device or export key, null for a new identity.
+ */
+async function checkVoucher(
+	env: Env,
+	body: V2SignedBody,
+	p: BindPayload,
+	nowSec: number
+): Promise<Failure | { p256BoundAt: number | null }> {
 	const voucher = (body as unknown as { voucher?: unknown }).voucher
 	const v = (voucher && typeof voucher === "object" ? voucher : {}) as Record<string, unknown>
 
@@ -128,12 +155,12 @@ async function checkVoucher(env: Env, body: V2SignedBody, p: BindPayload): Promi
 			return fail(400, ErrorCode.INVALID_SIGNED_BODY)
 		}
 		// A repeat bind of the first device: the transaction re-issues its certificate.
-		if ((await getDeviceKey(env, p.deviceKeyId))?.keyId === p.keyId) return null
+		if ((await getDeviceKey(env, p.deviceKeyId))?.keyId === p.keyId) return { p256BoundAt: null }
 		const taken =
 			(await getPublicKey(env, p.keyId)) !== null ||
 			(await bannedAt(env, p.keyId)) !== null ||
 			(await hasDeviceKeys(env, p.keyId))
-		return taken ? fail(409, ErrorCode.IDENTITY_EXISTS) : null
+		return taken ? fail(409, ErrorCode.IDENTITY_EXISTS) : { p256BoundAt: null }
 	}
 
 	if (p.via === "p256") {
@@ -152,7 +179,7 @@ async function checkVoucher(env: Env, body: V2SignedBody, p: BindPayload): Promi
 			v.signature,
 			publicKey as JsonWebKey | undefined
 		)
-		if (verified.ok) return null
+		if (verified.ok) return { p256BoundAt: nowSec }
 		return verified.code === ErrorCode.INVALID_SIGNATURE
 			? fail(403, ErrorCode.VOUCHER_INVALID)
 			: fail(verified.status, verified.code)
@@ -164,7 +191,7 @@ async function checkVoucher(env: Env, body: V2SignedBody, p: BindPayload): Promi
 		voucherKey.keyId === p.keyId &&
 		voucherKey.kind === p.via &&
 		voucherKey.revokedAt === null &&
-		!distrusted(voucherKey.boundVia, voucherKey.boundAt * 1000, config.identity.p256DistrustAt) &&
+		!distrusted(p256BoundAtMs(voucherKey), config.identity.p256DistrustAt) &&
 		(p.via === "device" || p.kind === "device")
 	if (!usable || typeof v.ecSignature !== "string" || typeof v.pqSignature !== "string") {
 		return fail(403, ErrorCode.VOUCHER_INVALID)
@@ -172,7 +199,7 @@ async function checkVoucher(env: Env, body: V2SignedBody, p: BindPayload): Promi
 	if (!(await verifyHybrid(body.payload, v.ecSignature, v.pqSignature, voucherKey))) {
 		return fail(403, ErrorCode.VOUCHER_INVALID)
 	}
-	return null
+	return { p256BoundAt: voucherKey.p256BoundAt }
 }
 
 /**
@@ -183,7 +210,8 @@ async function checkVoucher(env: Env, body: V2SignedBody, p: BindPayload): Promi
 export async function bindDevice(
 	env: Env,
 	body: unknown,
-	origin: ClientOrigin
+	origin: ClientOrigin,
+	endpoint: Endpoint
 ): Promise<Result<{ deviceKeyId: string; kind: DeviceKind; certificate?: Certificate }>> {
 	const issuer = env.IDENTITY_ISSUER
 	if (!issuer) return fail(503, ErrorCode.ISSUER_UNAVAILABLE)
@@ -195,6 +223,9 @@ export async function bindDevice(
 	if (!perIp.success) return fail(429, ErrorCode.RATE_LIMITED)
 	const p = parseBindPayload(body)
 	if (!p) return fail(400, ErrorCode.INVALID_SIGNED_BODY)
+	if (!isForEndpoint(body.payload, config.identity.audience, endpoint)) {
+		return fail(401, ErrorCode.WRONG_ENDPOINT)
+	}
 
 	if ((await deviceKeyIdOf(p.ecPublicKey, p.pqPublicKey)) !== p.deviceKeyId) {
 		return fail(400, ErrorCode.KEY_ID_MISMATCH)
@@ -206,10 +237,11 @@ export async function bindDevice(
 	if (!(await verifyHybrid(body.payload, body.ecSignature, body.pqSignature, p))) {
 		return fail(401, ErrorCode.INVALID_SIGNATURE)
 	}
-	const voucherFailure = await checkVoucher(env, body, p)
-	if (voucherFailure) {
-		log.warn("bind refused", { keyId: p.keyId, via: p.via, code: voucherFailure.code })
-		return voucherFailure
+	const nowSec = Math.floor(Date.now() / 1000)
+	const vouched = await checkVoucher(env, body, p, nowSec)
+	if ("ok" in vouched) {
+		log.warn("bind refused", { keyId: p.keyId, via: p.via, code: vouched.code })
+		return vouched
 	}
 
 	const { success } = await env.RATE_LIMITER.limit({
@@ -234,7 +266,8 @@ export async function bindDevice(
 		if (p.via === "new" && (await hasDeviceKeys(db, p.keyId))) {
 			return fail(409, ErrorCode.IDENTITY_EXISTS)
 		}
-		if ((await countActive(db, p.keyId, p.kind)) >= config.identity.maxActive[p.kind]) {
+		const certTtlSec = config.identity.certTtlMs / 1000
+		if ((await countActive(db, p.keyId, p.kind, certTtlSec)) >= config.identity.maxActive[p.kind]) {
 			return fail(409, ErrorCode.DEVICE_LIMIT)
 		}
 		await insertDeviceKey(db, {
@@ -246,6 +279,8 @@ export async function bindDevice(
 			pqPublicKey: p.pqPublicKey,
 			boundVia: p.via,
 			vouchedBy: p.via === "p256" ? p.keyId : (p.voucherKeyId ?? null),
+			boundAt: nowSec,
+			p256BoundAt: vouched.p256BoundAt,
 			ipHash,
 			asn: origin.asn,
 		})

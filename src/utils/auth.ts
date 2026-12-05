@@ -2,6 +2,7 @@ import { Logger } from "@/infra/logger"
 import { resolveCaller } from "@/services/caller"
 import type { Env } from "@/types"
 import { buildError } from "@/utils/errors"
+import { endpointOf } from "@/utils/identity-v2"
 import { verifySignedBody } from "@/utils/signed-body"
 import { Elysia, status } from "elysia"
 
@@ -12,7 +13,7 @@ export const signedRequest = new Elysia({ name: "signed-request" }).derive(
 	async (ctx) => {
 		const env = (ctx as unknown as { env: Env }).env
 
-		const verified = await verifySignedBody(env, ctx.body)
+		const verified = await verifySignedBody(env, ctx.body, endpointOf(ctx.request))
 		if (!verified.ok) return status(verified.status, buildError(verified.code))
 
 		const user = await resolveCaller(env, verified.keyId, ctx.request, ctx.headers)

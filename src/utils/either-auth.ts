@@ -2,6 +2,7 @@ import { Logger } from "@/infra/logger"
 import { resolveCaller } from "@/services/caller"
 import type { Env } from "@/types"
 import { ErrorCode, buildError } from "@/utils/errors"
+import { endpointOf } from "@/utils/identity-v2"
 import { bearerToken, getSession } from "@/utils/session"
 import { SIGNED_PAYLOAD_RESERVED, verifySignedBody } from "@/utils/signed-body"
 import { Elysia, status } from "elysia"
@@ -42,7 +43,7 @@ export const eitherAuth = new Elysia({ name: "either-auth" }).derive(
 		if (rawBody === undefined || rawBody === null) {
 			return status(401, buildError(ErrorCode.AUTH_REQUIRED))
 		}
-		const verified = await verifySignedBody(env, rawBody)
+		const verified = await verifySignedBody(env, rawBody, endpointOf(ctx.request))
 		if (!verified.ok) return status(verified.status, buildError(verified.code))
 
 		const user = await resolveCaller(env, verified.keyId, ctx.request, ctx.headers)

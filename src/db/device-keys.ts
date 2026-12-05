@@ -15,6 +15,7 @@ export interface DeviceKeyRow {
 	bound_via: BoundVia
 	vouched_by: string | null
 	bound_at: number
+	p256_bound_at: number | null
 	cert_not_after: number | null
 	last_used_at: number | null
 	revoked_at: number | null
@@ -29,6 +30,8 @@ export interface DeviceKey {
 	pqPublicKey: string
 	boundVia: BoundVia
 	boundAt: number
+	/** When the P-256 voucher at the root of this key's chain bound it, in seconds; null if none. */
+	p256BoundAt: number | null
 	lastUsedAt: number | null
 	revokedAt: number | null
 }
@@ -43,6 +46,7 @@ function toDeviceKey(row: DeviceKeyRow): DeviceKey {
 		pqPublicKey: row.pq_public_key,
 		boundVia: row.bound_via,
 		boundAt: row.bound_at,
+		p256BoundAt: row.p256_bound_at,
 		lastUsedAt: row.last_used_at,
 		revokedAt: row.revoked_at,
 	}
@@ -75,10 +79,24 @@ export async function hasDeviceKeys(env: Db, keyId: string): Promise<boolean> {
 	return row !== null
 }
 
-export async function countActive(env: Db, keyId: string, kind: DeviceKind): Promise<number> {
+/**
+ * Keys that count toward the per-identity cap. Device keys stop counting once their certificate
+ * has expired (they still work, and renew, if the browser comes back), so lost or abandoned
+ * browsers can't fill the cap for good. Export keys count until revoked.
+ */
+export async function countActive(
+	env: Db,
+	keyId: string,
+	kind: DeviceKind,
+	certTtlSec: number
+): Promise<number> {
+	const live =
+		kind === "device"
+			? `AND COALESCE(cert_not_after, bound_at + ${certTtlSec}) >= ${NOW_EPOCH}`
+			: ""
 	const row = await env.DB.prepare(
 		`SELECT COUNT(*)::INTEGER AS n FROM identity_device_keys
-		WHERE key_id = ? AND kind = ? AND revoked_at IS NULL`
+		WHERE key_id = ? AND kind = ? AND revoked_at IS NULL ${live}`
 	)
 		.bind(keyId, kind)
 		.first<{ n: number }>()
@@ -94,6 +112,8 @@ export interface NewDeviceKey {
 	pqPublicKey: string
 	boundVia: BoundVia
 	vouchedBy: string | null
+	boundAt: number
+	p256BoundAt: number | null
 	ipHash: string | null
 	asn: number | null
 }
@@ -102,8 +122,8 @@ export async function insertDeviceKey(env: Db, key: NewDeviceKey): Promise<void>
 	await env.DB.prepare(
 		`INSERT INTO identity_device_keys
 		(device_key_id, key_id, kind, label, ec_public_key, pq_public_key, bound_via, vouched_by,
-			bound_ip_hash, bound_asn)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+			bound_at, p256_bound_at, bound_ip_hash, bound_asn)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	)
 		.bind(
 			key.deviceKeyId,
@@ -114,6 +134,8 @@ export async function insertDeviceKey(env: Db, key: NewDeviceKey): Promise<void>
 			key.pqPublicKey,
 			key.boundVia,
 			key.vouchedBy,
+			key.boundAt,
+			key.p256BoundAt,
 			key.ipHash,
 			key.asn
 		)

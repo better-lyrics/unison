@@ -12,7 +12,7 @@ import {
 	REQUEST_CONTEXT,
 	bytesToBase64,
 	deviceKeyIdOf,
-	issuerFromSeed,
+	generateIssuer,
 	signCertificate,
 } from "@/utils/identity-v2"
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js"
@@ -83,8 +83,11 @@ async function device() {
 }
 
 async function main() {
-	const issuerSeed = seed()
-	const issuer = issuerFromSeed("test-issuer-1", issuerSeed)
+	const {
+		issuer,
+		pqSeed: issuerSeed,
+		ecPrivateJwk: issuerEcPrivateJwk,
+	} = await generateIssuer("test-issuer-1")
 
 	const p256 = await ecPair("P-256")
 	const keyId = await hashPublicKey(p256.publicJwk)
@@ -100,16 +103,19 @@ async function main() {
 		pqPublicKey: dev.pub.pqPublicKey,
 		boundVia: "p256",
 		boundAt: NOW - DAY,
+		p256BoundAt: NOW - DAY,
 		issuedAt: NOW - DAY,
 		notAfter: NOW - DAY + 90 * DAY,
 		issuer: issuer.id,
 	}
-	const certificate = signCertificate(cert, issuer)
+	const certificate = await signCertificate(cert, issuer)
 
 	const requestPayload = {
 		themeId: "example-theme",
 		rating: 5,
 		v: 2,
+		aud: "theme-store",
+		route: "POST /api/rate/example-theme",
 		keyId,
 		deviceKeyId: dev.pub.deviceKeyId,
 		timestamp: NOW,
@@ -120,6 +126,8 @@ async function main() {
 	const bindPayload = {
 		action: "bind",
 		v: 2,
+		aud: "unison",
+		route: "POST /identity/bind",
 		keyId,
 		deviceKeyId: dev.pub.deviceKeyId,
 		kind: "device",
@@ -141,7 +149,7 @@ async function main() {
 
 	const tampered = { ...request, payload: { ...requestPayload, rating: 1 } }
 	const wrongSigner = { ...request, ...(await other.sign(requestPayload)) }
-	const certForOtherDevice = signCertificate(
+	const certForOtherDevice = await signCertificate(
 		{
 			...cert,
 			deviceKeyId: other.pub.deviceKeyId,
@@ -150,10 +158,17 @@ async function main() {
 		},
 		issuer
 	)
-	const forgedCert = {
-		cert: { ...cert, notAfter: cert.notAfter + 365 * DAY },
-		signature: certificate.signature,
-	}
+	const forgedCert = { ...certificate, cert: { ...cert, notAfter: cert.notAfter + 365 * DAY } }
+	// A device vouched for by a P-256-bound device: it inherits p256BoundAt, so the date rule reaches it.
+	const chainedCert = await signCertificate(
+		{ ...cert, boundVia: "device", boundAt: NOW - DAY / 2, p256BoundAt: NOW - DAY },
+		issuer
+	)
+	// The same 1,952 bytes with a nonzero spare bit in the last character: not the canonical encoding.
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	const pq = dev.pub.pqPublicKey
+	const last = pq.length - 2
+	const nonCanonicalPq = `${pq.slice(0, last)}${alphabet[alphabet.indexOf(pq[last]) | 1]}${pq.slice(last + 1)}`
 
 	const vectors = {
 		description:
@@ -163,8 +178,10 @@ async function main() {
 		certContext: "better-lyrics/v2/cert",
 		issuer: {
 			id: issuer.id,
-			seed: bytesToBase64(issuerSeed),
-			publicKey: bytesToBase64(issuer.publicKey),
+			pqSeed: bytesToBase64(issuerSeed),
+			ecPrivateJwk: issuerEcPrivateJwk,
+			pqPublicKey: bytesToBase64(issuer.pqPublicKey),
+			ecPublicKey: issuer.ecPublicKey,
 		},
 		p256: { ...p256, keyId },
 		device: dev.pub,
@@ -181,6 +198,12 @@ async function main() {
 			certificateNotAfterEdited: { certificate: forgedCert, expect: "CERT_INVALID" },
 			expiredAt: { now: cert.notAfter + 1, expect: "CERT_EXPIRED" },
 			distrustedAt: { p256DistrustAt: cert.boundAt, expect: "CERT_DISTRUSTED" },
+			distrustedChain: {
+				certificate: chainedCert,
+				p256DistrustAt: cert.boundAt,
+				expect: "CERT_DISTRUSTED",
+			},
+			nonCanonicalPqPublicKey: { pqPublicKey: nonCanonicalPq, expect: "INVALID_SIGNED_BODY" },
 		},
 	}
 

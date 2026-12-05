@@ -1,11 +1,12 @@
 /**
- * Makes a new identity issuer key (docs/identity-v2.md). Prints the secret seed for Unison's
- * IDENTITY_ISSUER_SEED and the public key that store-api and partners pin. Keep the seed only in
- * Unison's secrets; anyone holding it can mint any identity.
+ * Makes a new identity issuer key (docs/identity-v2.md): an ML-DSA-65 key and a P-384 key, since
+ * certificates carry both signatures. Prints Unison's secrets and the public keys that store-api and
+ * partners pin. Keep the secrets only in Unison's environment; anyone holding them can mint any
+ * identity.
  *
  * pnpm tsx scripts/identity-issuer-keygen.ts unison-1
  */
-import { bytesToBase64, issuerFromSeed } from "@/utils/identity-v2"
+import { bytesToBase64, generateIssuer } from "@/utils/identity-v2"
 
 const id = process.argv[2]
 if (!id) {
@@ -13,11 +14,23 @@ if (!id) {
 	process.exit(1)
 }
 
-const seed = crypto.getRandomValues(new Uint8Array(32))
-const issuer = issuerFromSeed(id, seed)
+async function main(issuerId: string) {
+	const { issuer, pqSeed, ecPrivateJwk } = await generateIssuer(issuerId)
 
-console.log(`IDENTITY_ISSUER_ID=${id}`)
-console.log(`IDENTITY_ISSUER_SEED=${bytesToBase64(seed)}`)
-console.log("")
-console.log("Pin in store-api's IDENTITY_ISSUERS:")
-console.log(JSON.stringify({ [id]: bytesToBase64(issuer.publicKey) }))
+	console.log("Unison secrets:")
+	console.log(`IDENTITY_ISSUER_ID=${issuerId}`)
+	console.log(`IDENTITY_ISSUER_SEED=${bytesToBase64(pqSeed)}`)
+	console.log(`IDENTITY_ISSUER_EC_JWK='${JSON.stringify(ecPrivateJwk)}'`)
+	console.log("")
+	console.log("Public keys to pin (store-api's IDENTITY_ISSUERS in wrangler.toml):")
+	console.log(
+		JSON.stringify({
+			[issuerId]: {
+				pqPublicKey: bytesToBase64(issuer.pqPublicKey),
+				ecPublicKey: issuer.ecPublicKey,
+			},
+		})
+	)
+}
+
+main(id)

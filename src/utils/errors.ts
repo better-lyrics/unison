@@ -32,6 +32,7 @@ export const ErrorCode = {
 	PUBLIC_KEY_REQUIRED: "PUBLIC_KEY_REQUIRED",
 	KEY_ID_MISMATCH: "KEY_ID_MISMATCH",
 	INVALID_SIGNATURE: "INVALID_SIGNATURE",
+	WRONG_ENDPOINT: "WRONG_ENDPOINT",
 	DEVICE_UNKNOWN: "DEVICE_UNKNOWN",
 	DEVICE_REVOKED: "DEVICE_REVOKED",
 	EXPORT_KEY_NOT_ALLOWED: "EXPORT_KEY_NOT_ALLOWED",
@@ -220,6 +221,10 @@ const TEMPLATES: Record<ErrorCode, Template> = {
 		error: "INVALID_SIGNATURE",
 		hint: "Couldn't verify this request. Try again. If it keeps happening, the extension may need an update.",
 	},
+	WRONG_ENDPOINT: {
+		error: "WRONG_ENDPOINT",
+		hint: "This request was signed for a different service or route. Try again. If it keeps happening, the extension may need an update.",
+	},
 	DEVICE_UNKNOWN: {
 		error: "DEVICE_UNKNOWN",
 		hint: "This browser's key isn't bound to your identity yet. The extension binds it automatically; try again in a moment.",
@@ -246,7 +251,7 @@ const TEMPLATES: Record<ErrorCode, Template> = {
 	},
 	DEVICE_LIMIT: {
 		error: "DEVICE_LIMIT",
-		hint: "This identity has too many active keys. Revoke one in Devices first.",
+		hint: "This identity has too many active keys. Revoke one in Devices, or wait: a browser stops counting after about three months unused.",
 	},
 	IDENTITY_EXISTS: {
 		error: "IDENTITY_EXISTS",
