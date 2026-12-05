@@ -469,6 +469,7 @@ Signing in with the extension needs Chrome or a Chromium-based browser. In any o
 - [am-lyrics](https://lyrics.binimum.org): Word-synced lyrics as a web component you can drop into any page.
 - [AMuseic](https://github.com/ibratabian17/amuseic): A native Apple Music desktop client built with Rust and Qt 6
 - [ArchiveTune](https://archivetune.miuka.moe): The Cutest Music Player With Support Local File and Youtube Music for Android\!
+- [Axiotune](https://axiotune.onrender.com/): A free web-based aesthetic music streaming website with syllablus lyrics.
 - [Better Lyrics](https://betterlyrics.org): Synced lyrics for YouTube Music in your browser. Unison was built for it.
 - [Chora](https://github.com/CraftWorksMC/Chora): A music player for Navidrome and Subsonic servers.
 - [KasetPlus](https://github.com/popcornfuzzy/KasetPlus): A native macOS YouTube Music client built with Swift and SwiftUI
