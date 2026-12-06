@@ -18,6 +18,7 @@ import { providerEntryRoutes, rankingRoutes } from "@/routes/provider-entries"
 import {
 	type IntegrationDb,
 	describeIntegration,
+	holdRowLock,
 	openIntegrationDb,
 	seedSession,
 	seedUser,
@@ -364,6 +365,32 @@ describeIntegration("provider entry routes (integration)", () => {
 		expect((await backfillEffectiveVotes(db.env)).updated).toBeGreaterThanOrEqual(1)
 		expect(Number(await stored())).toBeCloseTo(scored, 10)
 		expect((await backfillEffectiveVotes(db.env)).updated).toBe(0)
+	})
+
+	it("regression: the effective votes backfill skips a lyric a recalculation holds instead of waiting", async () => {
+		const submitter = await voter()
+		const held = await submitLyrics(db.env, LANTERNS, submitter.id)
+		const free = await submitLyrics(
+			db.env,
+			{ ...LANTERNS, videoId: OTHER_VIDEO, song: "Paper Boats" },
+			submitter.id
+		)
+		if (!held.created || !free.created) throw new Error("fixture lyric was not created")
+		await db.pool.query("UPDATE lyrics SET effective_votes = NULL")
+		const release = await holdRowLock(db.pool, "SELECT 1 FROM lyrics WHERE id = $1 FOR UPDATE", [
+			held.id,
+		])
+		try {
+			expect(await backfillEffectiveVotes(db.env)).toEqual({ updated: 1 })
+		} finally {
+			await release()
+		}
+		const rows = await db.pool.query(
+			"SELECT id, effective_votes FROM lyrics WHERE id = ANY($1) ORDER BY id",
+			[[held.id, free.id]]
+		)
+		expect(rows.rows.find((r) => r.id === held.id)?.effective_votes).toBeNull()
+		expect(Number(rows.rows.find((r) => r.id === free.id)?.effective_votes)).toBe(0)
 	})
 
 	it("voids the downvotes of a key that owns a live Unison lyric for the video until it is deleted", async () => {
