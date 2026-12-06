@@ -48,5 +48,7 @@ describe("bmc webhook", () => {
 		const nul = { ...event, data: { ...event.data, supporter_name: "A\u0000B" } }
 		expect(parseMembershipEvent(JSON.stringify(nul))).toBeNull()
 		expect(parseMembershipEvent(JSON.stringify({ ...event, created: "soon" }))).toBeNull()
+		const longId = { ...event, data: { ...event.data, id: "x".repeat(3000) } }
+		expect(parseMembershipEvent(JSON.stringify(longId))).toBeNull()
 	})
 })

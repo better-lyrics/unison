@@ -20,10 +20,16 @@ export function verifyBmcSignature(raw: string, header: string | null, secret: s
 
 const MAX_EPOCH = 2_147_483_647
 
+const MAX_MEMBERSHIP_ID_LENGTH = 255
+
+function boundedSeconds(seconds: number): number | null {
+	if (!Number.isFinite(seconds) || seconds < 0) return null
+	const whole = Math.floor(seconds)
+	return whole > MAX_EPOCH ? null : whole
+}
+
 function epochFromNumber(n: number): number | null {
-	if (!Number.isFinite(n) || n < 0) return null
-	const seconds = Math.floor(n >= 1e12 ? n / 1000 : n)
-	return seconds > MAX_EPOCH ? null : seconds
+	return boundedSeconds(n >= 1e12 ? n / 1000 : n)
 }
 
 export function toEpoch(value: unknown): number | null {
@@ -35,7 +41,7 @@ export function toEpoch(value: unknown): number | null {
 	const ms = bmc
 		? Date.parse(`${bmc[1]}-${bmc[2]}-${bmc[3]}T${bmc[4]}:${bmc[5]}:${bmc[6]}Z`)
 		: Date.parse(s)
-	return Number.isNaN(ms) ? null : epochFromNumber(ms / 1000)
+	return Number.isNaN(ms) ? null : boundedSeconds(ms / 1000)
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -65,7 +71,7 @@ export function parseMembershipEvent(raw: string): MembershipState | null {
 	if (typeof data.id !== "number" && typeof data.id !== "string") return null
 	if (typeof data.status !== "string") return null
 	const membershipId = String(data.id)
-	if (membershipId === "") return null
+	if (membershipId === "" || membershipId.length > MAX_MEMBERSHIP_ID_LENGTH) return null
 	const text = [
 		data.id,
 		data.status,
