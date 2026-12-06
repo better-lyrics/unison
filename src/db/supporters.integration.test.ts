@@ -4,7 +4,8 @@ import { makeMemoryCache, wipeCouncilTables } from "@/test/integration-harness"
 import type { Env } from "@/types"
 import pg from "pg"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
-import { getSupporterStanding } from "./supporter-standing"
+import { type MembershipState, getSupporterStanding } from "./supporter-standing"
+import { applyMembership, linkSupporter } from "./supporters"
 
 const { Pool } = pg
 
@@ -78,6 +79,25 @@ describeIntegration("supporters (integration)", () => {
 		)
 	}
 
+	function state(over: Partial<MembershipState>): MembershipState {
+		return {
+			membershipId: "m-1",
+			email: "listener@example.com",
+			name: "Listener",
+			levelName: "Forte",
+			status: "active",
+			startedAt: 1_700_000_000,
+			currentPeriodEnd: Math.floor(Date.now() / 1000) + 86_400,
+			eventAt: 1_700_000_000,
+			...over,
+		}
+	}
+
+	async function keyOf(userId: number): Promise<string> {
+		return (await one<{ key_id: string }>("SELECT key_id FROM users WHERE id = $1", [userId]))
+			.key_id
+	}
+
 	it("counts only a qualifying, unpaused membership whose period has not ended", async () => {
 		const now = Math.floor(Date.now() / 1000)
 		const forte = await newUser()
@@ -103,5 +123,29 @@ describeIntegration("supporters (integration)", () => {
 			since: now - 90 * 86_400,
 			until: now - 60,
 		})
+	})
+
+	it("ignores a webhook state older than the stored one", async () => {
+		await applyMembership(env, state({ status: "active", eventAt: 200 }))
+		await applyMembership(env, state({ status: "paused", eventAt: 100 }))
+		expect((await one<{ status: string }>("SELECT status FROM supporters")).status).toBe("active")
+	})
+
+	it("puts supporter first in a custom featured set on link, within the slot cap", async () => {
+		const userId = await newUser()
+		await pool.query("UPDATE users SET featured_badges = $1 WHERE id = $2", [
+			JSON.stringify(["prolific", "polyglot", "trailblazer", "sharp-ear", "most-loved"]),
+			userId,
+		])
+		await applyMembership(env, state({}))
+		expect(await linkSupporter(env, "m-1", await keyOf(userId))).toBe("linked")
+		const featured = JSON.parse(
+			(
+				await one<{ featured_badges: string }>("SELECT featured_badges FROM users WHERE id = $1", [
+					userId,
+				])
+			).featured_badges
+		)
+		expect(featured).toEqual(["supporter", "prolific", "polyglot", "trailblazer", "sharp-ear"])
 	})
 })
