@@ -37,4 +37,16 @@ describe("bmc webhook", () => {
 		const paused = JSON.stringify({ ...event, type: "membership.paused" })
 		expect(parseMembershipEvent(paused)?.status).toBe("paused")
 	})
+
+	it("regression: values Postgres cannot store never reach the upsert", () => {
+		const farFuture = {
+			...event,
+			data: { ...event.data, current_period_end: "2200-01-01 00:00:00" },
+		}
+		expect(parseMembershipEvent(JSON.stringify(farFuture))?.currentPeriodEnd).toBeNull()
+		expect(parseMembershipEvent(JSON.stringify({ ...event, created: 1e12 }))?.eventAt).toBe(1e9)
+		const nul = { ...event, data: { ...event.data, supporter_name: "A\u0000B" } }
+		expect(parseMembershipEvent(JSON.stringify(nul))).toBeNull()
+		expect(parseMembershipEvent(JSON.stringify({ ...event, created: "soon" }))).toBeNull()
+	})
 })

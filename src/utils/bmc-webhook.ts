@@ -18,9 +18,12 @@ export function verifyBmcSignature(raw: string, header: string | null, secret: s
 	return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
+const MAX_EPOCH = 2_147_483_647
+
 function epochFromNumber(n: number): number | null {
 	if (!Number.isFinite(n) || n < 0) return null
-	return Math.floor(n > 1e12 ? n / 1000 : n)
+	const seconds = Math.floor(n >= 1e12 ? n / 1000 : n)
+	return seconds > MAX_EPOCH ? null : seconds
 }
 
 export function toEpoch(value: unknown): number | null {
@@ -32,7 +35,7 @@ export function toEpoch(value: unknown): number | null {
 	const ms = bmc
 		? Date.parse(`${bmc[1]}-${bmc[2]}-${bmc[3]}T${bmc[4]}:${bmc[5]}:${bmc[6]}Z`)
 		: Date.parse(s)
-	return Number.isNaN(ms) ? null : Math.floor(ms / 1000)
+	return Number.isNaN(ms) ? null : epochFromNumber(ms / 1000)
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -41,6 +44,8 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const stringOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null)
 
 const isTrue = (v: unknown): boolean => v === true || v === "true"
+
+const hasNul = (v: unknown): boolean => typeof v === "string" && v.includes("\u0000")
 
 function parseJson(raw: string): unknown {
 	try {
@@ -61,6 +66,16 @@ export function parseMembershipEvent(raw: string): MembershipState | null {
 	if (typeof data.status !== "string") return null
 	const membershipId = String(data.id)
 	if (membershipId === "") return null
+	const text = [
+		data.id,
+		data.status,
+		data.supporter_email,
+		data.supporter_name,
+		data.membership_level_name,
+	]
+	if (text.some(hasNul)) return null
+	const eventAt = toEpoch(envelope.created)
+	if (eventAt === null) return null
 	return {
 		membershipId,
 		email: stringOrNull(data.supporter_email),
@@ -72,6 +87,6 @@ export function parseMembershipEvent(raw: string): MembershipState | null {
 				: data.status,
 		startedAt: toEpoch(data.started_at),
 		currentPeriodEnd: toEpoch(data.current_period_end),
-		eventAt: toEpoch(envelope.created) ?? Math.floor(Date.now() / 1000),
+		eventAt,
 	}
 }
