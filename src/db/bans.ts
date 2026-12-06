@@ -6,8 +6,8 @@ import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
 import { invalidateCacheForAccount } from "@/db/lyrics"
 import { NOW_EPOCH, autoActionable, freshKeyEndsAt } from "@/db/predicates"
+import { type InvalidationSink, notifyInvalidated } from "@/db/serve-cache"
 import { releaseStrikeKeys, releasedKeys } from "@/db/vote-strikes"
-import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import type { D1Compat } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import { recordReleasedFillsFor } from "@/jobs/release-fresh-uploads"
@@ -49,7 +49,7 @@ export async function setBannedMany(
 	const releasedWhileBanned: number[] = []
 	const now = Math.floor(Date.now() / 1000)
 	const lyricsIds = new Set<number>()
-	const invalidated = new Set<string>()
+	const invalidated: InvalidationSink = new Map()
 	const { banChunkSize } = config.moderation
 	try {
 		for (let start = 0; start < keyIds.length; start += banChunkSize) {
@@ -101,7 +101,7 @@ async function needsFollowUp(
 	opts: BanOptions,
 	userIds: number[],
 	lyricsIds: Set<number>,
-	invalidated: Set<string>
+	invalidated: InvalidationSink
 ): Promise<boolean> {
 	if (!opts.source || lyricsIds.size > 0 || invalidated.size > 0) return true
 	return env.DB.prepare("SELECT 1 AS filed FROM reports WHERE user_id = ANY(?::int[]) LIMIT 1")
@@ -119,7 +119,7 @@ async function needsFollowUp(
 async function finishBan(
 	env: Env,
 	lyricsIds: number[],
-	invalidated: Set<string>,
+	invalidated: InvalidationSink,
 	unbannedIds: number[]
 ): Promise<void> {
 	const steps: [string, () => Promise<unknown>][] = [
@@ -131,7 +131,7 @@ async function finishBan(
 	for (const [step, run] of steps) {
 		await run().catch((err) => log.error("ban follow-up failed", { step, error: String(err) }))
 	}
-	notifyLyricsInvalidated(env, [...invalidated])
+	notifyInvalidated(env, invalidated)
 }
 
 function banChunk(env: Env, keyIds: string[], banned: boolean, opts: BanOptions) {

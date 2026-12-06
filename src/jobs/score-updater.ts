@@ -24,7 +24,7 @@ import {
 	voteHideKeepRule,
 } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
-import { markVideosDirty } from "@/db/serve-cache"
+import { type InvalidationSink, markVideosDirty } from "@/db/serve-cache"
 import { type StandingRefresh, refreshStanding } from "@/db/standing"
 import { syncVoteCase, syncVoteCases } from "@/db/vote-cases"
 import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
@@ -84,7 +84,7 @@ const servedSnapshot = async (
 export async function recalculateScore(
 	env: Env,
 	lyricsId: number,
-	opts: { waitForLock?: boolean; marked?: string; invalidated?: Set<string> } = {}
+	opts: { waitForLock?: boolean; marked?: string; invalidated?: InvalidationSink } = {}
 ): Promise<boolean> {
 	if (opts.marked === undefined) {
 		const marked = await env.DB.prepare(
@@ -253,7 +253,7 @@ export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<
 export async function settleBans(
 	env: Env,
 	lyricsIds?: number[],
-	invalidated?: Set<string>
+	invalidated?: InvalidationSink
 ): Promise<number> {
 	let settled = 0
 	for (const settlement of await pendingSettlements(env.DB, lyricsIds)) {
@@ -270,7 +270,7 @@ export async function settleBans(
 async function settleBan(
 	env: Env,
 	settlement: PendingSettlement,
-	invalidated?: Set<string>
+	invalidated?: InvalidationSink
 ): Promise<void> {
 	await recalculateScore(env, settlement.lyrics_id, { waitForLock: true, invalidated })
 	if (settlement.submitter_id !== null && !settlement.submitter_banned) {

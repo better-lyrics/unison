@@ -10,6 +10,7 @@ import {
 	softDeleteLyrics,
 	submitLyrics,
 } from "@/db/lyrics"
+import { rankingVersionKey } from "@/db/serve-cache"
 import { castVote } from "@/db/votes"
 import { recalculateScore, updateScores } from "@/jobs/score-updater"
 import { runVoteIntegrity } from "@/jobs/vote-integrity"
@@ -828,8 +829,17 @@ describeIntegration("shadowban (integration)", () => {
 			}
 
 			expect(calls).toHaveLength(1)
-			const body = JSON.parse(String(calls[0][1]?.body)) as { videoIds: string[] }
+			const body = JSON.parse(String(calls[0][1]?.body)) as {
+				videoIds: string[]
+				versions: Record<string, number>
+			}
 			expect(body.videoIds.sort()).toEqual(["VID00000009", ...voted])
+			// Each video carries the version its removal bumped, so a late refresh push cannot undo it.
+			for (const videoId of body.videoIds) {
+				expect(body.versions[videoId]).toBe(
+					Number(await db.env.CACHE.get(rankingVersionKey(videoId)))
+				)
+			}
 		})
 	})
 
