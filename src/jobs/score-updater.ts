@@ -802,10 +802,21 @@ async function updateProviderScores(env: Env): Promise<void> {
 	const recent = await env.DB.prepare(
 		`SELECT DISTINCT entry_id FROM provider_votes WHERE created_at > ${NOW_EPOCH} - 21600`
 	).all<{ entry_id: number }>()
+	// One entry that fails to rescore must not stop the others, the drift repair or the report hides.
 	for (const { entry_id } of recent.results ?? []) {
-		await recalculateProviderEntry(env, Number(entry_id), { waitForLock: true })
+		try {
+			await recalculateProviderEntry(env, Number(entry_id), { waitForLock: true })
+		} catch (err) {
+			log.error("provider entry rescore failed", { entryId: entry_id, error: String(err) })
+		}
 	}
-	const repaired = await resyncProviderEntries(env)
-	const hides = await syncProviderReportHides(env)
+	const repaired = await resyncProviderEntries(env).catch((err) => {
+		log.error("provider entry repair failed", { error: String(err) })
+		return 0
+	})
+	const hides = await syncProviderReportHides(env).catch((err) => {
+		log.error("provider report hide sync failed", { error: String(err) })
+		return 0
+	})
 	if (repaired + hides > 0) log.info("provider scores synced", { repaired, hides })
 }
