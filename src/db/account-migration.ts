@@ -6,6 +6,7 @@ import {
 } from "@/db/lyric-revisions"
 import { updateReputations } from "@/db/reputation"
 import type { D1Compat } from "@/infra/database"
+import { MARK_SCORE_STALE } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 import type { MigrationCounts } from "@/utils/migration-session"
 import { generatePetName } from "@/utils/petname"
@@ -64,6 +65,8 @@ export interface MigrationResult {
 	snapshot: MigrationSnapshot
 	affectedLyricsIds: number[]
 	affectedVideoIds: string[]
+	/** Provider entries whose votes moved; marked stale, so callers rescore them. */
+	affectedProviderEntryIds: number[]
 }
 
 export type MigrationRunError =
@@ -150,6 +153,18 @@ export async function computeMigrationPlan(
 			collisions: voteCollisions + reportCollisions + reqCollisions,
 		},
 	}
+}
+
+function entryIdsOf(rows: unknown[] | undefined): number[] {
+	return [...new Set((rows ?? []).map((r) => Number((r as { entry_id: number }).entry_id)))]
+}
+
+async function markProviderEntriesStale(tx: D1Compat, entryIds: readonly number[]): Promise<void> {
+	if (entryIds.length === 0) return
+	await tx
+		.prepare(`UPDATE provider_entries SET ${MARK_SCORE_STALE} WHERE id = ANY(?::int[])`)
+		.bind([...entryIds])
+		.run()
 }
 
 async function all<T>(tx: D1Compat, sql: string, params: unknown[]): Promise<T[]> {
@@ -248,6 +263,9 @@ export async function runMigration(
 			...new Set<number>([...votesRows.map((r) => r.lyrics_id), ...lyricsRows.map((r) => r.id)]),
 		]
 		const affectedVideoIds = [...new Set<string>(lyricsRows.map((r) => r.video_id))]
+		// Moved provider votes now weigh as the account's, and a clash drops one; the safety net in
+		// the score cron picks the marks up if the caller's own rescore does not run.
+		let affectedProviderEntryIds: number[] = []
 
 		let voteCollisions = 0
 		let reportCollisions = 0
@@ -305,6 +323,8 @@ export async function runMigration(
 					.bind(oldId, newId)
 					.run()
 			}
+			affectedProviderEntryIds = entryIdsOf(snapshot.provider_votes)
+			await markProviderEntriesStale(tx, affectedProviderEntryIds)
 
 			reportCollisions = await countTx(
 				tx,
@@ -725,7 +745,7 @@ export async function runMigration(
 			)
 			.run()
 
-		return { moved, snapshot, affectedLyricsIds, affectedVideoIds }
+		return { moved, snapshot, affectedLyricsIds, affectedVideoIds, affectedProviderEntryIds }
 	})
 }
 
@@ -1310,7 +1330,14 @@ export async function restoreFromSnapshot(
 
 		const snapProviderVotes = snap.provider_votes as SnapProviderVote[] | undefined
 		if (snapProviderVotes) {
-			await tx.prepare("DELETE FROM provider_votes WHERE user_id = ANY(?)").bind(ids).run()
+			const dropped = await tx
+				.prepare("DELETE FROM provider_votes WHERE user_id = ANY(?) RETURNING entry_id")
+				.bind(ids)
+				.all<{ entry_id: number }>()
+			// The score cron's safety net rescores every entry whose votes changed hands back.
+			await markProviderEntriesStale(tx, [
+				...new Set([...entryIdsOf(dropped.results), ...entryIdsOf(snapProviderVotes)]),
+			])
 			for (const v of snapProviderVotes) {
 				await tx
 					.prepare(
