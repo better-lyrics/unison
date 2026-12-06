@@ -35,6 +35,9 @@ const VIDEO_ID = /^[A-Za-z0-9_-]{1,64}$/
 export const isSourceKey = (value: unknown): value is SourceKey =>
 	typeof value === "string" && (SOURCE_KEYS as readonly string[]).includes(value)
 
+/** Unison's own keys: a Unison lyric is voted on by its id, never as a provider entry. */
+export const isUnisonSourceKey = (key: string): boolean => key.startsWith("unison-")
+
 export const isSyncKind = (value: unknown): value is SyncKind =>
 	typeof value === "string" && (SYNC_KINDS as readonly string[]).includes(value)
 

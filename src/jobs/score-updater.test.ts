@@ -3,6 +3,7 @@ import { HIDE_PENALTY_PREDICATE, RIVAL_DOWNVOTE_EXPR } from "@/db/predicates"
 import { updateReputations } from "@/db/reputation"
 import {
 	calculateScore,
+	countedProviders,
 	recalculateScore,
 	recomputeAllScores,
 	updateScores,
@@ -271,6 +272,30 @@ describe("calculateScore", () => {
 
 		expect(result.effective_score).toBeCloseTo(1.0, 2)
 		expect(result.vote_count).toBe(2)
+	})
+})
+
+describe("countedProviders", () => {
+	const claim = (provider: string, reputation = 1) => ({ provider, reputation })
+
+	it("regression: one counted vote does not list its key, two do", () => {
+		expect(countedProviders([claim("bLyrics-richsynced")], "syllable")).toEqual([])
+		expect(
+			countedProviders([claim("bLyrics-richsynced"), claim("bLyrics-richsynced")], "syllable")
+		).toEqual(["bLyrics-richsynced"])
+	})
+
+	it("regression: a vote below the weight floor backs no claim", () => {
+		const floor = config.reputation.voteWeightFloor
+		expect(
+			countedProviders([claim("spicy-synced"), claim("spicy-synced", floor / 2)], "line")
+		).toEqual([])
+	})
+
+	it("never lists a Unison key or a key that cannot serve the sync type", () => {
+		const votes = [claim("unison-richsynced"), claim("unison-richsynced")]
+		expect(countedProviders(votes, "syllable")).toEqual([])
+		expect(countedProviders([claim("lrclib-plain"), claim("lrclib-plain")], "line")).toEqual([])
 	})
 })
 
