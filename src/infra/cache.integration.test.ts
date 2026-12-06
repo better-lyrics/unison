@@ -24,11 +24,12 @@ describeIntegration("KVCompat versioned writes (integration)", () => {
 		redis.disconnect()
 	})
 
-	it("writes a newer version and refuses an older or equal one", async () => {
+	it("writes a newer or equal version and refuses an older one", async () => {
 		expect(await kv.putIfNewer(key, { version: 5, tag: "five" }, 60)).toBe(true)
 		expect(await kv.putIfNewer(key, { version: 4, tag: "four" }, 60)).toBe(false)
-		expect(await kv.putIfNewer(key, { version: 5, tag: "again" }, 60)).toBe(false)
 		expect(JSON.parse((await kv.get(key)) ?? "{}").tag).toBe("five")
+		expect(await kv.putIfNewer(key, { version: 5, tag: "again" }, 60)).toBe(true)
+		expect(JSON.parse((await kv.get(key)) ?? "{}").tag).toBe("again")
 
 		expect(await kv.putIfNewer(key, { version: 6, tag: "six" }, 60)).toBe(true)
 		expect(JSON.parse((await kv.get(key)) ?? "{}").tag).toBe("six")

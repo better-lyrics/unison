@@ -22,12 +22,14 @@ export async function closeRedis(): Promise<void> {
 	}
 }
 
-// Writes a JSON value only when its `version` is above the stored one, so a late writer cannot roll it back.
+// Writes a JSON value unless the stored one has a higher `version`, so a late writer cannot roll it
+// back. An equal version replaces it: it was built from the same version or a later read, and a stale
+// copy at the current version (say, from before a config change) must be replaceable.
 const PUT_IF_NEWER = `
 local current = redis.call("GET", KEYS[1])
 if current then
 	local ok, decoded = pcall(cjson.decode, current)
-	if ok and type(decoded) == "table" and tonumber(decoded.version) and tonumber(decoded.version) >= tonumber(ARGV[2]) then
+	if ok and type(decoded) == "table" and tonumber(decoded.version) and tonumber(decoded.version) > tonumber(ARGV[2]) then
 		return 0
 	end
 end

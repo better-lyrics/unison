@@ -92,7 +92,7 @@ export function makeMemoryCache() {
 		},
 		async putIfNewer<T extends { version: number }>(key: string, value: T) {
 			const current = store.get(key)
-			if (current && Number(JSON.parse(current).version) >= value.version) return false
+			if (current && Number(JSON.parse(current).version) > value.version) return false
 			store.set(key, JSON.stringify(value))
 			return true
 		},

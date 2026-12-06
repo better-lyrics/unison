@@ -510,6 +510,17 @@ describeIntegration("provider entry routes (integration)", () => {
 		expect((await entryRow(22)).report_hidden_at).not.toBeNull()
 	})
 
+	it("regression: replaces a cached ranking from before a config change at the same version", async () => {
+		await vote((await voter()).token, 33, 1)
+		const version = Number(await db.env.CACHE.bumpVersion(rankingVersionKey(VIDEO), 0))
+		const outdated = { ...(await rankings()).body, version, priorsVersion: 0 }
+		db.cache.store.set(rankingCacheKey(VIDEO), JSON.stringify(outdated))
+
+		expect((await rankings()).body.priorsVersion).toBe(config.providerRanking.priorsVersion)
+		const cached = JSON.parse(db.cache.store.get(rankingCacheKey(VIDEO)) ?? "{}")
+		expect(cached).toMatchObject({ version, priorsVersion: config.providerRanking.priorsVersion })
+	})
+
 	it("with provider voting off, refuses votes and reports and returns priors only", async () => {
 		const a = await voter()
 		await vote(a.token, 14, 1)
