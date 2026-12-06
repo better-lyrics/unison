@@ -207,8 +207,11 @@ export async function getUserBadges(env: Env, keyId: string): Promise<UserGamifi
 			badges.push({
 				key,
 				earned: standing?.active ?? false,
-				earnedAt: standing?.since,
-				endedAt: standing && !standing.active ? standing.until : undefined,
+				earnedAt: standing?.since ?? undefined,
+				endedAt:
+					standing && !standing.active && standing.until != null
+						? Math.min(standing.until, Math.floor(Date.now() / 1000))
+						: undefined,
 				featured: false,
 			})
 			continue
@@ -230,8 +233,7 @@ export async function getUserBadges(env: Env, keyId: string): Promise<UserGamifi
 	const earnedAwards = badges
 		.filter((b) => b.earned)
 		.map((b) => ({ key: b.key, tier: b.tier ?? null }))
-	const featured =
-		storedFeatured.length > 0 ? storedFeatured : defaultFeaturedKeys(earnedAwards)
+	const featured = storedFeatured.length > 0 ? storedFeatured : defaultFeaturedKeys(earnedAwards)
 	const featuredSet = new Set(featured)
 	for (const b of badges) b.featured = b.earned && featuredSet.has(b.key)
 

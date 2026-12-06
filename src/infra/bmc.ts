@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { Logger } from "@/infra/logger"
 import { toEpoch } from "@/utils/bmc-webhook"
 import { type Static, getSchemaValidator, t } from "elysia"
 
@@ -20,13 +21,14 @@ const isSubscription = (v: unknown): v is Static<typeof subscriptionSchema> =>
 	subscriptionValidator.Check(v)
 const isPage = (v: unknown): v is Static<typeof pageSchema> => pageValidator.Check(v)
 
+const log = new Logger("bmc")
+
 const CANCELLED = new Set<unknown>([true, 1, "1", "true"])
 
 export interface BmcSubscription {
 	membershipId: string
 	status: "active" | "canceled"
 	currentPeriodEnd: number | null
-	eventAt: number
 }
 
 export interface SyncCounters {
@@ -46,7 +48,6 @@ export async function* activeSubscriptions(
 		if (!res.ok) throw new Error(`bmc subscriptions page ${page} answered ${res.status}`)
 		const body: unknown = await res.json()
 		if (!isPage(body)) throw new Error(`bmc subscriptions page ${page} has an unknown shape`)
-		const eventAt = Math.floor(Date.now() / 1000)
 		for (const item of body.data) {
 			if (!isSubscription(item)) {
 				counters.invalid++
@@ -56,9 +57,10 @@ export async function* activeSubscriptions(
 				membershipId: String(item.subscription_id),
 				status: CANCELLED.has(item.subscription_is_cancelled) ? "canceled" : "active",
 				currentPeriodEnd: toEpoch(item.subscription_current_period_end),
-				eventAt,
 			}
 		}
 		if (body.data.length === 0 || !body.next_page_url) return
+		if (page === syncMaxPages)
+			log.warn("bmc subscriptions stopped at the page cap", { pages: page })
 	}
 }

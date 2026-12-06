@@ -1384,10 +1384,6 @@ export async function restoreFromSnapshot(
 
 		const snapSupporters = snap.supporters as SnapSupporter[] | undefined
 		if (snapSupporters) {
-			await tx
-				.prepare("UPDATE supporters SET user_id = NULL WHERE user_id = ANY(?)")
-				.bind(ids)
-				.run()
 			for (const r of snapSupporters) {
 				await tx
 					.prepare("UPDATE supporters SET user_id = ? WHERE id = ?")

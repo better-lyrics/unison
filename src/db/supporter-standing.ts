@@ -16,8 +16,8 @@ export interface MembershipState {
 
 export interface SupporterStanding {
 	active: boolean
-	since: number
-	until: number
+	since: number | null
+	until: number | null
 }
 
 export interface SupporterStandingRow {
@@ -30,7 +30,7 @@ export const SUPPORTER_STANDING_COLUMNS =
 	"st.supporter_active, st.supporter_since, st.supporter_until"
 
 export const SUPPORTER_STANDING_JOIN = `LEFT JOIN LATERAL (
-	SELECT bool_or(${SUPPORTER_ACTIVE_PREDICATE}) AS supporter_active,
+	SELECT bool_or(COALESCE(${SUPPORTER_ACTIVE_PREDICATE}, FALSE)) AS supporter_active,
 		MIN(s.started_at) AS supporter_since,
 		MAX(s.current_period_end) AS supporter_until
 	FROM supporters s
@@ -38,11 +38,11 @@ export const SUPPORTER_STANDING_JOIN = `LEFT JOIN LATERAL (
 ) st ON TRUE`
 
 export function standingFromRow(row: SupporterStandingRow): SupporterStanding | null {
-	if (row.supporter_since == null || row.supporter_until == null) return null
+	if (row.supporter_active == null) return null
 	return {
-		active: row.supporter_active === true,
-		since: Number(row.supporter_since),
-		until: Number(row.supporter_until),
+		active: row.supporter_active,
+		since: row.supporter_since == null ? null : Number(row.supporter_since),
+		until: row.supporter_until == null ? null : Number(row.supporter_until),
 	}
 }
 

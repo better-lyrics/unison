@@ -66,7 +66,10 @@ export function parseMembershipEvent(raw: string): MembershipState | null {
 		email: stringOrNull(data.supporter_email),
 		name: stringOrNull(data.supporter_name),
 		levelName: stringOrNull(data.membership_level_name),
-		status: isTrue(data.paused) || data.status === "paused" ? "paused" : data.status,
+		status:
+			envelope.type === "membership.paused" || isTrue(data.paused) || data.status === "paused"
+				? "paused"
+				: data.status,
 		startedAt: toEpoch(data.started_at),
 		currentPeriodEnd: toEpoch(data.current_period_end),
 		eventAt: toEpoch(envelope.created) ?? Math.floor(Date.now() / 1000),

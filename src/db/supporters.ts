@@ -4,7 +4,11 @@ import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForAccount } from "@/db/lyrics"
 import { NOW_EPOCH, SUPPORTER_LEVEL_PREDICATE } from "@/db/predicates"
-import { type MembershipState, SUPPORTER_KEY } from "@/db/supporter-standing"
+import {
+	type MembershipState,
+	SUPPORTER_KEY,
+	SUPPORTER_STANDING_JOIN,
+} from "@/db/supporter-standing"
 import type { Env } from "@/types"
 
 export interface SupporterRow {
@@ -26,13 +30,13 @@ export async function upsertMembership(env: Env, m: MembershipState): Promise<nu
 	const row = await env.DB.prepare(
 		`INSERT INTO supporters (bmc_membership_id, supporter_email, supporter_name, level_name, status,
 			started_at, current_period_end, event_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, COALESCE(?::integer, ?::integer), ?, ?)
 		ON CONFLICT (bmc_membership_id) DO UPDATE SET
 			supporter_email = COALESCE(EXCLUDED.supporter_email, supporters.supporter_email),
 			supporter_name = COALESCE(EXCLUDED.supporter_name, supporters.supporter_name),
 			level_name = COALESCE(EXCLUDED.level_name, supporters.level_name),
 			status = EXCLUDED.status,
-			started_at = COALESCE(supporters.started_at, EXCLUDED.started_at),
+			started_at = COALESCE(supporters.started_at, EXCLUDED.started_at, EXCLUDED.event_at),
 			current_period_end = COALESCE(EXCLUDED.current_period_end, supporters.current_period_end),
 			event_at = EXCLUDED.event_at,
 			updated_at = ${NOW_EPOCH}
@@ -46,6 +50,7 @@ export async function upsertMembership(env: Env, m: MembershipState): Promise<nu
 			m.levelName,
 			m.status,
 			m.startedAt,
+			m.eventAt,
 			m.currentPeriodEnd,
 			m.eventAt
 		)
@@ -79,7 +84,7 @@ export async function linkSupporter(
 	membershipId: string,
 	keyId: string
 ): Promise<LinkResult> {
-	const result = await env.DB.transaction(async (tx): Promise<LinkResult | number> => {
+	const result = await env.DB.transaction(async (tx): Promise<LinkResult | number[]> => {
 		const user = await tx
 			.prepare("SELECT id, featured_badges FROM users WHERE key_id = ? FOR UPDATE")
 			.bind(keyId)
@@ -87,23 +92,31 @@ export async function linkSupporter(
 		if (!user) return "no_user"
 		const linked = await tx
 			.prepare(
-				`UPDATE supporters SET user_id = ?, updated_at = ${NOW_EPOCH}
-				WHERE bmc_membership_id = ? RETURNING id`
+				`UPDATE supporters s SET user_id = ?, updated_at = ${NOW_EPOCH}
+				FROM supporters old
+				WHERE old.id = s.id AND s.bmc_membership_id = ?
+				RETURNING old.user_id`
 			)
 			.bind(user.id, membershipId)
-			.first<{ id: number }>()
+			.first<{ user_id: number | null }>()
 		if (!linked) return "no_membership"
-		const featured = featuredWithSupporter(user.featured_badges)
+		const standing = await tx
+			.prepare(`SELECT st.supporter_active FROM users u ${SUPPORTER_STANDING_JOIN} WHERE u.id = ?`)
+			.bind(user.id)
+			.first<{ supporter_active: boolean | null }>()
+		const featured =
+			standing?.supporter_active === true ? featuredWithSupporter(user.featured_badges) : null
 		if (featured) {
 			await tx
 				.prepare("UPDATE users SET featured_badges = ? WHERE id = ?")
 				.bind(featured, user.id)
 				.run()
 		}
-		return user.id
+		const previous = linked.user_id == null ? null : Number(linked.user_id)
+		return previous == null || previous === user.id ? [user.id] : [user.id, previous]
 	})
-	if (typeof result !== "number") return result
-	await evictSupporterCaches(env, [result])
+	if (!Array.isArray(result)) return result
+	await evictSupporterCaches(env, result)
 	return "linked"
 }
 
@@ -160,18 +173,33 @@ export async function usersWhosePeriodEnded(env: Env, sinceEpoch: number): Promi
 	return rows.results.map((r) => Number(r.user_id))
 }
 
+export type RefreshOutcome = "missing" | "paused" | "unchanged" | "changed"
+
 export async function refreshMembership(
 	env: Env,
-	r: { membershipId: string; status: string; currentPeriodEnd: number | null; eventAt: number }
-): Promise<number | null | undefined> {
+	r: { membershipId: string; status: string; currentPeriodEnd: number | null }
+): Promise<{ outcome: RefreshOutcome; userId: number | null }> {
 	const row = await env.DB.prepare(
-		`UPDATE supporters SET status = ?, current_period_end = COALESCE(?, current_period_end),
-			event_at = ?, updated_at = ${NOW_EPOCH}
-		WHERE bmc_membership_id = ? AND event_at <= ?
-		RETURNING user_id`
+		"SELECT id, status, current_period_end, user_id FROM supporters WHERE bmc_membership_id = ?"
 	)
-		.bind(r.status, r.currentPeriodEnd, r.eventAt, r.membershipId, r.eventAt)
-		.first<{ user_id: number | null }>()
-	if (!row) return undefined
-	return row.user_id
+		.bind(r.membershipId)
+		.first<{
+			id: number
+			status: string
+			current_period_end: number | string | null
+			user_id: number | null
+		}>()
+	if (!row) return { outcome: "missing", userId: null }
+	const userId = row.user_id == null ? null : Number(row.user_id)
+	if (row.status === "paused") return { outcome: "paused", userId }
+	const storedEnd = toNumber(row.current_period_end)
+	const periodEnd = r.currentPeriodEnd ?? storedEnd
+	if (row.status === r.status && periodEnd === storedEnd) return { outcome: "unchanged", userId }
+	await env.DB.prepare(
+		`UPDATE supporters SET status = ?, current_period_end = ?, updated_at = ${NOW_EPOCH}
+		WHERE id = ? AND status <> 'paused'`
+	)
+		.bind(r.status, periodEnd, row.id)
+		.run()
+	return { outcome: "changed", userId }
 }

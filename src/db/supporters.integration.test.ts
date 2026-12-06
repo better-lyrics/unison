@@ -125,6 +125,17 @@ describeIntegration("supporters (integration)", () => {
 		})
 	})
 
+	it("regression: an active membership without a start date still counts", async () => {
+		const now = Math.floor(Date.now() / 1000)
+		const userId = await newUser()
+		await pool.query(
+			`INSERT INTO supporters (bmc_membership_id, level_name, status, started_at,
+				current_period_end, event_at, user_id) VALUES ('m-nostart', 'Forte', 'active', NULL, $1, $2, $3)`,
+			[now + 86_400, now, userId]
+		)
+		expect((await getSupporterStanding(env, userId))?.active).toBe(true)
+	})
+
 	it("ignores a webhook state older than the stored one", async () => {
 		await applyMembership(env, state({ status: "active", eventAt: 200 }))
 		await applyMembership(env, state({ status: "paused", eventAt: 100 }))

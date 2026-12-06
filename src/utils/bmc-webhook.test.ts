@@ -32,4 +32,9 @@ describe("bmc webhook", () => {
 		expect(parseMembershipEvent(JSON.stringify({ ...event, live_mode: false }))).toBeNull()
 		expect(parseMembershipEvent(JSON.stringify({ ...event, type: "donation.created" }))).toBeNull()
 	})
+
+	it("regression: a membership.paused event pauses even when data.status says active", () => {
+		const paused = JSON.stringify({ ...event, type: "membership.paused" })
+		expect(parseMembershipEvent(paused)?.status).toBe("paused")
+	})
 })
