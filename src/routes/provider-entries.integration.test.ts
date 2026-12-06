@@ -176,6 +176,8 @@ describeIntegration("provider entry routes (integration)", () => {
 	})
 
 	it("holds a fresh key's vote without pushing it, and drops Unison's own ranking copy", async () => {
+		await vote((await voter()).token, 2, 1)
+		db.cache.sets.clear()
 		db.cache.store.set(rankingCacheKey(VIDEO), "left behind by a missed refresh")
 		const fresh = await voter({ fresh: true })
 		const res = await vote(fresh.token, 2, 1)
@@ -184,12 +186,87 @@ describeIntegration("provider entry routes (integration)", () => {
 		expect(res.body.data?.countsAt).toBeGreaterThan(Math.floor(Date.now() / 1000))
 		expect(dirty()).toEqual([])
 		expect(db.cache.store.has(rankingCacheKey(VIDEO))).toBe(false)
-		expect((await rankings()).body.entries).toEqual([])
+		expect((await rankings()).body.entries).toEqual([expect.objectContaining({ voteCount: 1 })])
+	})
+
+	it("regression: a held vote cannot create an entry, and leaves no budget spent", async () => {
+		const fresh = await voter({ fresh: true })
+		const res = await vote(fresh.token, 26, 1)
+		expect(res).toEqual({
+			status: 409,
+			body: {
+				success: false,
+				data: { message: "Vote held: a held vote cannot add a new entry" },
+			},
+		})
+		expect(await entryRow(26)).toBeUndefined()
+		const spent = await db.pool.query("SELECT 1 FROM vote_budget_ledger WHERE user_id = $1", [
+			fresh.id,
+		])
+		expect(spent.rowCount).toBe(0)
+	})
+
+	it("regression: caps new entries per video and per key per day", async () => {
+		const caps = { ...config.providerRanking.entryCaps }
+		try {
+			Object.assign(config.providerRanking.entryCaps, { perVideo: 100, perKeyPerDay: 2 })
+			const busy = await voter()
+			expect((await vote(busy.token, 27, 1)).status).toBe(200)
+			expect((await vote(busy.token, 28, 1)).status).toBe(200)
+			const third = await vote(busy.token, 29, 1)
+			expect(third.status).toBe(409)
+			expect(third.body.data?.message).toBe("Too many new entries: try again later")
+			// The cap is on new entries: votes on existing ones still go through.
+			expect((await vote(busy.token, 27, -1)).status).toBe(200)
+
+			Object.assign(config.providerRanking.entryCaps, { perVideo: 2, perKeyPerDay: 200 })
+			expect((await vote((await voter()).token, 30, 1)).status).toBe(409)
+			expect((await vote((await voter()).token, 28, 1)).status).toBe(200)
+			expect(await entryRow(29)).toBeUndefined()
+			expect(await entryRow(30)).toBeUndefined()
+		} finally {
+			Object.assign(config.providerRanking.entryCaps, caps)
+		}
+	})
+
+	it("regression: a claim under another sync type is its own entry and cannot change the honest one", async () => {
+		const squatter = await voter()
+		await vote(squatter.token, 31, 1, "spicy-synced")
+		const honest = await voter()
+		await vote(honest.token, 31, 1, "spicy-richsynced")
+		const rows = await db.pool.query(
+			"SELECT sync_type, vote_count FROM provider_entries WHERE fingerprint = $1 ORDER BY sync_type",
+			[fp(31)]
+		)
+		expect(rows.rows).toEqual([
+			{ sync_type: "line", vote_count: 1 },
+			{ sync_type: "syllable", vote_count: 1 },
+		])
+		const listed = (await rankings()).body.entries
+		expect(listed.map((e) => e.syncType).sort()).toEqual(["line", "syllable"])
+
+		const removed = await send("DELETE", "/provider-entries/vote", honest.token, {
+			videoId: VIDEO,
+			fingerprint: fp(31),
+		})
+		expect(removed.status).toBe(200)
+		const left = await db.pool.query(
+			"SELECT sync_type, vote_count FROM provider_entries WHERE fingerprint = $1 ORDER BY sync_type",
+			[fp(31)]
+		)
+		expect(left.rows).toEqual([
+			{ sync_type: "line", vote_count: 1 },
+			{ sync_type: "syllable", vote_count: 0 },
+		])
 	})
 
 	it("lists a provider only once two counted votes back it", async () => {
+		// A downvote without standing creates the entry but does not count, so nothing lists it yet.
+		await vote((await voter()).token, 20, -1, "bLyrics-richsynced")
 		const fresh = await voter({ fresh: true })
-		await vote(fresh.token, 20, 1, "bLyrics-richsynced")
+		expect((await vote(fresh.token, 20, 1, "bLyrics-richsynced")).body.data).toMatchObject({
+			counted: false,
+		})
 		await send("POST", "/provider-entries/report", (await voter()).token, {
 			...entry(20, "bLyrics-richsynced"),
 			reason: "other",
@@ -309,6 +386,7 @@ describeIntegration("provider entry routes (integration)", () => {
 			expect((await castVote(db.env, lyric.id, trusted.id, -1)).countsAt).toBeNull()
 		}
 		expect((await vote(trusted.token, 9, -1)).body.data).not.toHaveProperty("counted")
+		await vote((await voter()).token, 10, 1)
 		const over = await vote(trusted.token, 10, -1)
 		expect(over.body.data).toMatchObject({ counted: false })
 		expect(await entryRow(10)).toMatchObject({ downvotes: 0 })
@@ -362,6 +440,8 @@ describeIntegration("provider entry routes (integration)", () => {
 			send("POST", "/provider-entries/report", token, { ...entry(13), reason })
 		const nobody = await voter()
 		expect((await report(nobody.token)).status).toBe(201)
+		// A report that cannot count is not worth a new entry.
+		expect(await entryRow(13)).toBeUndefined()
 		for (let i = 0; i < 2; i++) await report((await voter({ standing: true })).token)
 		expect((await entryRow(13)).report_hidden_at).toBeNull()
 		await report((await voter({ standing: true })).token, "bad_sync")
