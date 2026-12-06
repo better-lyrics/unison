@@ -114,7 +114,7 @@ export function unisonOf(primary: LyricsRow | null): RankingUnison | null {
 		id: primary.id,
 		syncType,
 		rank: unisonRank(syncType, sealed, scored),
-		...scoreParts(scored),
+		...scoreParts(scored, sealed),
 		sealed,
 	}
 }

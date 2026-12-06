@@ -141,7 +141,14 @@ export interface ScoredCandidate {
 	confidence: Confidence
 }
 
-export function scoreParts(c: ScoredCandidate): {
+/**
+ * The score fields of a candidate. Proven matches PROVEN_EXPR_JOINED, which picks Unison's own primary:
+ * enough standing upvotes and a positive score, or a committee seal (Unison lyrics only).
+ */
+export function scoreParts(
+	c: ScoredCandidate,
+	sealed = false
+): {
 	voteScore: number
 	effectiveScore: number
 	voteCount: number
@@ -159,7 +166,9 @@ export function scoreParts(c: ScoredCandidate): {
 		upvotes: c.upvotes,
 		downvotes: c.downvotes,
 		confidence: c.confidence,
-		proven: c.standingUp >= 1 && c.effectiveScore > 0,
+		proven:
+			sealed ||
+			(c.standingUp >= config.ranking.primarySlot.minStandingUpvotes && c.effectiveScore > 0),
 	}
 }
 
@@ -168,7 +177,13 @@ export function entryRank(providers: readonly string[], c: ScoredCandidate): num
 	return prior + voteScore(c.effectiveScore, c.effectiveVotes)
 }
 
+/**
+ * A Unison lyric ranks at its sync type's source key prior plus its votes, like any entry. A seal adds
+ * providerRanking.sealBonus on the prior scale, not the +1.5 RANKING_EXPR gives it among Unison's own
+ * lyrics: the extension's priority list ignores seals, so a bonus under one prior step keeps the
+ * unvoted order as it is today.
+ */
 export function unisonRank(sync: SyncKind, sealed: boolean, c: ScoredCandidate): number {
-	const sealBonus = sealed ? config.gamification.boost.rankingBonus : 0
+	const sealBonus = sealed ? config.providerRanking.sealBonus : 0
 	return priorOf(unisonSourceKey(sync)) + sealBonus + voteScore(c.effectiveScore, c.effectiveVotes)
 }
