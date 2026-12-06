@@ -31,7 +31,7 @@ import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infr
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
 import { notify } from "@/utils/ntfy"
-import { SOURCE_KEYS, providerServesSync } from "@/utils/provider-ranking"
+import { SOURCE_KEYS, isUnisonSourceKey, providerServesSync } from "@/utils/provider-ranking"
 
 const log = new Logger("cron")
 
@@ -632,7 +632,7 @@ async function providerRecalcPass(
 	await env.DB.prepare(
 		`UPDATE provider_entries SET
 			effective_score = ?, vote_count = ?, effective_votes = ?, upvotes = ?, downvotes = ?, confidence = ?,
-			standing_up = ?, standing_down = ?, providers = COALESCE(?::text[], providers),
+			standing_up = ?, standing_down = ?, providers = ?::text[],
 			score_done_gen = ?::bigint, score_updated_at = ${NOW_EPOCH}
 		WHERE id = ?`
 	)
@@ -657,19 +657,23 @@ async function providerRecalcPass(
 }
 
 /**
- * The providers an entry is listed under: the keys its counted voters saw serving it, when the key can
- * serve the entry's sync type. Held, rival and banned votes add none, so no key can lift an entry's
- * prior on its own say-so. Null keeps the current list when no vote counts.
+ * The providers an entry is listed under: each key that at least `minClaimVoters` counted voters saw
+ * serving it, when the key can serve the entry's sync type. A vote below the reputation floor carries
+ * no weight, so it backs no claim either, and Unison's own keys are never a provider entry. Held,
+ * rival and banned votes are not in `votes`, so no key lifts an entry's prior on its own say-so.
  */
-function countedProviders(
-	votes: readonly { provider: string }[],
+export function countedProviders(
+	votes: readonly { provider: string; reputation: number }[],
 	syncType: string
-): string[] | null {
-	const claimed = new Set(
-		votes.map((v) => v.provider).filter((provider) => providerServesSync(provider, syncType))
-	)
-	if (claimed.size === 0) return null
-	return SOURCE_KEYS.filter((key) => claimed.has(key))
+): string[] {
+	const claims = new Map<string, number>()
+	for (const v of votes) {
+		if (v.reputation < config.reputation.voteWeightFloor) continue
+		if (isUnisonSourceKey(v.provider) || !providerServesSync(v.provider, syncType)) continue
+		claims.set(v.provider, (claims.get(v.provider) ?? 0) + 1)
+	}
+	const { minClaimVoters } = config.providerRanking
+	return SOURCE_KEYS.filter((key) => (claims.get(key) ?? 0) >= minClaimVoters)
 }
 
 const providerVoteHideKeepRule = () => `COALESCE((

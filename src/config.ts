@@ -434,6 +434,9 @@ const defaults = {
 			"lrclib-plain": 0,
 		},
 		maxEntries: 50,
+		// Counted voters who must each have seen a source key serving an entry before the entry is
+		// listed under that key and ranks at its prior.
+		minClaimVoters: 2,
 		maxLineCount: 10_000,
 		cacheTtlSeconds: 3600,
 		reportHide: {

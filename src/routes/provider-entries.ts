@@ -17,6 +17,7 @@ import {
 	isRankingVideoId,
 	isSourceKey,
 	isSyncKind,
+	isUnisonSourceKey,
 	providerServesSync,
 } from "@/utils/provider-ranking"
 import { readRateLimit } from "@/utils/read-rate-limit"
@@ -39,7 +40,7 @@ export function parseEntryRef(body: unknown): ProviderEntryRef | null {
 	const b = asFields(body)
 	const { videoId, fingerprint, provider, syncType, lineCount } = b
 	if (!isRankingVideoId(videoId) || !isFingerprint(fingerprint)) return null
-	if (!isSourceKey(provider) || !isSyncKind(syncType)) return null
+	if (!isSourceKey(provider) || isUnisonSourceKey(provider) || !isSyncKind(syncType)) return null
 	if (!providerServesSync(provider, syncType)) return null
 	if (
 		typeof lineCount !== "number" ||

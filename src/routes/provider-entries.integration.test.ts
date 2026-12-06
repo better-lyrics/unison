@@ -159,9 +159,10 @@ describeIntegration("provider entry routes (integration)", () => {
 		expect(body.priors["bLyrics-richsynced"]).toBe(1)
 		expect(body.priors["lrclib-plain"]).toBe(0)
 		const [e] = body.entries
+		// One voter's say-so does not list the provider, so the entry ranks on its votes alone.
 		expect(e).toMatchObject({
 			fingerprint: fp(1),
-			providers: ["spicy-richsynced"],
+			providers: [],
 			voteCount: 1,
 			upvotes: 1,
 			downvotes: 0,
@@ -170,7 +171,7 @@ describeIntegration("provider entry routes (integration)", () => {
 			hidden: false,
 			userVote: 1,
 		})
-		expect(e.rank).toBeCloseTo(priorOf("spicy-richsynced") + voteScore(1, 1), 10)
+		expect(e.rank).toBeCloseTo(voteScore(1, 1), 10)
 		expect((await rankings(VIDEO)).body.entries[0]).not.toHaveProperty("userVote")
 	})
 
@@ -186,7 +187,7 @@ describeIntegration("provider entry routes (integration)", () => {
 		expect((await rankings()).body.entries).toEqual([])
 	})
 
-	it("lists a provider only once a vote for it counts", async () => {
+	it("lists a provider only once two counted votes back it", async () => {
 		const fresh = await voter({ fresh: true })
 		await vote(fresh.token, 20, 1, "bLyrics-richsynced")
 		await send("POST", "/provider-entries/report", (await voter()).token, {
@@ -206,12 +207,14 @@ describeIntegration("provider entry routes (integration)", () => {
 
 		const counted = await voter()
 		await vote(counted.token, 20, 1, "spicy-richsynced")
+		expect(await entryRow(20)).toMatchObject({ providers: [] })
+		await vote((await voter()).token, 20, 1, "spicy-richsynced")
 		expect(await entryRow(20)).toMatchObject({ providers: ["spicy-richsynced"] })
 		// A repeated vote claiming another provider changes nothing.
 		expect((await vote(counted.token, 20, 1, "bLyrics-richsynced")).status).toBe(409)
 		expect(await entryRow(20)).toMatchObject({ providers: ["spicy-richsynced"] })
 		expect((await rankings()).body.entries[0].rank).toBeCloseTo(
-			priorOf("spicy-richsynced") + voteScore(1, 1),
+			priorOf("spicy-richsynced") + voteScore(1, 2),
 			10
 		)
 	})
@@ -220,13 +223,10 @@ describeIntegration("provider entry routes (integration)", () => {
 		const a = await voter()
 		const b = await voter()
 		await vote(a.token, 21, 1)
-		await vote(b.token, 21, 1, "binimum-richsynced")
-		expect(await entryRow(21)).toMatchObject({
-			upvotes: 2,
-			providers: ["spicy-richsynced", "binimum-richsynced"],
-		})
+		await vote(b.token, 21, 1)
+		expect(await entryRow(21)).toMatchObject({ upvotes: 2, providers: ["spicy-richsynced"] })
 		await setBanned(db.env, b.keyId, true)
-		expect(await entryRow(21)).toMatchObject({ upvotes: 1, providers: ["spicy-richsynced"] })
+		expect(await entryRow(21)).toMatchObject({ upvotes: 1, providers: [] })
 	})
 
 	it("scores a downvote only from a voter with standing, and one standing upvote proves the entry", async () => {
@@ -244,13 +244,12 @@ describeIntegration("provider entry routes (integration)", () => {
 	})
 
 	it("records every provider that serves a fingerprint and ranks it by the best prior", async () => {
-		const a = await voter()
-		const b = await voter()
-		await vote(a.token, 5, 1, "lrclib-synced")
-		await vote(b.token, 5, 1, "bLyrics-synced")
+		for (const provider of ["lrclib-synced", "lrclib-synced", "bLyrics-synced", "bLyrics-synced"]) {
+			await vote((await voter()).token, 5, 1, provider)
+		}
 		const e = (await rankings()).body.entries[0]
 		expect(e.providers).toEqual(["bLyrics-synced", "lrclib-synced"])
-		expect(e.rank).toBeCloseTo(priorOf("bLyrics-synced") + voteScore(1, 2), 10)
+		expect(e.rank).toBeCloseTo(priorOf("bLyrics-synced") + voteScore(1, 4), 10)
 	})
 
 	it("stores the effective vote count on a lyric and backfills the same value", async () => {
@@ -340,6 +339,7 @@ describeIntegration("provider entry routes (integration)", () => {
 		const bad = [
 			{ ...entry(12), fingerprint: "blf1:abc" },
 			{ ...entry(12), provider: "musixmatch-synced" },
+			{ ...entry(12, "unison-synced") },
 			{ ...entry(12), provider: "lrclib-synced" },
 			{ ...entry(12, "lrclib-plain"), syncType: "line" },
 			{ ...entry(12, "yt-captions"), syncType: "word" },
