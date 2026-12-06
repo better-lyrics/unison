@@ -161,7 +161,10 @@ function rankingTtl(env: Env): number {
 	return Math.min(ttl, config.providerRanking.cacheTtlSeconds)
 }
 
-/** Stores a shared ranking unless a newer version is already cached. */
+/**
+ * Stores a shared ranking unless a newer version is already cached. An equal version replaces the
+ * copy, so one cached before a config change is rebuilt once instead of on every request.
+ */
 export function cacheSharedRanking(env: Env, ranking: RankingPayload): Promise<boolean> {
 	return env.CACHE.putIfNewer(rankingCacheKey(ranking.videoId), ranking, rankingTtl(env))
 }
