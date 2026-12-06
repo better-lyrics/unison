@@ -11,8 +11,8 @@ import {
 import { castVote } from "@/db/votes"
 import { backfillEffectiveVotes } from "@/jobs/backfill-effective-votes"
 import { flushDirtyVideos, startRefreshFlusher } from "@/jobs/refresh-flusher"
-import { recalculateScore } from "@/jobs/score-updater"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
+import { recalculateScore } from "@/jobs/score-updater"
 import { lyricsRoutes } from "@/routes/lyrics"
 import { providerEntryRoutes, rankingRoutes } from "@/routes/provider-entries"
 import {
@@ -103,7 +103,11 @@ describeIntegration("provider entry routes (integration)", () => {
 	}
 
 	// Each voter's session token is its key id (see voter()).
-	const rankings = async (videoId = VIDEO, token?: string, headers: Record<string, string> = {}) => {
+	const rankings = async (
+		videoId = VIDEO,
+		token?: string,
+		headers: Record<string, string> = {}
+	) => {
 		const res = await app.handle(
 			new Request(`http://localhost/rankings?v=${videoId}`, {
 				headers: token ? { ...headers, authorization: `Bearer ${token}` } : headers,
