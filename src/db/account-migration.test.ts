@@ -243,6 +243,7 @@ describe("runMigration (merge case)", () => {
 				"report_case_votes",
 				"reports",
 				"request_fulfillments",
+				"supporters",
 				"users",
 				"vote_budget_ledger",
 				"vote_strike_holds",
