@@ -2,10 +2,15 @@ import { config } from "@/config"
 import { setBanned } from "@/db/bans"
 import { softDeleteLyrics, submitLyrics } from "@/db/lyrics"
 import { type RankingPayload, cacheSharedRanking } from "@/db/rankings"
-import { DIRTY_VIDEOS_KEY, rankingCacheKey, rankingVersionKey } from "@/db/serve-cache"
+import {
+	DIRTY_VIDEOS_KEY,
+	REFRESHING_VIDEOS_KEY,
+	rankingCacheKey,
+	rankingVersionKey,
+} from "@/db/serve-cache"
 import { castVote } from "@/db/votes"
 import { backfillEffectiveVotes } from "@/jobs/backfill-effective-votes"
-import { flushDirtyVideos } from "@/jobs/refresh-flusher"
+import { flushDirtyVideos, startRefreshFlusher } from "@/jobs/refresh-flusher"
 import { recalculateScore } from "@/jobs/score-updater"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { lyricsRoutes } from "@/routes/lyrics"
@@ -135,6 +140,7 @@ describeIntegration("provider entry routes (integration)", () => {
 	afterEach(() => {
 		Object.assign(config.providerRanking, { providerVoting: true })
 		db.env.BLYRICS_API_INVALIDATE = null
+		db.env.BLYRICS_API_REFRESH_SECRET = null
 		vi.unstubAllGlobals()
 	})
 
@@ -462,6 +468,10 @@ describeIntegration("provider entry routes (integration)", () => {
 	describe("refresh flusher", () => {
 		const target = { url: "https://worker.example/unison/invalidate", secret: "s3cret" }
 
+		beforeEach(() => {
+			db.env.BLYRICS_API_REFRESH_SECRET = "r3fresh"
+		})
+
 		const posted = (fetchSpy: ReturnType<typeof vi.fn>, path: string) =>
 			fetchSpy.mock.calls
 				.filter(([url]) => String(url).endsWith(path))
@@ -480,6 +490,7 @@ describeIntegration("provider entry routes (integration)", () => {
 				videos: 1,
 				pushed: 1,
 				invalidated: 0,
+				requeued: 0,
 				backlog: 0,
 			})
 			const [first] = posted(fetchSpy, "/unison/refresh")
@@ -488,8 +499,9 @@ describeIntegration("provider entry routes (integration)", () => {
 			expect(item).toMatchObject({ videoId: VIDEO, unison: { found: false } })
 			expect(item.version).toBe(item.ranking.version)
 			expect(item.ranking.entries[0]).toMatchObject({ voteCount: 2 })
-			expect(fetchSpy.mock.calls[0][1].headers.authorization).toBe("Bearer s3cret")
+			expect(fetchSpy.mock.calls[0][1].headers.authorization).toBe("Bearer r3fresh")
 			expect(dirty()).toEqual([])
+			expect([...(db.cache.sets.get(REFRESHING_VIDEOS_KEY) ?? [])]).toEqual([])
 
 			await vote((await voter()).token, 16, 1)
 			await flushDirtyVideos(db.env)
@@ -550,7 +562,11 @@ describeIntegration("provider entry routes (integration)", () => {
 		})
 
 		it("falls back to invalidation when the Worker refuses the push", async () => {
-			const fetchSpy = vi.fn().mockResolvedValue(new Response("nope", { status: 500 }))
+			const fetchSpy = vi.fn(async (url: string) =>
+				url.endsWith("/unison/refresh")
+					? new Response("nope", { status: 500 })
+					: new Response("{}", { status: 200 })
+			)
 			vi.stubGlobal("fetch", fetchSpy)
 			db.env.BLYRICS_API_INVALIDATE = target
 			await vote((await voter()).token, 17, 1)
@@ -559,8 +575,44 @@ describeIntegration("provider entry routes (integration)", () => {
 				videos: 1,
 				pushed: 0,
 				invalidated: 1,
+				requeued: 0,
 				backlog: 0,
 			})
+			const [refused] = posted(fetchSpy, "/unison/refresh")
+			// The refused push could still land late, so the invalidation outranks its version.
+			expect(posted(fetchSpy, "/unison/invalidate")).toEqual([
+				{ videoIds: [VIDEO], versions: { [VIDEO]: refused.items[0].version } },
+			])
+		})
+
+		it("regression: requeues a batch the Worker heard nothing about instead of dropping it", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")))
+			db.env.BLYRICS_API_INVALIDATE = target
+			await vote((await voter()).token, 24, 1)
+
+			expect(await flushDirtyVideos(db.env)).toMatchObject({ videos: 1, requeued: 1 })
+			expect(dirty()).toEqual([VIDEO])
+			expect([...(db.cache.sets.get(REFRESHING_VIDEOS_KEY) ?? [])]).toEqual([])
+		})
+
+		it("requeues on start what a stopped process had claimed but not finished", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 200 })))
+			await db.env.CACHE.sAdd(REFRESHING_VIDEOS_KEY, [VIDEO, OTHER_VIDEO])
+			const stop = startRefreshFlusher(db.env)
+			await stop()
+			expect(dirty().sort()).toEqual([OTHER_VIDEO, VIDEO].sort())
+			expect(db.cache.sets.has(REFRESHING_VIDEOS_KEY)).toBe(false)
+		})
+
+		it("without the refresh secret, invalidates instead of pushing", async () => {
+			const fetchSpy = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }))
+			vi.stubGlobal("fetch", fetchSpy)
+			db.env.BLYRICS_API_INVALIDATE = target
+			db.env.BLYRICS_API_REFRESH_SECRET = null
+			await vote((await voter()).token, 25, 1)
+
+			expect(await flushDirtyVideos(db.env)).toMatchObject({ pushed: 0, invalidated: 1 })
+			expect(posted(fetchSpy, "/unison/refresh")).toEqual([])
 			expect(posted(fetchSpy, "/unison/invalidate")).toEqual([{ videoIds: [VIDEO] }])
 		})
 

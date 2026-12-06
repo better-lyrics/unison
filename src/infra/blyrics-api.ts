@@ -88,6 +88,13 @@ export function refreshUrl(invalidateUrl: string): string {
 }
 
 /**
+ * Whether refresh pushes can be sent: they need the Worker's URL and their own secret, since a push
+ * writes what everyone is served and the invalidate secret only lets a caller drop copies.
+ */
+export const refreshConfigured = (env: Env): boolean =>
+	Boolean(env.BLYRICS_API_INVALIDATE && env.BLYRICS_API_REFRESH_SECRET)
+
+/**
  * Posts rebuilt shared payloads to the Worker, which keeps each one only when its version is newer
  * than what it holds. Resolves to whether the Worker accepted the batch.
  */
@@ -98,13 +105,14 @@ export async function pushRefresh(
 	timeoutMs: number
 ): Promise<boolean> {
 	const target = env.BLYRICS_API_INVALIDATE
-	if (!target || items.length === 0) return true
+	const secret = env.BLYRICS_API_REFRESH_SECRET
+	if (!target || !secret || items.length === 0) return false
 	try {
 		const res = await fetch(refreshUrl(target.url), {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
-				authorization: `Bearer ${target.secret}`,
+				authorization: `Bearer ${secret}`,
 			},
 			body,
 			signal: AbortSignal.timeout(timeoutMs),
