@@ -1,4 +1,4 @@
-import { glassClass, popoverSurfaceClass } from "@/components/ui"
+import { buttonClass, glassClass, popoverSurfaceClass } from "@/components/ui"
 import { BadgeArt } from "@/components/BadgeArt"
 import { resolveBadgeImage, transparentBadgeUrl } from "@/lib/badge-view"
 import { cn } from "@/lib/cn"
@@ -41,6 +41,7 @@ function stateChipText(sel: BadgeModalSelection): string {
     if (earnedAt) parts.push(earnedAt)
     return parts.join(" · ")
   }
+  if (userBadge?.endedAt != null && sel.def.cta) return sel.def.cta.past
   const progress = userBadge?.progress
   if (progress?.next != null) return `Locked · ${progress.current} of ${progress.next}`
   return "Locked"
@@ -49,6 +50,11 @@ function stateChipText(sel: BadgeModalSelection): string {
 function metricNode(sel: BadgeModalSelection): ReactNode {
   const { def, userBadge } = sel
   const earned = userBadge?.earned ?? false
+  if (!earned && userBadge?.endedAt != null) {
+    const from = formatEarnedAt(userBadge.earnedAt)
+    const to = formatEarnedAt(userBadge.endedAt)
+    return from && to ? `${from} to ${to}` : null
+  }
   if (def.tiers && def.tiers.length > 0) {
     if (earned) {
       const current = userBadge?.tier ?? def.tiers.length
@@ -114,6 +120,7 @@ function Chip({ tone, children }: { tone: "on" | "off" | "rare" | "cat"; childre
 export function BadgeModal({ selection, closing, onRequestClose, onExited }: BadgeModalProps) {
   const { def, userBadge, rare } = selection
   const earned = userBadge?.earned ?? false
+  const everHeld = earned || userBadge?.endedAt != null
   const tier = userBadge?.tier
   const src = resolveBadgeImage(def, tier, earned ? "color" : "mono")
   const glowSrc = transparentBadgeUrl(src)
@@ -228,6 +235,16 @@ export function BadgeModal({ selection, closing, onRequestClose, onExited }: Bad
             <div data-testid="badge-modal-metric" className="text-center text-[12.5px] text-unison-text-muted">
               {metric}
             </div>
+          ) : null}
+          {def.cta ? (
+            <a
+              href={def.cta.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={cn(buttonClass(everHeld ? "fill" : "primary"), "mt-4 h-11 w-full")}
+            >
+              {everHeld ? def.cta.again : def.cta.join}
+            </a>
           ) : null}
         </div>
       </div>
