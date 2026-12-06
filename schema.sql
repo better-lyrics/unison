@@ -1023,3 +1023,18 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_source TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS auto_action_cleared_at INTEGER;
 CREATE INDEX IF NOT EXISTS idx_users_ban_source ON users(ban_source, banned_at) WHERE ban_source IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_reports_user ON reports(user_id);
+
+CREATE TABLE IF NOT EXISTS supporters (
+    id SERIAL PRIMARY KEY,
+    bmc_membership_id TEXT NOT NULL UNIQUE,
+    supporter_email TEXT,
+    supporter_name TEXT,
+    level_name TEXT,
+    status TEXT NOT NULL,
+    started_at INTEGER,
+    current_period_end INTEGER,
+    event_at INTEGER NOT NULL,
+    user_id INTEGER REFERENCES users(id),
+    updated_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER)
+);
+CREATE INDEX IF NOT EXISTS idx_supporters_user ON supporters(user_id) WHERE user_id IS NOT NULL;

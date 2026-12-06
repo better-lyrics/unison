@@ -348,6 +348,14 @@ const defaults = {
 		},
 	},
 
+	supporters: {
+		levels: ["Forte", "Fortissimo"],
+		url: "https://www.buymeacoffee.com/boidu",
+		apiBase: "https://developers.buymeacoffee.com/api/v1",
+		syncSchedule: "23 4 * * *",
+		syncMaxPages: 50,
+		requestTimeoutMs: 10_000,
+	},
 	gamification: {
 		xp: {
 			weights: {
@@ -374,6 +382,7 @@ const defaults = {
 			inlineGlyphs: 1,
 			rarityThreshold: 0.1,
 			categoryOrder: [
+				"supporter",
 				"tier",
 				"output",
 				"craft",
