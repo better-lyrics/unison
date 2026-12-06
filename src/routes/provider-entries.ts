@@ -21,6 +21,7 @@ import {
 	providerServesSync,
 } from "@/utils/provider-ranking"
 import { readRateLimit } from "@/utils/read-rate-limit"
+import { bearerKeyId } from "@/utils/session"
 import { VIDEO_ID_HINT } from "@/utils/video-id"
 import { Elysia, t } from "elysia"
 
@@ -147,7 +148,9 @@ export const rankingRoutes = (env: Env) =>
 					return status(400, buildError(ErrorCode.INVALID_ID, { hint: VIDEO_ID_HINT }))
 				}
 				set.headers["cache-control"] = "no-store"
-				const keyId = headers["x-key-id"]
+				// Key ids are public, so an unsigned x-key-id cannot read a key's votes: userVote needs a
+				// session bearer, as the per-user parts of /lyrics do.
+				const keyId = await bearerKeyId(env, headers.authorization)
 				const userId = keyId ? ((await keyAccount(env, keyId))?.id ?? null) : null
 				return getRanking(env, query.v, userId)
 			},

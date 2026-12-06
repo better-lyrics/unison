@@ -84,7 +84,17 @@ export const lyricsRoutes = (env: Env) =>
 		})
 		.get(
 			"/",
-			async ({ query, headers, env, lyricsUserId, lyricsKeyId, lyricsKeyFresh, set, status }) => {
+			async ({
+				query,
+				headers,
+				env,
+				lyricsUserId,
+				lyricsBearerUserId,
+				lyricsKeyId,
+				lyricsKeyFresh,
+				set,
+				status,
+			}) => {
 				// CORS sends `vary: *`, which Cloudflare never caches; the allowed origin still varies.
 				set.headers.vary = "Origin"
 				const withEtag = <T extends LyricsResponse>(data: T) => {
@@ -106,7 +116,8 @@ export const lyricsRoutes = (env: Env) =>
 					const explore = query.explore === "client" ? "client" : "server"
 					const [served, ranking] = await Promise.all([
 						findServedByVideoId(env, query.v, lyricsKeyId, lyricsKeyFresh, { explore }),
-						getRanking(env, query.v, lyricsUserId),
+						// Provider votes are only shown to a verified session (see /rankings).
+						getRanking(env, query.v, lyricsBearerUserId),
 					])
 					const withVote = async (row: LyricsRow, variant: ServedVariant) => ({
 						...(await lyricResponse(env, row)),

@@ -101,10 +101,11 @@ describeIntegration("provider entry routes (integration)", () => {
 		return { id, keyId, token: keyId }
 	}
 
-	const rankings = async (videoId = VIDEO, keyId?: string) => {
+	// Each voter's session token is its key id (see voter()).
+	const rankings = async (videoId = VIDEO, token?: string, headers: Record<string, string> = {}) => {
 		const res = await app.handle(
 			new Request(`http://localhost/rankings?v=${videoId}`, {
-				headers: keyId ? { "x-key-id": keyId } : {},
+				headers: token ? { ...headers, authorization: `Bearer ${token}` } : headers,
 			})
 		)
 		return { status: res.status, body: (await res.json()) as RankingPayload }
@@ -173,6 +174,20 @@ describeIntegration("provider entry routes (integration)", () => {
 		})
 		expect(e.rank).toBeCloseTo(voteScore(1, 1), 10)
 		expect((await rankings(VIDEO)).body.entries[0]).not.toHaveProperty("userVote")
+	})
+
+	it("regression: an unsigned x-key-id cannot read another key's provider votes", async () => {
+		const alice = await voter()
+		await vote(alice.token, 32, -1)
+		const peek = await rankings(VIDEO, undefined, { "x-key-id": alice.keyId })
+		expect(peek.body.entries.some((e) => "userVote" in e)).toBe(false)
+		const lookup = await app.handle(
+			new Request(`http://localhost/lyrics?v=${VIDEO}&ranking=1`, {
+				headers: { "x-key-id": alice.keyId },
+			})
+		)
+		const { ranking } = (await lookup.json()) as LookupBody
+		expect(ranking.entries.some((e) => "userVote" in e)).toBe(false)
 	})
 
 	it("holds a fresh key's vote without pushing it, and drops Unison's own ranking copy", async () => {
