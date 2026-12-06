@@ -116,8 +116,8 @@ export async function unlinkSupporter(env: Env, membershipId: string): Promise<b
 	)
 		.bind(membershipId)
 		.first<{ user_id: number | null }>()
-	if (!row) return false
-	if (row.user_id != null) await evictSupporterCaches(env, [row.user_id])
+	if (row?.user_id == null) return false
+	await evictSupporterCaches(env, [row.user_id])
 	return true
 }
 
