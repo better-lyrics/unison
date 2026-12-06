@@ -400,7 +400,7 @@ const port = process.env.PORT || "3000"
 log.info(`listening on port ${port}`)
 
 startWatchdog()
-startRefreshFlusher(env)
+const stopRefreshFlusher = startRefreshFlusher(env)
 log.info("spa serving", {
 	cwd: process.cwd(),
 	spaDist: SPA.dist,
@@ -564,6 +564,10 @@ process.on("uncaughtException", (err) => {
 
 const shutdown = async () => {
 	log.info("shutting down")
+	// The flush in flight still needs the pool and Redis to finish or requeue its batch.
+	await stopRefreshFlusher().catch((err) =>
+		log.error("refresh flusher stop failed", { error: (err as Error).message })
+	)
 	await Promise.allSettled([closePool(), closeRedis()])
 	await flushLogs()
 	process.exit(0)

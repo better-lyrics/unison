@@ -64,12 +64,31 @@ export function makeMemoryCache() {
 		async sCard(key: string) {
 			return sets.get(key)?.size ?? 0
 		},
-		async sPop(key: string, count: number) {
+		async sClaim(from: string, to: string, count: number) {
+			const source = sets.get(from)
+			if (!source) return []
+			const claimed = [...source].slice(0, count)
+			const target = sets.get(to) ?? new Set<string>()
+			for (const member of claimed) {
+				source.delete(member)
+				target.add(member)
+			}
+			sets.set(to, target)
+			return claimed
+		},
+		async sMoveAll(from: string, to: string) {
+			const source = sets.get(from)
+			if (!source) return 0
+			const target = sets.get(to) ?? new Set<string>()
+			for (const member of source) target.add(member)
+			sets.set(to, target)
+			sets.delete(from)
+			return source.size
+		},
+		async sRem(key: string, members: readonly string[]) {
 			const set = sets.get(key)
-			if (!set) return []
-			const popped = [...set].slice(0, count)
-			for (const member of popped) set.delete(member)
-			return popped
+			for (const member of members) set?.delete(member)
+			return true
 		},
 		async putIfNewer<T extends { version: number }>(key: string, value: T) {
 			const current = store.get(key)

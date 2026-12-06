@@ -47,6 +47,24 @@ end
 return next
 `
 
+// Moves up to ARGV[1] random members from one set to another and returns them, so a member a worker
+// claimed stays visible until it finishes, and one re-added to the source meanwhile is claimed again.
+const CLAIM_MEMBERS = `
+local members = redis.call("SPOP", KEYS[1], ARGV[1])
+if #members > 0 then redis.call("SADD", KEYS[2], unpack(members)) end
+return members
+`
+
+// Moves every member of one set into another and returns how many there were.
+const MOVE_ALL_MEMBERS = `
+local n = redis.call("SCARD", KEYS[1])
+if n > 0 then
+	redis.call("SUNIONSTORE", KEYS[2], KEYS[2], KEYS[1])
+	redis.call("DEL", KEYS[1])
+end
+return n
+`
+
 export class KVCompat {
 	private redis: Redis
 
@@ -153,12 +171,36 @@ export class KVCompat {
 		}
 	}
 
-	async sPop(key: string, count: number): Promise<string[]> {
+	/** Moves up to `count` members of `from` into `to` and returns them; [] when Redis failed. */
+	async sClaim(from: string, to: string, count: number): Promise<string[]> {
 		try {
-			return await this.redis.spop(key, count)
+			const members = await this.redis.eval(CLAIM_MEMBERS, 2, from, to, String(count))
+			return Array.isArray(members) ? members.map(String) : []
 		} catch (err) {
-			log.warn("cache sPop failed", { key, error: (err as Error).message })
+			log.warn("cache sClaim failed", { from, error: (err as Error).message })
 			return []
+		}
+	}
+
+	/** Moves every member of `from` into `to`; null when Redis failed. */
+	async sMoveAll(from: string, to: string): Promise<number | null> {
+		try {
+			return Number(await this.redis.eval(MOVE_ALL_MEMBERS, 2, from, to))
+		} catch (err) {
+			log.warn("cache sMoveAll failed", { from, error: (err as Error).message })
+			return null
+		}
+	}
+
+	/** Removes members from a set; false when the write failed. */
+	async sRem(key: string, members: readonly string[]): Promise<boolean> {
+		if (members.length === 0) return true
+		try {
+			await this.redis.srem(key, ...members)
+			return true
+		} catch (err) {
+			log.warn("cache sRem failed", { key, error: (err as Error).message })
+			return false
 		}
 	}
 

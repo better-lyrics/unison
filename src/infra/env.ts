@@ -133,6 +133,7 @@ export function createEnv(): Env {
 		TYPESAFE: readTypesafeClient(),
 		RECORDING_MATCH_ENABLED: readRecordingMatchEnabled(),
 		BLYRICS_API_INVALIDATE: readBlyricsApiInvalidate(),
+		BLYRICS_API_REFRESH_SECRET: process.env.BLYRICS_API_REFRESH_SECRET?.trim() || null,
 		BLYRICS_API_KEY: process.env.BLYRICS_API_KEY?.trim() || null,
 		BINILINK_LOOKUP_ENABLED: readFlag("BINILINK_LOOKUP_ENABLED"),
 		EDGE_SHARED_SECRET: process.env.EDGE_SHARED_SECRET?.trim() || null,
