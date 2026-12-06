@@ -92,6 +92,18 @@
     ]
   },
   {
+    "name": "Mixtape",
+    "description": "An application that brings together Youtube Music, Spotify, Apple Music, Tidal, Deezer and SoundCloud",
+    "url": "https://github.com/iSweat-exe/mixtape",
+    "icon": "/showcase/mixtape-83435131.png",
+    "iconFillsTile": true,
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ]
+  },
+  {
     "name": "Vey",
     "description": "a cross-platform music player",
     "url": "https://github.com/superstilist/Vey",

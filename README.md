@@ -474,6 +474,7 @@ Signing in with the extension needs Chrome or a Chromium-based browser. In any o
 - [KasetPlus](https://github.com/popcornfuzzy/KasetPlus): A native macOS YouTube Music client built with Swift and SwiftUI
 - [Metrolist](https://metrolist.cc): A YouTube Music client for Android and desktop.
 - [MixMusic](https://github.com/fzn0x/mixmusic): A desktop player for YouTube Music and Spotify, with community themes and plugins.
+- [Mixtape](https://github.com/iSweat-exe/mixtape): An application that brings together Youtube Music, Spotify, Apple Music, Tidal, Deezer and SoundCloud
 - [Vey](https://github.com/superstilist/Vey): a cross-platform music player
 - [WiseWave](https://wisewave.me): A free music player for Windows with synced lyrics and offline playback.
 - [YouLy+](https://github.com/ibratabian17/YouLyPlus): Word-by-word lyrics in your browser for YouTube Music, Apple Music and Tidal.
