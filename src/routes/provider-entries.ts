@@ -21,7 +21,7 @@ import {
 	providerServesSync,
 } from "@/utils/provider-ranking"
 import { readRateLimit } from "@/utils/read-rate-limit"
-import { bearerKeyId } from "@/utils/session"
+import { bearerSession } from "@/utils/session"
 import { VIDEO_ID_HINT } from "@/utils/video-id"
 import { Elysia, t } from "elysia"
 
@@ -149,8 +149,10 @@ export const rankingRoutes = (env: Env) =>
 				}
 				set.headers["cache-control"] = "no-store"
 				// Key ids are public, so an unsigned x-key-id cannot read a key's votes: userVote needs a
-				// session bearer, as the per-user parts of /lyrics do.
-				const keyId = await bearerKeyId(env, headers.authorization)
+				// session bearer, as the per-user parts of /lyrics do. A dead session is a 401 so the
+				// extension renews it instead of silently losing the listener's votes.
+				const { keyId, invalid } = await bearerSession(env, headers.authorization)
+				if (invalid) return status(401, buildError(ErrorCode.SESSION_INVALID))
 				const userId = keyId ? ((await keyAccount(env, keyId))?.id ?? null) : null
 				return getRanking(env, query.v, userId)
 			},

@@ -32,6 +32,7 @@ export const ErrorCode = {
 	PUBLIC_KEY_REQUIRED: "PUBLIC_KEY_REQUIRED",
 	KEY_ID_MISMATCH: "KEY_ID_MISMATCH",
 	INVALID_SIGNATURE: "INVALID_SIGNATURE",
+	SESSION_INVALID: "SESSION_INVALID",
 	INVALID_VOTE: "INVALID_VOTE",
 	INVALID_REPORT_REASON: "INVALID_REPORT_REASON",
 	REPORT_DETAILS_TOO_LONG: "REPORT_DETAILS_TOO_LONG",
@@ -206,6 +207,10 @@ const TEMPLATES: Record<ErrorCode, Template> = {
 	INVALID_SIGNATURE: {
 		error: "INVALID_SIGNATURE",
 		hint: "Couldn't verify this request. Try again. If it keeps happening, the extension may need an update.",
+	},
+	SESSION_INVALID: {
+		error: "SESSION_INVALID",
+		hint: "Your session has expired. Sign in again.",
 	},
 	INVALID_VOTE: {
 		error: "Vote must be 1 or -1",
