@@ -578,7 +578,10 @@ describeIntegration("provider entry routes (integration)", () => {
 			const bumped = Number(db.cache.store.get(rankingVersionKey(VIDEO)))
 			expect(bumped).toBeGreaterThan(before)
 			expect(dirty()).toEqual([VIDEO])
-			expect(posted(fetchSpy, "/unison/invalidate").at(-1)).toEqual({ videoIds: [VIDEO] })
+			expect(posted(fetchSpy, "/unison/invalidate").at(-1)).toEqual({
+				videoIds: [VIDEO],
+				versions: { [VIDEO]: bumped },
+			})
 
 			await flushDirtyVideos(db.env)
 			const last = posted(fetchSpy, "/unison/refresh").at(-1)

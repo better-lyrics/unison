@@ -24,6 +24,8 @@ import {
 import { closeOpenCasesForDeletedLyric, lockLyricCases } from "@/db/report-cases"
 import { updateReputations } from "@/db/reputation"
 import {
+	type InvalidationSink,
+	addToSink,
 	dropServedCopies,
 	markVideosDirty,
 	markVideosRemoved,
@@ -634,11 +636,11 @@ export async function invalidateCache(env: Env, videoId: string): Promise<void> 
 export async function invalidateCacheForVideos(
 	env: Env,
 	videoIds: string[],
-	sink?: Set<string>
+	sink?: InvalidationSink
 ): Promise<void> {
-	await markVideosRemoved(env, videoIds)
-	if (sink) for (const videoId of videoIds) sink.add(videoId)
-	else notifyLyricsInvalidated(env, videoIds)
+	const versions = await markVideosRemoved(env, videoIds)
+	if (sink) addToSink(sink, versions)
+	else notifyLyricsInvalidated(env, videoIds, versions)
 }
 
 async function videosOfLyric(env: Env, lyricsId: number): Promise<string[]> {
@@ -665,7 +667,7 @@ export async function dropCacheForLyric(env: Env, lyricsId: number): Promise<voi
 export async function invalidateCacheForLyric(
 	env: Env,
 	lyricsId: number,
-	sink?: Set<string>
+	sink?: InvalidationSink
 ): Promise<void> {
 	await invalidateCacheForVideos(env, await videosOfLyric(env, lyricsId), sink)
 }
@@ -673,7 +675,7 @@ export async function invalidateCacheForLyric(
 export async function invalidateCacheForSubmitter(
 	env: Env,
 	keyId: string,
-	sink?: Set<string>
+	sink?: InvalidationSink
 ): Promise<void> {
 	const rows = await env.DB.prepare(
 		`SELECT l.video_id
@@ -699,7 +701,7 @@ export async function invalidateCacheForSubmitter(
 export async function invalidateCacheForEditor(
 	env: Env,
 	keyId: string,
-	sink?: Set<string>
+	sink?: InvalidationSink
 ): Promise<void> {
 	const edited = `SELECT r.lyrics_id FROM lyric_revisions r JOIN users u ON u.id = r.author_id
 		WHERE u.key_id = ? AND r.status IN ('live', 'past')`
@@ -720,7 +722,7 @@ export async function invalidateCacheForEditor(
 export async function invalidateCacheForAccount(
 	env: Env,
 	keyId: string,
-	sink?: Set<string>
+	sink?: InvalidationSink
 ): Promise<void> {
 	await invalidateCacheForSubmitter(env, keyId, sink)
 	await invalidateCacheForEditor(env, keyId, sink)
