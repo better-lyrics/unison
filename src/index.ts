@@ -32,6 +32,7 @@ import { pruneNotifications, queueOwnerReminders } from "@/jobs/notifications"
 import { RELEASE_CRON, releaseFreshUploads } from "@/jobs/release-fresh-uploads"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { prepareStanding, settleBans, updateScores } from "@/jobs/score-updater"
+import { runSupporterSync } from "@/jobs/supporter-sync"
 import { auditThresholds } from "@/jobs/threshold-audit"
 import {
 	backfillRivalStrikes,
@@ -297,6 +298,20 @@ const app = new Elysia({ adapter: node() })
 					cronLog.info("key origin prune complete", { pruned })
 				} catch (err) {
 					cronLog.error("key origin prune failed", { error: (err as Error).message })
+				}
+			},
+		})
+	)
+	.use(
+		cron({
+			name: "supporter-sync",
+			pattern: config.supporters.syncSchedule,
+			timezone: "UTC",
+			async run() {
+				try {
+					await runSupporterSync(env)
+				} catch (err) {
+					cronLog.error("supporter sync failed", { error: (err as Error).message })
 				}
 			},
 		})

@@ -17,6 +17,7 @@ import { addCommittee, listCommittee, removeCommittee, setCouncilAdmin } from "@
 import { getByKeyId } from "@/db/discordLinks"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForAccount } from "@/db/lyrics"
+import { linkSupporter, listSupporters, unlinkSupporter } from "@/db/supporters"
 import { type AccountSearchRow, getUserById, getUserByKeyId, searchAccounts } from "@/db/users"
 import { Logger } from "@/infra/logger"
 import { recalculateScore } from "@/jobs/score-updater"
@@ -66,6 +67,7 @@ const bodyCommit = t.Optional(
 )
 const paramsId = t.Object({ id: t.Numeric() })
 const paramsKeyId = t.Object({ keyId: t.String({ minLength: 1 }) })
+const paramsMembershipId = t.Object({ membershipId: t.String({ minLength: 1 }) })
 
 const RUN_ERROR: Record<MigrationRunError["error"], { httpStatus: number; code: ErrorCode }> = {
 	SAME_KEY: { httpStatus: 409, code: ErrorCode.MIGRATION_SAME_KEY },
@@ -327,4 +329,29 @@ export const adminRoutes = (env: Env) =>
 				return status(200, { success: true, data: { revoked: true } })
 			},
 			{ params: t.Object({ lyricsId: t.Numeric() }) }
+		)
+		.get("/supporters", async ({ env, status }) =>
+			status(200, { success: true, data: await listSupporters(env) })
+		)
+		.put(
+			"/supporters/:membershipId/link",
+			async ({ env, params, body, status }) => {
+				const result = await linkSupporter(env, params.membershipId, body.keyId)
+				if (result !== "linked") return status(404, buildError(ErrorCode.NOT_FOUND))
+				return status(200, {
+					success: true,
+					data: { membershipId: params.membershipId, keyId: body.keyId },
+				})
+			},
+			{ params: paramsMembershipId, body: t.Object({ keyId: t.String({ minLength: 1 }) }) }
+		)
+		.delete(
+			"/supporters/:membershipId/link",
+			async ({ env, params, status }) => {
+				if (!(await unlinkSupporter(env, params.membershipId))) {
+					return status(404, buildError(ErrorCode.NOT_FOUND))
+				}
+				return status(200, { success: true, data: { unlinked: true } })
+			},
+			{ params: paramsMembershipId }
 		)
