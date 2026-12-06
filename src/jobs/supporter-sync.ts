@@ -37,18 +37,24 @@ export async function runSupporterSync(env: Env): Promise<SupporterSyncResult> {
 		changed: 0,
 	}
 	let seen = 0
+	let apiFailed = false
 	const token = env.BMC_API_TOKEN
 	if (token) {
-		for await (const subscription of activeSubscriptions(token, counters)) {
-			seen++
-			const { outcome, userId } = await refreshMembership(env, subscription)
-			outcomes[outcome]++
-			if (outcome === "changed" && userId !== null) changed.add(userId)
+		try {
+			for await (const subscription of activeSubscriptions(token, counters)) {
+				seen++
+				const { outcome, userId } = await refreshMembership(env, subscription)
+				outcomes[outcome]++
+				if (outcome === "changed" && userId !== null) changed.add(userId)
+			}
+		} catch (err) {
+			apiFailed = true
+			log.error("supporter sync api pass failed", { error: (err as Error).message })
 		}
 	}
 	for (const userId of await usersWhosePeriodEnded(env, since)) changed.add(userId)
 	await evictSupporterCaches(env, [...changed])
-	await env.CACHE.put(LAST_RUN_KEY, String(now))
+	if (!apiFailed) await env.CACHE.put(LAST_RUN_KEY, String(now))
 	const result = { seen, invalid: counters.invalid, outcomes, evicted: changed.size }
 	log.info("supporter sync complete", { ...result })
 	return result
