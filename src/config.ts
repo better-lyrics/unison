@@ -437,6 +437,9 @@ const defaults = {
 		// Counted voters who must each have seen a source key serving an entry before the entry is
 		// listed under that key and ranks at its prior.
 		minClaimVoters: 2,
+		// A sealed Unison lyric's lift on the prior scale. Under one prior step (1/15), so it never
+		// reorders unvoted sources; the seal still proves the lyric (see scoreParts).
+		sealBonus: 1 / 30,
 		// Bounds on new entries, which any vote or report can create: per video, and per key per day.
 		entryCaps: { perVideo: 100, perKeyPerDay: 200 },
 		maxLineCount: 10_000,

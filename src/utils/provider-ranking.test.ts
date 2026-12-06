@@ -1,3 +1,4 @@
+import { config } from "@/config"
 import { describe, expect, it } from "vitest"
 import {
 	SOURCE_KEYS,
@@ -80,13 +81,29 @@ describe("provider ranking", () => {
 
 	it("ranks the Unison primary by its sync type's source key plus the seal bonus", () => {
 		expect(unisonRank("word", false, unvoted)).toBe(priorOf("unison-wordsynced"))
-		expect(unisonRank("unsynced", true, unvoted)).toBeCloseTo(priorOf("unison-plain") + 1.5, 12)
+		expect(unisonRank("unsynced", true, unvoted)).toBeCloseTo(
+			priorOf("unison-plain") + config.providerRanking.sealBonus,
+			12
+		)
 	})
 
-	it("proves only a positive score with a standing upvote", () => {
-		expect(scoreParts({ ...unvoted, effectiveScore: 1, standingUp: 1 }).proven).toBe(true)
+	it("regression: a seal never lifts an unvoted Unison lyric past the next source in today's order", () => {
+		SOURCE_KEYS.forEach((key, index) => {
+			if (!key.startsWith("unison-") || index === 0) return
+			const sync = SYNC_KINDS.find((kind) => unisonRank(kind, false, unvoted) === priorOf(key))
+			if (!sync) throw new Error(`no sync type ranks as ${key}`)
+			expect(unisonRank(sync, true, unvoted)).toBeLessThan(priorOf(SOURCE_KEYS[index - 1]))
+		})
+	})
+
+	it("proves a positive score with enough standing upvotes, or a seal", () => {
+		const { minStandingUpvotes } = config.ranking.primarySlot
+		const backed = { ...unvoted, effectiveScore: 1, standingUp: minStandingUpvotes }
+		expect(scoreParts(backed).proven).toBe(true)
+		expect(scoreParts({ ...backed, standingUp: minStandingUpvotes - 1 }).proven).toBe(false)
 		expect(scoreParts({ ...unvoted, effectiveScore: 1 }).proven).toBe(false)
 		expect(scoreParts({ ...unvoted, effectiveScore: -1, standingUp: 1 }).proven).toBe(false)
+		expect(scoreParts(unvoted, true).proven).toBe(true)
 	})
 
 	it("accepts only blf1 fingerprints of 64 lowercase hex characters", () => {
