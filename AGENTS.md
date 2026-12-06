@@ -135,9 +135,10 @@ Every concept has one owner. Some of them, so you know the pattern:
   (`recalculateProviderEntry`), the payload in `src/db/rankings.ts`, priors and rank math in
   `src/utils/provider-ranking.ts`, tunables in `config.providerRanking`. These tables stay out of the
   dump, search, the feed, leaderboards, standing, reputation and XP.
-- Served caches and the Worker refresh push: `src/db/serve-cache.ts` (`v:`, `r:`, `rv:` keys and the
-  dirty set), flushed by `src/jobs/refresh-flusher.ts`. Ranking versions never drop below the epoch in
-  milliseconds, so they survive a Redis loss. Removals still invalidate.
+- Served caches and the Worker refresh push: `src/db/serve-cache.ts` (`v:`, `r:`, `rv:` keys, the
+  dirty set and the set the flusher has claimed), flushed by `src/jobs/refresh-flusher.ts` at least
+  once. Ranking versions never drop below the epoch in milliseconds, so they survive a Redis loss.
+  Removals bump the version and still invalidate, sending that version with the invalidation.
 - Badges: `src/db/badges/`. Committee seals: `src/db/committee.ts`, `src/db/boost.ts`,
   `src/routes/marks.ts`.
 - Lyric content and revisions: `src/db/lyric-revisions.ts`, `src/services/lyric-revisions.ts`.
