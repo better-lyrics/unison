@@ -189,8 +189,6 @@ async function writeVote(
 	})
 }
 
-// The recalculation refreshes the caches only when the served score or hide moved, so a held vote
-// (fresh key, over budget) never reaches the Worker.
 // The recalculation pushes the lyric's videos to the Worker only when something served moved. Unison's
 // own copies are dropped either way: it is cheap, and it heals a copy a missed refresh left behind.
 async function recalculateAfterVote(env: Env, lyricsId: number, gen: string | null): Promise<void> {
