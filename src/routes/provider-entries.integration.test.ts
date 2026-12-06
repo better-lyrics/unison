@@ -195,6 +195,86 @@ describeIntegration("provider entry routes (integration)", () => {
 		expect(ranking.entries.some((e) => "userVote" in e)).toBe(false)
 	})
 
+	describe("who a lyrics read is personal for", () => {
+		// Alice downvotes the primary lyric and a provider entry; Mallory knows her public key id.
+		async function aliceVoted() {
+			const submitter = await voter()
+			const lyric = await submitLyrics(db.env, LANTERNS, submitter.id)
+			if (!lyric.created) throw new Error("fixture lyric was not created")
+			const alice = await voter()
+			await castVote(db.env, lyric.id, alice.id, -1)
+			await vote(alice.token, 40, -1)
+			return { lyricId: lyric.id, alice, mallory: await voter() }
+		}
+
+		const read = async (path: string, headers: Record<string, string>) => {
+			const res = await app.handle(new Request(`http://localhost${path}`, { headers }))
+			return { status: res.status, body: (await res.json()) as LookupBody & Envelope }
+		}
+
+		const votesSeen = async (lyricId: number, headers: Record<string, string>) => {
+			const ranked = await read(`/lyrics?v=${VIDEO}&ranking=1`, headers)
+			const plain = await read(`/lyrics?v=${VIDEO}`, headers)
+			const byId = await read(`/lyrics/${lyricId}`, headers)
+			return {
+				ranked: ranked.body.data?.userVote,
+				entry:
+					ranked.body.ranking.entries.find((e) => e.userVote !== undefined)?.userVote ?? "none",
+				plain: plain.body.data?.userVote,
+				byId: byId.body.data?.userVote,
+			}
+		}
+
+		it("regression: x-key-id alone reads no lyric or provider vote", async () => {
+			const { lyricId, alice } = await aliceVoted()
+			expect(await votesSeen(lyricId, { "x-key-id": alice.keyId })).toEqual({
+				ranked: null,
+				entry: "none",
+				plain: null,
+				byId: null,
+			})
+		})
+
+		it("a session bearer reads its own votes", async () => {
+			const { lyricId, alice } = await aliceVoted()
+			expect(await votesSeen(lyricId, { authorization: `Bearer ${alice.token}` })).toEqual({
+				ranked: -1,
+				entry: -1,
+				plain: -1,
+				byId: -1,
+			})
+		})
+
+		it("the bearer wins over an x-key-id naming another key", async () => {
+			const { lyricId, alice, mallory } = await aliceVoted()
+			expect(
+				await votesSeen(lyricId, {
+					authorization: `Bearer ${mallory.token}`,
+					"x-key-id": alice.keyId,
+				})
+			).toEqual({ ranked: null, entry: "none", plain: null, byId: null })
+			expect(
+				await votesSeen(lyricId, {
+					authorization: `Bearer ${alice.token}`,
+					"x-key-id": mallory.keyId,
+				})
+			).toEqual({ ranked: -1, entry: -1, plain: -1, byId: -1 })
+		})
+
+		it("a dead session is a 401 on the ranking reads and anonymous elsewhere", async () => {
+			const { lyricId, alice } = await aliceVoted()
+			const headers = { authorization: "Bearer no-such-session", "x-key-id": alice.keyId }
+			const ranked = await read(`/lyrics?v=${VIDEO}&ranking=1`, headers)
+			expect(ranked.status).toBe(401)
+			expect(ranked.body.error).toBe("SESSION_INVALID")
+			expect((await rankings(VIDEO, "no-such-session")).status).toBe(401)
+			const plain = await read(`/lyrics?v=${VIDEO}`, headers)
+			expect(plain.status).toBe(200)
+			expect(plain.body.data?.userVote).toBeNull()
+			expect((await read(`/lyrics/${lyricId}`, headers)).body.data?.userVote).toBeNull()
+		})
+	})
+
 	it("holds a fresh key's vote without pushing it, and drops Unison's own ranking copy", async () => {
 		await vote((await voter()).token, 2, 1)
 		db.cache.sets.clear()

@@ -46,6 +46,7 @@ export const ErrorCode = {
 	DEVICE_AUTH_UNAVAILABLE: "DEVICE_AUTH_UNAVAILABLE",
 	CLIENT_UPGRADE_REQUIRED: "CLIENT_UPGRADE_REQUIRED",
 	CANNOT_REVOKE_SELF: "CANNOT_REVOKE_SELF",
+	SESSION_INVALID: "SESSION_INVALID",
 	INVALID_VOTE: "INVALID_VOTE",
 	INVALID_REPORT_REASON: "INVALID_REPORT_REASON",
 	REPORT_DETAILS_TOO_LONG: "REPORT_DETAILS_TOO_LONG",
@@ -276,6 +277,10 @@ const TEMPLATES: Record<ErrorCode, Template> = {
 	CANNOT_REVOKE_SELF: {
 		error: "CANNOT_REVOKE_SELF",
 		hint: "A browser can't revoke its own key. Revoke it from another browser.",
+},
+	SESSION_INVALID: {
+		error: "SESSION_INVALID",
+		hint: "Your session has expired. Sign in again.",
 	},
 	INVALID_VOTE: {
 		error: "Vote must be 1 or -1",
