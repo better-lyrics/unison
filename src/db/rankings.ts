@@ -208,16 +208,23 @@ export async function personalRanking(
 	)
 		.bind(userId, shared.videoId, config.providerRanking.maxEntries)
 		.all<EntryRow & { vote: number; claimed: string }>()
-	const votes = new Map(voted.results.map((r) => [r.fingerprint, Number(r.vote) as 1 | -1]))
-	const listed = new Set(shared.entries.map((e) => e.fingerprint))
+	// An entry is a fingerprint under one sync type (see findEntryId in provider-entries).
+	const keyOf = (fingerprint: string, syncType: string) => `${fingerprint}|${syncType}`
+	const votes = new Map(
+		voted.results.map((r) => [keyOf(r.fingerprint, r.sync_type), Number(r.vote) as 1 | -1])
+	)
+	const listed = new Set(shared.entries.map((e) => keyOf(e.fingerprint, e.syncType)))
 	return {
 		...shared,
 		entries: [
-			...shared.entries.map((e) => ({ ...e, userVote: votes.get(e.fingerprint) ?? null })),
+			...shared.entries.map((e) => ({
+				...e,
+				userVote: votes.get(keyOf(e.fingerprint, e.syncType)) ?? null,
+			})),
 			// An entry only the caller has rated may list no provider yet (their vote is held): show it
 			// under the provider the caller saw, for the caller alone.
 			...voted.results
-				.filter((r) => !listed.has(r.fingerprint))
+				.filter((r) => !listed.has(keyOf(r.fingerprint, r.sync_type)))
 				.map((r) => ({
 					...toEntry(r.providers.length > 0 ? r : { ...r, providers: [r.claimed] }),
 					userVote: Number(r.vote) as 1 | -1,

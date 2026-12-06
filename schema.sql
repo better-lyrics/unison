@@ -1052,9 +1052,15 @@ CREATE TABLE IF NOT EXISTS provider_entries (
     vote_hidden_since INTEGER,
     report_hidden_at INTEGER,
     first_seen_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER),
-    UNIQUE (video_id, fingerprint)
+    -- The key whose vote or report created the entry, for its daily cap on new entries.
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    -- blf1 fingerprints hash the sync type, so a claim under another sync type is another entry and
+    -- cannot fix the type of the honest one.
+    UNIQUE (video_id, fingerprint, sync_type)
 );
 CREATE INDEX IF NOT EXISTS idx_provider_entries_stale ON provider_entries(id) WHERE score_gen <> score_done_gen;
+CREATE INDEX IF NOT EXISTS idx_provider_entries_creator ON provider_entries(created_by, first_seen_at)
+    WHERE created_by IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS provider_votes (
     id SERIAL PRIMARY KEY,

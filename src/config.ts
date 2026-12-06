@@ -437,6 +437,8 @@ const defaults = {
 		// Counted voters who must each have seen a source key serving an entry before the entry is
 		// listed under that key and ranks at its prior.
 		minClaimVoters: 2,
+		// Bounds on new entries, which any vote or report can create: per video, and per key per day.
+		entryCaps: { perVideo: 100, perKeyPerDay: 200 },
 		maxLineCount: 10_000,
 		cacheTtlSeconds: 3600,
 		reportHide: {
