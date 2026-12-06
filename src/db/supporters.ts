@@ -1,5 +1,5 @@
 import { config } from "@/config"
-import { parseFeaturedKeys } from "@/db/badge-summary"
+import { parseStoredFeatured } from "@/db/badge-summary"
 import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForAccount } from "@/db/lyrics"
@@ -74,7 +74,7 @@ export async function applyMembership(env: Env, m: MembershipState): Promise<voi
 }
 
 function featuredWithSupporter(raw: string | null): string | null {
-	const keys = parseFeaturedKeys(raw)
+	const keys = parseStoredFeatured(raw)
 	if (keys.length === 0 || keys.includes(SUPPORTER_KEY)) return null
 	return JSON.stringify([SUPPORTER_KEY, ...keys].slice(0, config.gamification.featured.maxSlots))
 }
@@ -193,10 +193,14 @@ export async function refreshMembership(
 	const userId = row.user_id == null ? null : Number(row.user_id)
 	if (row.status === "paused") return { outcome: "paused", userId }
 	const storedEnd = toNumber(row.current_period_end)
-	const periodEnd = r.currentPeriodEnd ?? storedEnd
+	const periodEnd =
+		r.currentPeriodEnd !== null && storedEnd !== null
+			? Math.max(r.currentPeriodEnd, storedEnd)
+			: (r.currentPeriodEnd ?? storedEnd)
 	if (row.status === r.status && periodEnd === storedEnd) return { outcome: "unchanged", userId }
 	await env.DB.prepare(
-		`UPDATE supporters SET status = ?, current_period_end = ?, updated_at = ${NOW_EPOCH}
+		`UPDATE supporters SET status = ?, current_period_end = GREATEST(current_period_end, ?),
+			updated_at = ${NOW_EPOCH}
 		WHERE id = ? AND status <> 'paused'`
 	)
 		.bind(r.status, periodEnd, row.id)

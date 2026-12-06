@@ -52,7 +52,7 @@ function pickTopBadge(rows: AwardRow[]): BadgeRef | null {
 	return { key: best.def.key, name: best.def.name, tier: best.awardTier ?? undefined }
 }
 
-export function parseFeaturedKeys(raw: string | null): string[] {
+export function parseStoredFeatured(raw: string | null): string[] {
 	if (!raw) return []
 	try {
 		const parsed = JSON.parse(raw)
@@ -121,7 +121,7 @@ export async function getBadgeSummaries(
 	const supporting = new Set<number>()
 	for (const row of userRows.results) {
 		const id = Number(row.id)
-		featuredByUser.set(id, parseFeaturedKeys(row.featured_badges))
+		featuredByUser.set(id, parseStoredFeatured(row.featured_badges))
 		if (standingFromRow(row)?.active) supporting.add(id)
 	}
 

@@ -1,5 +1,5 @@
 import { config } from "@/config"
-import { defaultFeaturedKeys, parseFeaturedKeys } from "@/db/badge-summary"
+import { defaultFeaturedKeys, parseStoredFeatured } from "@/db/badge-summary"
 import { BADGES } from "@/db/badges/definitions"
 import { DERIVATIONS } from "@/db/badges/derivation"
 import { getXp } from "@/db/contribution-events"
@@ -185,7 +185,7 @@ export async function getUserBadges(env: Env, keyId: string): Promise<UserGamifi
 
 	const rank = await getCuratorRank(env, keyId)
 	const standing = standingFromRow(user)
-	const storedFeatured = parseFeaturedKeys(user.featured_badges).filter(
+	const storedFeatured = parseStoredFeatured(user.featured_badges).filter(
 		(k) => k !== SUPPORTER_KEY || standing?.active
 	)
 
