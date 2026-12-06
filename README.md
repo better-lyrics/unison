@@ -92,6 +92,9 @@ Every lyric on Unison was submitted by someone in the community, for free. Seein
 | `POST` | `/lyrics/submit` | Submit lyrics | Yes |
 | `POST` / `DELETE` | `/lyrics/:id/vote` | Upvote, downvote or remove your vote | Yes |
 | `POST` | `/lyrics/:id/report` | Report a lyric | Yes |
+| `GET` | `/rankings?v=` | How the community ranks every lyric source for a video | No |
+| `POST` / `DELETE` | `/provider-entries/vote` | Upvote, downvote or remove your vote on another provider's lyrics | Yes |
+| `POST` | `/provider-entries/report` | Report another provider's lyrics for a video | Yes |
 
 Lookup examples:
 
@@ -213,6 +216,14 @@ Errors:
 - `404` when no lyric matches.
 - `503 LOOKUP_PENDING` with `Retry-After` while BiniLink matches a new id, or while BiniLink is down. Retry a few times, then give up. An `isrc`-only lookup never returns it.
 - `400 INVALID_ID` when every provider id is malformed and there is nothing else to look up. Next to a valid id, `isrc` or `song` + `artist`, a malformed id is ignored.
+
+### Ranking lyric sources
+
+Better Lyrics fingerprints the lyrics every provider returns (`blf1:` plus 64 hex characters) and lets people vote on them. Unison stores the fingerprint, the providers counted voters saw serving it and the votes, never the lyrics. A provider is listed on an entry once at least two voters whose votes count and carry weight (reputation at or above the vote weight floor) saw it serving the entry, so a single key, a held vote, a repeat or a report never adds one. The `unison-*` keys are refused: a Unison lyric is voted on by its id. Votes go through the same checks as lyric votes: the first-day hold for new keys, the daily downvote budget, downvotes that count only from voters with standing, and reputation weighting. A key that owns a live Unison lyric for the video gets no counted downvotes on that video's other sources. Provider votes don't earn standing, reputation or XP.
+
+`GET /rankings?v=<videoId>` returns the ranking for a video: a prior for every source key (today's default order), the entries people voted on with their `rank`, and the Unison primary. Send `Authorization: Bearer <sessionToken>` (from `POST /auth/session`) to get your own `userVote` on each entry. Key ids are public, so `x-key-id` alone gets the shared ranking without `userVote`; the same holds for the `ranking` in `/lyrics?ranking=1`. `GET /lyrics?v=<id>&ranking=1` returns the same ranking next to the lyric, as `{ data, ranking }`, and is `200` even when Unison has no lyric (`data: null`). Add `explore=client` and Unison skips its own exploration, returning the challenger it would try as `challenger` instead.
+
+Votes and reports take `{ videoId, fingerprint, provider, syncType, lineCount }`, where `syncType` must be one the provider's key can serve (`-richsynced` keys: `syllable` or `word`; `-synced` keys and `yt-captions`: `line`; `-plain` keys and `yt-lyrics`: `unsynced`), plus `vote` (`1` or `-1`) or `reason` (`wrong_song`, `bad_sync` or `other`) and optional `details`. An entry is the fingerprint under one sync type: `blf1` fingerprints hash the sync type, so a claim under another sync type is a separate entry. `DELETE` takes `{ videoId, fingerprint }` and removes your vote on every sync type of that fingerprint. Entries are capped per video (100) and per key per day (200, counting only new entries), and over a cap a vote or report that would create one gets `409`. A vote that would be held (a new key's first day, or a downvote over the daily budget) can't create an entry either and gets `409`; on an entry that already exists it is recorded and held as usual. A report that couldn't count towards a hide (not `wrong_song`, or from a key without standing) is acknowledged but not stored when the entry doesn't exist yet. Three `wrong_song` reports from voters with standing, not counting keys that own a live Unison lyric for the video, hide the entry for that video. When provider voting is switched off, the routes return `403 provider_voting_disabled` and rankings carry `voting: false` and no entries.
 
 ### Search ranking
 
@@ -357,7 +368,8 @@ The extension connection works in Chrome and Chromium-based browsers only, becau
 ### Configuration
 
 - `BINILINK_LOOKUP_ENABLED=true` turns on `spotify`, `apple_music` and `tidal` lookups. Without it, those ids never find anything.
-- When `BLYRICS_API_INVALIDATE_URL` and `BLYRICS_API_INVALIDATE_SECRET` are set, every lyrics cache invalidation also POSTs `{ "videoIds": [...] }` to that URL with the secret as a Bearer token, so the Better Lyrics API can drop its shared copy.
+- When `BLYRICS_API_INVALIDATE_URL` and `BLYRICS_API_INVALIDATE_SECRET` are set, every lyrics cache invalidation also POSTs `{ "videoIds": [...], "versions"?: { [videoId]: number } }` to that URL with the secret as a Bearer token, so the Better Lyrics API can drop its shared copy. `versions` carries the ranking version a removal (delete, ban, council hide, strike) bumped; the Worker keeps at least that version on its tombstone, so a refresh push built before the removal can't bring the old copy back.
+- `BLYRICS_API_REFRESH_SECRET` is the Bearer secret for refresh pushes, which POST rebuilt lyrics and rankings to `/unison/refresh` on the same origin as `BLYRICS_API_INVALIDATE_URL` (the Worker reads it as `UNISON_REFRESH_SECRET`). It is separate from the invalidate secret because a push writes what everyone is served. If it's unset, Unison sends no pushes and invalidates instead.
 - Requests carrying `BLYRICS_API_KEY` in the `x-blyrics-api-key` header skip the per-IP read rate limit, since the Better Lyrics API relays many users from a few Cloudflare IPs.
 - `DUMP_DATABASE_URL` points the dump pipeline at a restricted role (see [Dump safety](#dump-safety)). If it's unset, the pipeline uses `DATABASE_URL`.
 

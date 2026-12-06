@@ -35,6 +35,8 @@ export interface Env {
 	TYPESAFE?: TypesafeClient | null
 	RECORDING_MATCH_ENABLED?: boolean
 	BLYRICS_API_INVALIDATE?: { url: string; secret: string } | null
+	/** Bearer secret for refresh pushes to the Worker's /unison/refresh; unset turns pushes off. */
+	BLYRICS_API_REFRESH_SECRET?: string | null
 	BLYRICS_API_KEY?: string | null
 	BINILINK_LOOKUP_ENABLED?: boolean
 	EDGE_SHARED_SECRET?: string | null
@@ -108,6 +110,10 @@ export interface LyricsRow {
 	hidden?: boolean
 	held_until?: number | null
 	editor_ids?: number[] | null
+	standing_up?: number
+	/** Kish effective sample size of the counted votes; null until rescored. */
+	effective_votes?: number | null
+	committee_approved_at?: number | null
 }
 
 export interface BadgeRef {

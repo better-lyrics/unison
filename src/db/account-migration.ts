@@ -6,6 +6,7 @@ import {
 } from "@/db/lyric-revisions"
 import { updateReputations } from "@/db/reputation"
 import type { D1Compat } from "@/infra/database"
+import { MARK_SCORE_STALE } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 import type { MigrationCounts } from "@/utils/migration-session"
 import { generatePetName } from "@/utils/petname"
@@ -49,6 +50,8 @@ export interface MigrationSnapshot {
 	vote_strikes?: unknown[]
 	vote_budget_ledger?: unknown[]
 	vote_strike_holds?: unknown[]
+	provider_votes?: unknown[]
+	provider_reports?: unknown[]
 }
 
 export interface MigrationResult {
@@ -62,6 +65,8 @@ export interface MigrationResult {
 	snapshot: MigrationSnapshot
 	affectedLyricsIds: number[]
 	affectedVideoIds: string[]
+	/** Provider entries whose votes moved; marked stale, so callers rescore them. */
+	affectedProviderEntryIds: number[]
 }
 
 export type MigrationRunError =
@@ -148,6 +153,18 @@ export async function computeMigrationPlan(
 			collisions: voteCollisions + reportCollisions + reqCollisions,
 		},
 	}
+}
+
+function entryIdsOf(rows: unknown[] | undefined): number[] {
+	return [...new Set((rows ?? []).map((r) => Number((r as { entry_id: number }).entry_id)))]
+}
+
+async function markProviderEntriesStale(tx: D1Compat, entryIds: readonly number[]): Promise<void> {
+	if (entryIds.length === 0) return
+	await tx
+		.prepare(`UPDATE provider_entries SET ${MARK_SCORE_STALE} WHERE id = ANY(?::int[])`)
+		.bind([...entryIds])
+		.run()
 }
 
 async function all<T>(tx: D1Compat, sql: string, params: unknown[]): Promise<T[]> {
@@ -246,6 +263,9 @@ export async function runMigration(
 			...new Set<number>([...votesRows.map((r) => r.lyrics_id), ...lyricsRows.map((r) => r.id)]),
 		]
 		const affectedVideoIds = [...new Set<string>(lyricsRows.map((r) => r.video_id))]
+		// Moved provider votes now weigh as the account's, and a clash drops one; the safety net in
+		// the score cron picks the marks up if the caller's own rescore does not run.
+		let affectedProviderEntryIds: number[] = []
 
 		let voteCollisions = 0
 		let reportCollisions = 0
@@ -270,13 +290,41 @@ export async function runMigration(
 			)
 			await tx
 				.prepare(
-					`INSERT INTO vote_budget_ledger (user_id, lyrics_id, direction, first_at, counts_at)
-					SELECT ?, lyrics_id, direction, first_at, counts_at FROM vote_budget_ledger WHERE user_id = ?
+					`INSERT INTO vote_budget_ledger
+						(user_id, entry_kind, lyrics_id, provider_entry_id, direction, first_at, counts_at)
+					SELECT ?, entry_kind, lyrics_id, provider_entry_id, direction, first_at, counts_at
+					FROM vote_budget_ledger WHERE user_id = ?
 					ON CONFLICT DO NOTHING`
 				)
 				.bind(oldId, newId)
 				.run()
 			await tx.prepare("DELETE FROM vote_budget_ledger WHERE user_id = ?").bind(newId).run()
+
+			// The new key's provider votes and reports join the account; on a clash the account's own stay.
+			snapshot.provider_votes = await all(
+				tx,
+				"SELECT * FROM provider_votes WHERE user_id = ANY(?)",
+				[ids]
+			)
+			snapshot.provider_reports = await all(
+				tx,
+				"SELECT * FROM provider_reports WHERE user_id = ANY(?)",
+				[ids]
+			)
+			for (const table of ["provider_votes", "provider_reports"]) {
+				await tx
+					.prepare(
+						`DELETE FROM ${table} WHERE user_id = ? AND entry_id IN (SELECT entry_id FROM ${table} WHERE user_id = ?)`
+					)
+					.bind(newId, oldId)
+					.run()
+				await tx
+					.prepare(`UPDATE ${table} SET user_id = ? WHERE user_id = ?`)
+					.bind(oldId, newId)
+					.run()
+			}
+			affectedProviderEntryIds = entryIdsOf(snapshot.provider_votes)
+			await markProviderEntriesStale(tx, affectedProviderEntryIds)
 
 			reportCollisions = await countTx(
 				tx,
@@ -697,7 +745,7 @@ export async function runMigration(
 			)
 			.run()
 
-		return { moved, snapshot, affectedLyricsIds, affectedVideoIds }
+		return { moved, snapshot, affectedLyricsIds, affectedVideoIds, affectedProviderEntryIds }
 	})
 }
 
@@ -870,10 +918,31 @@ interface SnapVote {
 }
 interface SnapBudgetEntry {
 	user_id: number
-	lyrics_id: number
+	entry_kind?: "lyric" | "provider"
+	lyrics_id: number | null
+	provider_entry_id?: number | null
 	direction: number
 	first_at: number
 	counts_at: number | null
+}
+interface SnapProviderVote {
+	id: number
+	entry_id: number
+	user_id: number
+	vote: number
+	provider: string
+	created_at: number
+	first_cast_at: number
+	counts_at: number | null
+}
+interface SnapProviderReport {
+	id: number
+	entry_id: number
+	user_id: number
+	provider: string
+	reason: string
+	details: string | null
+	created_at: number
 }
 interface SnapReport {
 	id: number
@@ -1242,9 +1311,64 @@ export async function restoreFromSnapshot(
 			for (const b of snapLedger) {
 				await tx
 					.prepare(
-						"INSERT INTO vote_budget_ledger (user_id, lyrics_id, direction, first_at, counts_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+						`INSERT INTO vote_budget_ledger
+							(user_id, entry_kind, lyrics_id, provider_entry_id, direction, first_at, counts_at)
+						VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
 					)
-					.bind(b.user_id, b.lyrics_id, b.direction, b.first_at, b.counts_at)
+					.bind(
+						b.user_id,
+						b.entry_kind ?? "lyric",
+						b.lyrics_id,
+						b.provider_entry_id ?? null,
+						b.direction,
+						b.first_at,
+						b.counts_at
+					)
+					.run()
+			}
+		}
+
+		const snapProviderVotes = snap.provider_votes as SnapProviderVote[] | undefined
+		if (snapProviderVotes) {
+			const dropped = await tx
+				.prepare("DELETE FROM provider_votes WHERE user_id = ANY(?) RETURNING entry_id")
+				.bind(ids)
+				.all<{ entry_id: number }>()
+			// The score cron's safety net rescores every entry whose votes changed hands back.
+			await markProviderEntriesStale(tx, [
+				...new Set([...entryIdsOf(dropped.results), ...entryIdsOf(snapProviderVotes)]),
+			])
+			for (const v of snapProviderVotes) {
+				await tx
+					.prepare(
+						`INSERT INTO provider_votes
+							(id, entry_id, user_id, vote, provider, created_at, first_cast_at, counts_at)
+						VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+					)
+					.bind(
+						v.id,
+						v.entry_id,
+						v.user_id,
+						v.vote,
+						v.provider,
+						v.created_at,
+						v.first_cast_at,
+						v.counts_at
+					)
+					.run()
+			}
+		}
+
+		const snapProviderReports = snap.provider_reports as SnapProviderReport[] | undefined
+		if (snapProviderReports) {
+			await tx.prepare("DELETE FROM provider_reports WHERE user_id = ANY(?)").bind(ids).run()
+			for (const r of snapProviderReports) {
+				await tx
+					.prepare(
+						`INSERT INTO provider_reports (id, entry_id, user_id, provider, reason, details, created_at)
+						VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+					)
+					.bind(r.id, r.entry_id, r.user_id, r.provider, r.reason, r.details, r.created_at)
 					.run()
 			}
 		}

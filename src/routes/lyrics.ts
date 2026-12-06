@@ -4,6 +4,7 @@ import { parseFeedFilters } from "@/db/feed-filters"
 import { getFulfillmentByLyricsId } from "@/db/fulfillments"
 import { getRevisionBar, getRevisionBars, listSuggestionsForOwner } from "@/db/lyric-revisions"
 import {
+	type ServedVariant,
 	findServedByVideoId,
 	findVariantsByVideoId,
 	getLyricsById,
@@ -12,6 +13,7 @@ import {
 	softDeleteLyrics,
 	submitLyrics,
 } from "@/db/lyrics"
+import { getRanking } from "@/db/rankings"
 import { keyAccount } from "@/db/users"
 import { getUserVote, getUserVotesForIds } from "@/db/votes"
 import { Logger } from "@/infra/logger"
@@ -19,8 +21,9 @@ import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { toFeedResponse } from "@/routes/feed"
 import { toResponse, toSearchResponse } from "@/routes/lyrics.transformers"
 import { buildSealMarks, peopleIds, resolveActors } from "@/routes/marks"
+import { lyricResponse } from "@/services/served-lyric"
 import { findLyricsByTrack } from "@/services/track-lookup"
-import type { Env, LyricsResponse, LyricsSubmission } from "@/types"
+import type { Env, LyricsResponse, LyricsRow, LyricsSubmission } from "@/types"
 import { ALBUM_HINT, isValidAlbum } from "@/utils/album"
 import { eitherAuth } from "@/utils/either-auth"
 import { ErrorCode, buildError } from "@/utils/errors"
@@ -28,14 +31,16 @@ import { ISRC_HINT, normalizeIsrc } from "@/utils/isrc"
 import { normalizeLanguage } from "@/utils/language-code"
 import { lyricEtag, matchesEtag } from "@/utils/lyric-etag"
 import { PROVIDER_ID_HINT, readProviderIds } from "@/utils/provider-id"
+import { isRankingVideoId } from "@/utils/provider-ranking"
 import { readRateLimit } from "@/utils/read-rate-limit"
-import { bearerKeyId } from "@/utils/session"
+import { bearerSession } from "@/utils/session"
 import { validateLyricContent } from "@/utils/validate-lyrics"
 import { VIDEO_ID_HINT, videoIdFromInput } from "@/utils/video-id"
 import { Elysia, t } from "elysia"
 
 const log = new Logger("app")
 
+// Covers provider entries too: owning a live lyric for a video voids the key's downvotes on its providers.
 const resyncDownvotedLater = (env: Env, userId: number) =>
 	resyncVoteCounts(env, { downvotedBy: userId }).catch((err) =>
 		log.error("rival downvote refresh failed", { userId, error: String(err) })
@@ -57,29 +62,43 @@ export const lyricsRoutes = (env: Env) =>
 		.decorate("env", env)
 		.use(readRateLimit)
 		.derive({ as: "scoped" }, async ({ headers, env }) => {
-			const headerKeyId = headers["x-key-id"] ?? null
-			const bearerVerified = !headerKeyId
-			const keyId = headerKeyId ?? (await bearerKeyId(env, headers.authorization))
+			// Key ids are public, so x-key-id alone only steers what is served (the caller's own lyric,
+			// the exploration bucket). Anything that reveals a key's votes needs the session bearer,
+			// which wins when both are sent.
+			const bearer = await bearerSession(env, headers.authorization)
+			const keyId = bearer.keyId ?? headers["x-key-id"] ?? null
 			if (!keyId) {
 				return {
-					lyricsUserId: null as number | null,
+					lyricsKeyUserId: null as number | null,
 					lyricsBearerUserId: null as number | null,
 					lyricsKeyId: null as string | null,
 					lyricsKeyFresh: false,
+					lyricsSessionInvalid: bearer.invalid,
 				}
 			}
 			const account = await keyAccount(env, keyId)
 			const userId = account?.id ?? null
 			return {
-				lyricsUserId: userId,
-				lyricsBearerUserId: bearerVerified ? userId : null,
+				lyricsKeyUserId: userId,
+				lyricsBearerUserId: bearer.keyId ? userId : null,
 				lyricsKeyId: keyId,
 				lyricsKeyFresh: account?.freshUntil != null,
+				lyricsSessionInvalid: bearer.invalid,
 			}
 		})
 		.get(
 			"/",
-			async ({ query, headers, env, lyricsUserId, lyricsKeyId, lyricsKeyFresh, set, status }) => {
+			async ({
+				query,
+				headers,
+				env,
+				lyricsBearerUserId,
+				lyricsKeyId,
+				lyricsKeyFresh,
+				lyricsSessionInvalid,
+				set,
+				status,
+			}) => {
 				// CORS sends `vary: *`, which Cloudflare never caches; the allowed origin still varies.
 				set.headers.vary = "Origin"
 				const withEtag = <T extends LyricsResponse>(data: T) => {
@@ -93,6 +112,35 @@ export const lyricsRoutes = (env: Env) =>
 					}
 					return { success: true, data }
 				}
+				if (query.v && query.ranking === "1") {
+					if (!isRankingVideoId(query.v)) {
+						return status(400, buildError(ErrorCode.INVALID_ID, { hint: VIDEO_ID_HINT }))
+					}
+					set.headers["cache-control"] = "no-store"
+					// Only ranking-aware clients send ranking=1, and they renew a session on 401. Other
+					// reads fall back to anonymous, so a stale session in the web app keeps working.
+					if (lyricsSessionInvalid) return status(401, buildError(ErrorCode.SESSION_INVALID))
+					const explore = query.explore === "client" ? "client" : "server"
+					const [served, ranking] = await Promise.all([
+						findServedByVideoId(env, query.v, lyricsKeyId, lyricsKeyFresh, { explore }),
+						getRanking(env, query.v, lyricsBearerUserId),
+					])
+					const withVote = async (row: LyricsRow, variant: ServedVariant) => ({
+						...(await lyricResponse(env, row)),
+						userVote: lyricsBearerUserId
+							? await getUserVote(env, row.id, lyricsBearerUserId)
+							: null,
+						variant,
+					})
+					return {
+						success: true,
+						data: served ? await withVote(served.row, served.variant) : null,
+						ranking,
+						...(served?.challenger
+							? { challenger: await withVote(served.challenger, "explore") }
+							: {}),
+					}
+				}
 				if (query.v) {
 					const served = await findServedByVideoId(env, query.v, lyricsKeyId, lyricsKeyFresh)
 					if (!served) {
@@ -100,7 +148,9 @@ export const lyricsRoutes = (env: Env) =>
 					}
 					const result = served.row
 					const [userVote, fulfilled] = await Promise.all([
-						lyricsUserId ? getUserVote(env, result.id, lyricsUserId) : Promise.resolve(null),
+						lyricsBearerUserId
+							? getUserVote(env, result.id, lyricsBearerUserId)
+							: Promise.resolve(null),
 						getFulfillmentByLyricsId(env, result.id),
 					])
 					const marks = await buildSealMarks(env, [result])
@@ -136,7 +186,9 @@ export const lyricsRoutes = (env: Env) =>
 					}
 					const result = match.row
 					const [userVote, fulfilled] = await Promise.all([
-						lyricsUserId ? getUserVote(env, result.id, lyricsUserId) : Promise.resolve(null),
+						lyricsBearerUserId
+							? getUserVote(env, result.id, lyricsBearerUserId)
+							: Promise.resolve(null),
 						getFulfillmentByLyricsId(env, result.id),
 					])
 					const marks = await buildSealMarks(env, [result])
@@ -153,6 +205,8 @@ export const lyricsRoutes = (env: Env) =>
 			{
 				query: t.Object({
 					v: t.Optional(t.String()),
+					ranking: t.Optional(t.String()),
+					explore: t.Optional(t.String()),
 					isrc: t.Optional(t.String()),
 					spotify: t.Optional(t.String()),
 					apple_music: t.Optional(t.String()),
@@ -273,8 +327,8 @@ export const lyricsRoutes = (env: Env) =>
 		)
 		.get(
 			"/mine",
-			async ({ query, env, lyricsUserId, status }) => {
-				if (!lyricsUserId) {
+			async ({ query, env, lyricsKeyUserId, status }) => {
+				if (!lyricsKeyUserId) {
 					return status(401, buildError(ErrorCode.AUTH_REQUIRED))
 				}
 
@@ -286,12 +340,12 @@ export const lyricsRoutes = (env: Env) =>
 
 				const filters = parseFeedFilters(query)
 
-				const items = await getMySubmissions(env, lyricsUserId, limit, offset, filters)
+				const items = await getMySubmissions(env, lyricsKeyUserId, limit, offset, filters)
 
 				const votesMap = await getUserVotesForIds(
 					env,
 					items.map((i) => i.id),
-					lyricsUserId
+					lyricsKeyUserId
 				)
 				const marks = await buildSealMarks(env, items)
 				const revisions = await getRevisionBars(env.DB, items)
@@ -336,7 +390,7 @@ export const lyricsRoutes = (env: Env) =>
 		})
 		.get(
 			"/:id",
-			async ({ params, env, lyricsUserId, lyricsBearerUserId, status }) => {
+			async ({ params, env, lyricsBearerUserId, status }) => {
 				const id = Number(params.id)
 				if (Number.isNaN(id)) {
 					return status(400, buildError(ErrorCode.INVALID_ID))
@@ -348,7 +402,9 @@ export const lyricsRoutes = (env: Env) =>
 				}
 
 				const [userVote, fulfilled, revision] = await Promise.all([
-					lyricsUserId ? getUserVote(env, result.id, lyricsUserId) : Promise.resolve(null),
+					lyricsBearerUserId
+						? getUserVote(env, result.id, lyricsBearerUserId)
+						: Promise.resolve(null),
 					getFulfillmentByLyricsId(env, result.id),
 					getRevisionBar(env.DB, result, lyricsBearerUserId),
 				])

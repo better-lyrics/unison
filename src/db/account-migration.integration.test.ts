@@ -55,6 +55,7 @@ describeIntegration("account migration (integration)", () => {
 		await pool.query("DELETE FROM request_fulfillments")
 		await pool.query("DELETE FROM lyrics_requests")
 		await pool.query("DELETE FROM requested_songs")
+		await pool.query("DELETE FROM provider_entries")
 		await pool.query("DELETE FROM votes")
 		await pool.query("DELETE FROM reports")
 		await pool.query("DELETE FROM lyrics")
@@ -554,6 +555,56 @@ describeIntegration("account migration (integration)", () => {
 
 			expect(await avatarOf(oldUser.id)).toEqual({ avatar_type: "preset", avatar_ref: "gamer-cat" })
 		})
+	})
+
+	it("regression: marks the provider entries whose votes moved for a rescore, and again on undo", async () => {
+		await pool.query("INSERT INTO public_keys (key_id, public_key) VALUES ($1, 'x'), ($2, 'y')", [
+			OLD_KEY,
+			NEW_KEY,
+		])
+		await pool.query("INSERT INTO users (key_id) VALUES ($1), ($2)", [OLD_KEY, NEW_KEY])
+		const newUser = await one<{ id: number }>("SELECT id FROM users WHERE key_id = $1", [NEW_KEY])
+		const entry = await one<{ id: number }>(
+			`INSERT INTO provider_entries (video_id, fingerprint, providers, sync_type, line_count)
+			VALUES ('Ugr4KKK_SqY', $1, '{}', 'line', 40) RETURNING id`,
+			[`blf1:${"c".repeat(64)}`]
+		)
+		await pool.query(
+			"INSERT INTO provider_votes (entry_id, user_id, vote, provider) VALUES ($1, $2, 1, 'lrclib-synced')",
+			[entry.id, newUser.id]
+		)
+		const stale = async () =>
+			(
+				await one<{ stale: boolean }>(
+					"SELECT score_gen <> score_done_gen AS stale FROM provider_entries WHERE id = $1",
+					[entry.id]
+				)
+			).stale
+
+		const plan = await computeMigrationPlan(env, OLD_KEY, NEW_KEY)
+		if ("error" in plan) throw new Error(plan.error)
+		const auditId = await createPreviewAudit(env, {
+			sessionId: "sess-provider",
+			discordId: "disc-1",
+			oldKey: OLD_KEY,
+			newKey: NEW_KEY,
+			counts: plan.counts,
+		})
+		const result = await runMigration(env, {
+			oldKey: OLD_KEY,
+			newKey: NEW_KEY,
+			migrationId: auditId,
+		})
+		if ("error" in result) throw new Error(result.error)
+		expect(result.affectedProviderEntryIds).toEqual([entry.id])
+		expect(await stale()).toBe(true)
+
+		await pool.query("UPDATE provider_entries SET score_done_gen = score_gen WHERE id = $1", [
+			entry.id,
+		])
+		const restored = await restoreFromSnapshot(env, auditId)
+		if ("error" in restored) throw new Error(restored.error)
+		expect(await stale()).toBe(true)
 	})
 
 	it("markAuditFailed does not clobber an already-committed audit row", async () => {

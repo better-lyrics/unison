@@ -5,14 +5,30 @@ import type { Env } from "@/types"
 
 const { down, windowSec } = config.voteBudget
 
+/** What a vote is on: a Unison lyric, or a provider entry (a fingerprint another source served). */
+export type VoteTarget = { kind: "lyric"; id: number } | { kind: "provider"; id: number }
+
+const TARGET_COLUMN = { lyric: "lyrics_id", provider: "provider_entry_id" } as const
+
 // Call inside the vote's transaction: the per-voter lock keeps concurrent votes from one key in budget.
-export async function spendVoteBudget(
+export function spendVoteBudget(
 	tx: D1Compat,
 	userId: number,
 	lyricsId: number,
 	vote: 1 | -1
 ): Promise<number | null> {
+	return spendVoteBudgetOn(tx, userId, { kind: "lyric", id: lyricsId }, vote)
+}
+
+// One daily downvote budget covers both kinds: the window below counts every downvote of the voter.
+export async function spendVoteBudgetOn(
+	tx: D1Compat,
+	userId: number,
+	target: VoteTarget,
+	vote: 1 | -1
+): Promise<number | null> {
 	await advisoryXactLockIds(tx, LOCK_NAMESPACE.voteBudget, userId)
+	const column = TARGET_COLUMN[target.kind]
 
 	const voter = await tx
 		.prepare(
@@ -20,10 +36,11 @@ export async function spendVoteBudget(
 				${voteBudgetExempt("u")} AS exempt,
 				b.user_id IS NOT NULL AS spent, b.counts_at AS spent_counts_at
 			FROM users u
-			LEFT JOIN vote_budget_ledger b ON b.user_id = u.id AND b.lyrics_id = ? AND b.direction = ?
+			LEFT JOIN vote_budget_ledger b ON b.user_id = u.id AND b.entry_kind = '${target.kind}'
+				AND b.${column} = ? AND b.direction = ?
 			WHERE u.id = ?`
 		)
-		.bind(lyricsId, vote, userId)
+		.bind(target.id, vote, userId)
 		.first<{
 			now: number
 			fresh_until: number
@@ -40,10 +57,10 @@ export async function spendVoteBudget(
 		: await holdUntil(tx, userId, vote, now, Number(voter.fresh_until))
 	await tx
 		.prepare(
-			`INSERT INTO vote_budget_ledger (user_id, lyrics_id, direction, first_at, counts_at)
-			VALUES (?, ?, ?, ?, ?)`
+			`INSERT INTO vote_budget_ledger (user_id, entry_kind, ${column}, direction, first_at, counts_at)
+			VALUES (?, ?, ?, ?, ?, ?)`
 		)
-		.bind(userId, lyricsId, vote, now, countsAt)
+		.bind(userId, target.kind, target.id, vote, now, countsAt)
 		.run()
 	return countsAt
 }

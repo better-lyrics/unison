@@ -7,6 +7,7 @@ import { cohortOrigins } from "@/db/key-origins"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForSubmitter } from "@/db/lyrics"
 import { updateReputations } from "@/db/reputation"
+import { type InvalidationSink, notifyInvalidated } from "@/db/serve-cache"
 import {
 	type CliquePair,
 	type CohortKey,
@@ -43,11 +44,10 @@ import {
 	unsettledStrikes,
 	votersOn,
 } from "@/db/vote-strikes"
-import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import { LOCK_NAMESPACE, advisoryXactLockIds, tryAdvisoryXactLock } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
-import { recalculateScore, settleBans } from "@/jobs/score-updater"
+import { recalculateProviderVotesOf, recalculateScore, settleBans } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 import { sha256Hex } from "@/utils/hash"
 import type { CohortStrikeKind } from "@/utils/strike-kinds"
@@ -198,14 +198,18 @@ async function settleStrike(env: Env, strike: UnsettledStrike, now: number): Pro
 
 async function refreshVotedLyrics(env: Env, submitterId: number, keyIds: number[]): Promise<void> {
 	const lyricsIds = await lyricsVotedByKeys(env, keyIds)
-	const invalidated = new Set<string>()
+	const invalidated: InvalidationSink = new Map()
 	try {
 		for (const id of lyricsIds) await recalculateScore(env, id, { waitForLock: true, invalidated })
 	} finally {
-		notifyLyricsInvalidated(env, [...invalidated])
+		notifyInvalidated(env, invalidated)
 	}
 	const scope = new Set([submitterId, ...keyIds, ...(await votersOn(env, lyricsIds))])
 	await updateReputations(env, [...scope])
+	// The struck keys' provider votes are reweighed now too, not at the next drift check.
+	await recalculateProviderVotesOf(env, keyIds).catch((err) =>
+		log.error("provider entry recalculation failed", { keys: keyIds.length, error: String(err) })
+	)
 }
 
 export async function undoVoteStrike(
@@ -421,13 +425,13 @@ async function finishCohortBans(env: Env, liveKinds: CohortStrikeKind[]): Promis
 }
 
 async function settleLeftoverBans(env: Env): Promise<void> {
-	const invalidated = new Set<string>()
+	const invalidated: InvalidationSink = new Map()
 	try {
 		await settleBans(env, undefined, invalidated)
 	} catch (err) {
 		log.error("ban settlement failed", { error: String(err) })
 	} finally {
-		notifyLyricsInvalidated(env, [...invalidated])
+		notifyInvalidated(env, invalidated)
 	}
 }
 

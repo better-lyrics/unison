@@ -92,7 +92,13 @@ describeIntegration("video suggestions (integration)", () => {
 		await pool.query(schema)
 		env = {
 			DB: new D1Compat(pool),
-			CACHE: { get: async () => null, put: async () => {}, delete: async () => {} },
+			CACHE: {
+				get: async () => null,
+				put: async () => {},
+				delete: async () => {},
+				bumpVersion: async () => 1,
+				sAdd: async () => {},
+			},
 		} as unknown as Env
 	})
 
@@ -231,6 +237,8 @@ describeIntegration("video suggestions (integration)", () => {
 					store.set(k, v)
 					puts.push({ ttl: opts?.expirationTtl })
 				},
+				bumpVersion: async () => 1,
+				sAdd: async () => {},
 				delete: async () => {},
 			} as unknown as Env["CACHE"])
 			let calls = 0
@@ -260,6 +268,8 @@ describeIntegration("video suggestions (integration)", () => {
 			const corruptEnv = envWith({
 				get: async () => "{not valid json",
 				put: async () => {},
+				bumpVersion: async () => 1,
+				sAdd: async () => {},
 				delete: async () => {},
 			} as unknown as Env["CACHE"])
 
@@ -284,6 +294,8 @@ describeIntegration("video suggestions (integration)", () => {
 					store.set(k, v)
 					puts.push({ ttl: opts?.expirationTtl })
 				},
+				bumpVersion: async () => 1,
+				sAdd: async () => {},
 				delete: async (k: string) => {
 					store.delete(k)
 				},

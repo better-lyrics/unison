@@ -49,6 +49,20 @@ export function bearerToken(authorization: string | undefined): string | null {
 	return token.length > 0 ? token : null
 }
 
+/**
+ * The key behind an `Authorization: Bearer` session. `invalid` is set when a token was sent but names
+ * no live session (expired, revoked or made up), so a caller that relies on the session can say so.
+ */
+export async function bearerSession(
+	env: Env,
+	authorization: string | undefined
+): Promise<{ keyId: string | null; invalid: boolean }> {
+	const token = bearerToken(authorization)
+	if (!token) return { keyId: null, invalid: false }
+	const keyId = (await getSession(env, token))?.keyId ?? null
+	return { keyId, invalid: keyId === null }
+}
+
 export async function bearerKeyId(
 	env: Env,
 	authorization: string | undefined

@@ -19,7 +19,7 @@ import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForAccount } from "@/db/lyrics"
 import { type AccountSearchRow, getUserById, getUserByKeyId, searchAccounts } from "@/db/users"
 import { Logger } from "@/infra/logger"
-import { recalculateScore } from "@/jobs/score-updater"
+import { recalculateProviderEntry, recalculateScore } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 import { isAuthorizedAdmin } from "@/utils/admin-auth"
 import { ErrorCode, buildError } from "@/utils/errors"
@@ -182,6 +182,11 @@ export const adminRoutes = (env: Env) =>
 					for (const lyricsId of result.affectedLyricsIds) {
 						recalculateScore(env, lyricsId).catch((err) =>
 							log.error("post-migration recalc failed", { lyricsId, error: String(err) })
+						)
+					}
+					for (const entryId of result.affectedProviderEntryIds) {
+						recalculateProviderEntry(env, entryId).catch((err) =>
+							log.error("post-migration provider recalc failed", { entryId, error: String(err) })
 						)
 					}
 
