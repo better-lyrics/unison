@@ -1034,7 +1034,7 @@ CREATE TABLE IF NOT EXISTS supporters (
     started_at INTEGER,
     current_period_end INTEGER,
     event_at INTEGER NOT NULL,
-    user_id INTEGER REFERENCES users(id),
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     updated_at INTEGER NOT NULL DEFAULT (EXTRACT(EPOCH FROM NOW())::INTEGER)
 );
 CREATE INDEX IF NOT EXISTS idx_supporters_user ON supporters(user_id) WHERE user_id IS NOT NULL;
