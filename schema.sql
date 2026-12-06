@@ -1099,7 +1099,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_vote_budget_ledger_lyric
     ON vote_budget_ledger(user_id, lyrics_id, direction) WHERE entry_kind = 'lyric';
 CREATE UNIQUE INDEX IF NOT EXISTS uq_vote_budget_ledger_provider
     ON vote_budget_ledger(user_id, provider_entry_id, direction) WHERE entry_kind = 'provider';
-ALTER TABLE vote_budget_ledger DROP CONSTRAINT IF EXISTS vote_budget_ledger_pkey;
+-- A provider row has no lyrics_id, so the old (user_id, lyrics_id, direction) key cannot hold it; the
+-- ledger gets a surrogate key in its place. This runs once, guarded by the new column: the rewrite is
+-- small because the ledger only keeps a day of counted votes plus held ones.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'vote_budget_ledger' AND column_name = 'id'
+    ) THEN
+        ALTER TABLE vote_budget_ledger DROP CONSTRAINT IF EXISTS vote_budget_ledger_pkey;
+        ALTER TABLE vote_budget_ledger ADD COLUMN id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY;
+    END IF;
+END $$;
 ALTER TABLE vote_budget_ledger ALTER COLUMN lyrics_id DROP NOT NULL;
 DO $$
 BEGIN
