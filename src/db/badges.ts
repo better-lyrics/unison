@@ -1,9 +1,16 @@
 import { config } from "@/config"
-import { defaultFeaturedKeys } from "@/db/badge-summary"
+import { defaultFeaturedKeys, parseFeaturedKeys } from "@/db/badge-summary"
 import { BADGES } from "@/db/badges/definitions"
 import { DERIVATIONS } from "@/db/badges/derivation"
 import { getXp } from "@/db/contribution-events"
 import { getCuratorRank } from "@/db/leaderboard"
+import {
+	SUPPORTER_KEY,
+	SUPPORTER_STANDING_COLUMNS,
+	SUPPORTER_STANDING_JOIN,
+	type SupporterStandingRow,
+	standingFromRow,
+} from "@/db/supporter-standing"
 import type { Env } from "@/types"
 import { isLinkBlacklisted } from "@/utils/blacklist"
 import type { TierName } from "@/utils/tiers"
@@ -18,6 +25,7 @@ export interface UserBadge {
 	key: string
 	earned: boolean
 	earnedAt?: number
+	endedAt?: number
 	tier?: number
 	progress?: { current: number; next: number | null }
 	featured: boolean
@@ -79,6 +87,7 @@ export async function evaluateAndAward(env: Env, userId: number): Promise<Awarde
 
 	const awarded: AwardedBadge[] = []
 	for (const key of applicableKeys(user.key_id)) {
+		if (key === SUPPORTER_KEY) continue
 		const evaluation = await DERIVATIONS[key](env, userId)
 		if (!evaluation.earned) continue
 		const row = await env.DB.prepare(UPSERT_AWARD)
@@ -87,17 +96,6 @@ export async function evaluateAndAward(env: Env, userId: number): Promise<Awarde
 		if (row) awarded.push({ key, tier: evaluation.tier })
 	}
 	return awarded
-}
-
-function parseFeatured(raw: string | null): string[] {
-	if (!raw) return []
-	try {
-		const parsed = JSON.parse(raw)
-		if (!Array.isArray(parsed)) return []
-		return parsed.filter((k): k is string => typeof k === "string")
-	} catch {
-		return []
-	}
 }
 
 async function computeTopExpertise(env: Env, userId: number): Promise<ExpertiseEntry[]> {
@@ -158,9 +156,12 @@ async function computeTopExpertise(env: Env, userId: number): Promise<ExpertiseE
 export async function getUserBadges(env: Env, keyId: string): Promise<UserGamification> {
 	const thresholds = config.gamification.xp.levelThresholds
 
-	const user = await env.DB.prepare("SELECT id, featured_badges FROM users WHERE key_id = ?")
+	const user = await env.DB.prepare(
+		`SELECT u.id, u.featured_badges, ${SUPPORTER_STANDING_COLUMNS}
+		FROM users u ${SUPPORTER_STANDING_JOIN} WHERE u.key_id = ?`
+	)
 		.bind(keyId)
-		.first<{ id: number; featured_badges: string | null }>()
+		.first<{ id: number; featured_badges: string | null } & SupporterStandingRow>()
 
 	if (!user) {
 		const { level, xpForNext, xpFloor } = levelForXp(0, thresholds)
@@ -183,7 +184,10 @@ export async function getUserBadges(env: Env, keyId: string): Promise<UserGamifi
 	const { level, xpForNext, xpFloor } = levelForXp(xp, thresholds)
 
 	const rank = await getCuratorRank(env, keyId)
-	const storedFeatured = parseFeatured(user.featured_badges)
+	const standing = standingFromRow(user)
+	const storedFeatured = parseFeaturedKeys(user.featured_badges).filter(
+		(k) => k !== SUPPORTER_KEY || standing?.active
+	)
 
 	const earnedRows = await env.DB.prepare(
 		"SELECT badge_key, tier, awarded_at FROM badge_awards WHERE user_id = ?"
@@ -199,6 +203,16 @@ export async function getUserBadges(env: Env, keyId: string): Promise<UserGamifi
 
 	const badges: UserBadge[] = []
 	for (const key of applicableKeys(keyId)) {
+		if (key === SUPPORTER_KEY) {
+			badges.push({
+				key,
+				earned: standing?.active ?? false,
+				earnedAt: standing?.since,
+				endedAt: standing && !standing.active ? standing.until : undefined,
+				featured: false,
+			})
+			continue
+		}
 		const evaluation = await DERIVATIONS[key](env, userId)
 		const award = earnedMap.get(key)
 		const earned = award !== undefined || evaluation.earned

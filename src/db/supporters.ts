@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { parseFeaturedKeys } from "@/db/badge-summary"
 import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForAccount } from "@/db/lyrics"
@@ -68,15 +69,9 @@ export async function applyMembership(env: Env, m: MembershipState): Promise<voi
 }
 
 function featuredWithSupporter(raw: string | null): string | null {
-	if (!raw) return null
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(raw)
-	} catch {
-		return null
-	}
-	if (!Array.isArray(parsed) || parsed.length === 0 || parsed.includes(SUPPORTER_KEY)) return null
-	return JSON.stringify([SUPPORTER_KEY, ...parsed].slice(0, config.gamification.featured.maxSlots))
+	const keys = parseFeaturedKeys(raw)
+	if (keys.length === 0 || keys.includes(SUPPORTER_KEY)) return null
+	return JSON.stringify([SUPPORTER_KEY, ...keys].slice(0, config.gamification.featured.maxSlots))
 }
 
 export async function linkSupporter(

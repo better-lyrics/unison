@@ -1,5 +1,12 @@
 import { config } from "@/config"
 import { type BadgeDef, CATALOGUE } from "@/db/badges/definitions"
+import {
+	SUPPORTER_KEY,
+	SUPPORTER_STANDING_COLUMNS,
+	SUPPORTER_STANDING_JOIN,
+	type SupporterStandingRow,
+	standingFromRow,
+} from "@/db/supporter-standing"
 import type { BadgeRef, Env } from "@/types"
 
 const DEF_BY_KEY = new Map<string, BadgeDef>(CATALOGUE.map((def) => [def.key, def]))
@@ -45,7 +52,7 @@ function pickTopBadge(rows: AwardRow[]): BadgeRef | null {
 	return { key: best.def.key, name: best.def.name, tier: best.awardTier ?? undefined }
 }
 
-function parseFeaturedKeys(raw: string | null): string[] {
+export function parseFeaturedKeys(raw: string | null): string[] {
 	if (!raw) return []
 	try {
 		const parsed = JSON.parse(raw)
@@ -104,20 +111,29 @@ export async function getBadgeSummaries(
 		else byUser.set(id, [row])
 	}
 
-	const featuredRows = await env.DB.prepare(
-		`SELECT id, featured_badges FROM users WHERE id IN (${placeholders})`
+	const userRows = await env.DB.prepare(
+		`SELECT u.id, u.featured_badges, ${SUPPORTER_STANDING_COLUMNS}
+		FROM users u ${SUPPORTER_STANDING_JOIN} WHERE u.id IN (${placeholders})`
 	)
 		.bind(...userIds)
-		.all<{ id: number | string; featured_badges: string | null }>()
+		.all<{ id: number | string; featured_badges: string | null } & SupporterStandingRow>()
 	const featuredByUser = new Map<number, string[]>()
-	for (const row of featuredRows.results) {
-		featuredByUser.set(Number(row.id), parseFeaturedKeys(row.featured_badges))
+	const supporting = new Set<number>()
+	for (const row of userRows.results) {
+		const id = Number(row.id)
+		featuredByUser.set(id, parseFeaturedKeys(row.featured_badges))
+		if (standingFromRow(row)?.active) supporting.add(id)
 	}
 
-	for (const [id, rows] of byUser) {
+	for (const id of userIds) {
+		const rows = (byUser.get(id) ?? []).filter((r) => r.badge_key !== SUPPORTER_KEY)
+		if (supporting.has(id)) rows.unshift({ user_id: id, badge_key: SUPPORTER_KEY, tier: null })
+		if (rows.length === 0) continue
 		const tierByKey = new Map<string, number | null>()
 		for (const r of rows) tierByKey.set(r.badge_key, r.tier == null ? null : Number(r.tier))
-		const stored = featuredByUser.get(id) ?? []
+		const stored = (featuredByUser.get(id) ?? []).filter(
+			(k) => k !== SUPPORTER_KEY || supporting.has(id)
+		)
 		const keys =
 			stored.length > 0
 				? stored

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { BADGES, type BadgeCategory, type BadgeKind, CATALOGUE, TIER_BADGES } from "./definitions"
 
 const CATEGORIES: BadgeCategory[] = [
+	"supporter",
 	"tier",
 	"output",
 	"craft",
@@ -165,9 +166,9 @@ describe("catalogue", () => {
 		expect(CATALOGUE).toEqual([...BADGES, ...TIER_BADGES])
 	})
 
-	it("holds twenty-five entries with unique keys", () => {
+	it("holds twenty-six entries with unique keys", () => {
 		const keys = CATALOGUE.map((b) => b.key)
-		expect(keys.length).toBe(25)
-		expect(new Set(keys).size).toBe(25)
+		expect(keys.length).toBe(26)
+		expect(new Set(keys).size).toBe(26)
 	})
 })

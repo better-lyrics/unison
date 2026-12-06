@@ -45,6 +45,7 @@ describeIntegration("badge summaries (integration)", () => {
 		await pool.query("DELETE FROM lyrics")
 		await pool.query("DELETE FROM discord_links")
 		await wipeCouncilTables(pool)
+		await pool.query("DELETE FROM supporters")
 		await pool.query("DELETE FROM users")
 		await pool.query("DELETE FROM public_keys")
 	}
@@ -199,6 +200,27 @@ describeIntegration("badge summaries (integration)", () => {
 		expect(summary?.badgeCount).toBe(1)
 		expect(summary?.topBadge).toEqual({ key: "community", name: "Community", tier: undefined })
 		expect(summary?.featured).toEqual([{ key: "community", name: "Community", tier: undefined }])
+	})
+
+	it("ranks an active supporter first and drops the badge from featured once the period ends", async () => {
+		const userId = await newUser()
+		await award(userId, "verified-contributor", 2)
+		await award(userId, "most-loved", null)
+		await pool.query(
+			`INSERT INTO supporters (bmc_membership_id, level_name, status, started_at, current_period_end, event_at, user_id)
+			VALUES ('m-1', 'Forte', 'active', 1000, $1, 1000, $2)`,
+			[Math.floor(Date.now() / 1000) + 86_400, userId]
+		)
+		await feature(userId, ["supporter", "most-loved"])
+
+		const active = (await getBadgeSummaries(env, [userId])).get(userId)
+		expect(active?.badgeCount).toBe(3)
+		expect(active?.topBadge?.key).toBe("supporter")
+		expect(active?.featured[0]?.key).toBe("supporter")
+
+		await pool.query("UPDATE supporters SET current_period_end = 1")
+		const lapsed = (await getBadgeSummaries(env, [userId])).get(userId)
+		expect(lapsed?.featured.map((b) => b.key)).toEqual(["most-loved"])
 	})
 
 	it("omits users with no awards from the map", async () => {
