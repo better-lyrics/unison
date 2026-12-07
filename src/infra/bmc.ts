@@ -3,21 +3,27 @@ import { Logger } from "@/infra/logger"
 import { toEpoch } from "@/utils/bmc-webhook"
 import { type Static, getSchemaValidator, t } from "elysia"
 
-const subscriptionSchema = t.Object({
-	subscription_id: t.Union([t.Number(), t.String({ pattern: "^[0-9]+$" })]),
-	subscription_is_cancelled: t.Optional(t.Unknown()),
-	subscription_current_period_end: t.Optional(t.Unknown()),
-	subscription_created_on: t.Optional(t.Unknown()),
-	subscription_updated_on: t.Optional(t.Unknown()),
-	membership_level_id: t.Optional(t.Unknown()),
-	is_paused: t.Optional(t.Unknown()),
-	payer_name: t.Optional(t.Unknown()),
-})
+const subscriptionSchema = t.Object(
+	{
+		subscription_id: t.Union([t.Number(), t.String({ pattern: "^[0-9]+$" })]),
+		subscription_is_cancelled: t.Optional(t.Unknown()),
+		subscription_current_period_end: t.Optional(t.Unknown()),
+		subscription_created_on: t.Optional(t.Unknown()),
+		subscription_updated_on: t.Optional(t.Unknown()),
+		membership_level_id: t.Optional(t.Unknown()),
+		is_paused: t.Optional(t.Unknown()),
+		payer_name: t.Optional(t.Unknown()),
+	},
+	{ additionalProperties: true }
+)
 
-const pageSchema = t.Object({
-	data: t.Array(t.Unknown()),
-	next_page_url: t.Optional(t.Union([t.String(), t.Null()])),
-})
+const pageSchema = t.Object(
+	{
+		data: t.Array(t.Unknown()),
+		next_page_url: t.Optional(t.Union([t.String(), t.Null()])),
+	},
+	{ additionalProperties: true }
+)
 
 const subscriptionValidator = getSchemaValidator(subscriptionSchema, { normalize: false })
 const pageValidator = getSchemaValidator(pageSchema, { normalize: false })
