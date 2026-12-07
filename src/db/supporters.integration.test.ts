@@ -5,7 +5,8 @@ import type { Env } from "@/types"
 import pg from "pg"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { type MembershipState, getSupporterStanding } from "./supporter-standing"
-import { applyMembership, linkSupporter } from "./supporters"
+import { config } from "@/config"
+import { applyMembership, linkSupporter, listCreditedSupporters } from "./supporters"
 
 const { Pool } = pg
 
@@ -35,6 +36,7 @@ describeIntegration("supporters (integration)", () => {
 	})
 
 	async function wipe() {
+		env = { DB: env.DB, CACHE: makeMemoryCache() } as unknown as Env
 		await pool.query("DELETE FROM supporters")
 		await pool.query("DELETE FROM boosts")
 		await pool.query("DELETE FROM badge_awards")
@@ -158,5 +160,47 @@ describeIntegration("supporters (integration)", () => {
 			).featured_badges
 		)
 		expect(featured).toEqual(["supporter", "prolific", "polyglot", "trailblazer", "sharp-ear"])
+	})
+
+	it("credits only active, linked, unbanned supporters, longest-supporting first", async () => {
+		const now = Math.floor(Date.now() / 1000)
+		const newer = await newUser()
+		const older = await newUser()
+		const banned = await newUser()
+		const lapsed = await newUser()
+		const paused = await newUser()
+		const piano = await newUser()
+		await pool.query("UPDATE users SET nickname = 'Ren' WHERE id = $1", [
+			older,
+		])
+		await pool.query("UPDATE users SET banned_at = $1 WHERE id = $2", [now, banned])
+		await membership({ userId: newer, level: "Fortissimo", status: "active", end: now + 86_400 })
+		await membership({
+			userId: older,
+			level: "Forte",
+			status: "active",
+			end: now + 86_400,
+			start: now - 60 * 86_400,
+		})
+		await membership({ userId: banned, level: "Forte", status: "active", end: now + 86_400 })
+		await membership({ userId: lapsed, level: "Forte", status: "active", end: now - 60 })
+		await membership({ userId: paused, level: "Forte", status: "paused", end: now + 86_400 })
+		await membership({ userId: piano, level: "Piano", status: "active", end: now + 86_400 })
+		await applyMembership(env, state({ membershipId: "unlinked" }))
+
+		const credits = await listCreditedSupporters(env)
+		const newerKey = await keyOf(newer)
+		expect(credits.map((c) => c.keyId)).toEqual([await keyOf(older), newerKey])
+		expect(credits[0]).toMatchObject({ name: "Ren", handle: "ren" })
+		expect(credits[0].url).toBe(`${config.og.siteOrigin}/u/ren`)
+		expect(credits[1].url).toBe(`${config.og.siteOrigin}/curator/${newerKey}`)
+	})
+
+	it("drops the cached credits when a membership is linked", async () => {
+		expect(await listCreditedSupporters(env)).toEqual([])
+		const userId = await newUser()
+		await applyMembership(env, state({}))
+		await linkSupporter(env, "m-1", await keyOf(userId))
+		expect((await listCreditedSupporters(env)).map((c) => c.keyId)).toEqual([await keyOf(userId)])
 	})
 })

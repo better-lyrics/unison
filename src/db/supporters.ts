@@ -3,12 +3,17 @@ import { parseStoredFeatured } from "@/db/badge-summary"
 import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForAccount } from "@/db/lyrics"
-import { NOW_EPOCH, SUPPORTER_LEVEL_PREDICATE } from "@/db/predicates"
+import {
+	NOW_EPOCH,
+	SUPPORTER_ACTIVE_PREDICATE,
+	SUPPORTER_LEVEL_PREDICATE,
+} from "@/db/predicates"
 import {
 	type MembershipState,
 	SUPPORTER_KEY,
 	SUPPORTER_STANDING_JOIN,
 } from "@/db/supporter-standing"
+import { displayNameFor } from "@/db/users"
 import type { Env } from "@/types"
 
 export interface SupporterRow {
@@ -58,8 +63,49 @@ export async function upsertMembership(env: Env, m: MembershipState): Promise<nu
 	return row?.user_id ?? null
 }
 
+const CREDITS_KEY = "supporters:credits"
+
+export interface CreditedSupporter {
+	name: string
+	handle: string | null
+	keyId: string
+	url: string
+}
+
+interface CreditRow {
+	key_id: string
+	nickname: string | null
+	nickname_lower: string | null
+	ends_at: number | string
+}
+
+export async function listCreditedSupporters(env: Env): Promise<CreditedSupporter[]> {
+	const cached = await env.CACHE.get(CREDITS_KEY)
+	if (cached) return JSON.parse(cached) as CreditedSupporter[]
+	const rows = await env.DB.prepare(
+		`SELECT u.key_id, u.nickname, u.nickname_lower, MIN(s.current_period_end) AS ends_at
+		 FROM supporters s JOIN users u ON u.id = s.user_id
+		 WHERE ${SUPPORTER_ACTIVE_PREDICATE} AND u.banned_at IS NULL
+		 GROUP BY u.id
+		 ORDER BY MIN(s.started_at) ASC NULLS LAST, u.id`
+	).all<CreditRow>()
+	const credits = rows.results.map((row) => ({
+		name: displayNameFor(row.key_id, row.nickname),
+		handle: row.nickname_lower,
+		keyId: row.key_id,
+		url: `${config.og.siteOrigin}${row.nickname_lower ? `/u/${row.nickname_lower}` : `/curator/${row.key_id}`}`,
+	}))
+	const { creditsCacheSeconds } = config.supporters
+	const firstEnd = Math.min(...rows.results.map((row) => Number(row.ends_at)))
+	const untilLapse = firstEnd - Math.floor(Date.now() / 1000)
+	const ttl = Math.max(60, Math.min(creditsCacheSeconds, untilLapse))
+	await env.CACHE.put(CREDITS_KEY, JSON.stringify(credits), { expirationTtl: ttl })
+	return credits
+}
+
 export async function evictSupporterCaches(env: Env, userIds: number[]): Promise<void> {
 	if (userIds.length === 0) return
+	await env.CACHE.delete(CREDITS_KEY)
 	const rows = await env.DB.prepare("SELECT key_id FROM users WHERE id = ANY(?)")
 		.bind(userIds)
 		.all<{ key_id: string }>()

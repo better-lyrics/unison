@@ -88,9 +88,12 @@ export async function resolveIdentity(env: Env, keyId: string): Promise<UserIden
 
 type IdentityRow = AvatarRow & { nickname: string | null; nickname_lower: string | null }
 
+export const displayNameFor = (keyId: string, nickname: string | null | undefined): string =>
+	nickname ?? generatePetName(keyId)
+
 function identityFromRow(keyId: string, row: IdentityRow | null): UserIdentity {
 	return {
-		displayName: row?.nickname ?? generatePetName(keyId),
+		displayName: displayNameFor(keyId, row?.nickname),
 		handle: row?.nickname_lower ?? null,
 		avatarUrl: row ? avatarUrlForRow(row) : null,
 	}
