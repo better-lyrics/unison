@@ -355,6 +355,8 @@ const defaults = {
 		syncSchedule: "23 4 * * *",
 		syncMaxPages: 50,
 		requestTimeoutMs: 10_000,
+		creditsCacheSeconds: 300,
+		creditsMaxAgeSeconds: 300,
 	},
 	gamification: {
 		xp: {

@@ -60,6 +60,7 @@ import { ogRoutes } from "@/routes/og"
 import { requestRoutes } from "@/routes/requests"
 import { reviewQueueBotRoutes, reviewQueueRoutes } from "@/routes/review-queue"
 import { revisionBotRoutes, revisionRoutes } from "@/routes/revisions"
+import { supporterRoutes } from "@/routes/supporters"
 import { translateRoutes } from "@/routes/translate"
 import { userRoutes } from "@/routes/users"
 import { videoLinkRoutes } from "@/routes/video-links"
@@ -396,6 +397,7 @@ const app = new Elysia({ adapter: node() })
 	.use(migrationRoutes(env))
 	.use(adminRoutes(env))
 	.use(webhookRoutes(env))
+	.use(supporterRoutes(env))
 	.use(ogRoutes(env))
 	.get("/*", async ({ request }) => {
 		const { pathname } = new URL(request.url)
