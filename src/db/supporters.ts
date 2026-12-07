@@ -3,11 +3,7 @@ import { parseStoredFeatured } from "@/db/badge-summary"
 import { evictFeedCaches } from "@/db/feed"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { invalidateCacheForAccount } from "@/db/lyrics"
-import {
-	NOW_EPOCH,
-	SUPPORTER_ACTIVE_PREDICATE,
-	SUPPORTER_LEVEL_PREDICATE,
-} from "@/db/predicates"
+import { NOW_EPOCH, SUPPORTER_ACTIVE_PREDICATE, SUPPORTER_LEVEL_PREDICATE } from "@/db/predicates"
 import {
 	type MembershipState,
 	SUPPORTER_KEY,

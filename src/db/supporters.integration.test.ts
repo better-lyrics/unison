@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs"
+import { config } from "@/config"
 import { D1Compat } from "@/infra/database"
 import { makeMemoryCache, wipeCouncilTables } from "@/test/integration-harness"
 import type { Env } from "@/types"
 import pg from "pg"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { type MembershipState, getSupporterStanding } from "./supporter-standing"
-import { config } from "@/config"
 import { applyMembership, linkSupporter, listCreditedSupporters } from "./supporters"
 
 const { Pool } = pg
@@ -170,9 +170,7 @@ describeIntegration("supporters (integration)", () => {
 		const lapsed = await newUser()
 		const paused = await newUser()
 		const piano = await newUser()
-		await pool.query("UPDATE users SET nickname = 'Ren' WHERE id = $1", [
-			older,
-		])
+		await pool.query("UPDATE users SET nickname = 'Ren' WHERE id = $1", [older])
 		await pool.query("UPDATE users SET banned_at = $1 WHERE id = $2", [now, banned])
 		await membership({ userId: newer, level: "Fortissimo", status: "active", end: now + 86_400 })
 		await membership({
