@@ -64,6 +64,7 @@ import { translateRoutes } from "@/routes/translate"
 import { userRoutes } from "@/routes/users"
 import { videoLinkRoutes } from "@/routes/video-links"
 import { voteBotRoutes, voteRoutes } from "@/routes/votes"
+import { supporterRoutes } from "@/routes/supporters"
 import { webhookRoutes } from "@/routes/webhooks"
 import { backfillArtworkFallbacks, evictArtworkFallbacks } from "@/services/artwork-fallback"
 import { sharePage } from "@/share-meta"
@@ -396,6 +397,7 @@ const app = new Elysia({ adapter: node() })
 	.use(migrationRoutes(env))
 	.use(adminRoutes(env))
 	.use(webhookRoutes(env))
+	.use(supporterRoutes(env))
 	.use(ogRoutes(env))
 	.get("/*", async ({ request }) => {
 		const { pathname } = new URL(request.url)
