@@ -14,10 +14,17 @@ interface BadgeWallProps {
   catalogue: BadgeCatalogue
 }
 
-function stateText(userBadge: UserBadge | undefined): string {
+function ctaText(def: BadgeDef, userBadge: UserBadge | undefined): string | null {
+  if (!def.cta) return null
+  return userBadge?.endedAt != null ? def.cta.past : def.cta.locked
+}
+
+function stateText(def: BadgeDef, userBadge: UserBadge | undefined): string {
   if (userBadge?.earned) {
     return userBadge.tier !== undefined ? `Earned, tier ${userBadge.tier}` : "Earned"
   }
+  const cta = ctaText(def, userBadge)
+  if (cta) return cta
   const progress = userBadge?.progress
   if (progress?.next != null) return `Locked · ${progress.current} of ${progress.next}`
   return "Locked"
@@ -76,7 +83,8 @@ function BadgeMeta({
     parts.push({ key: "rare", node: <span className="font-semibold text-unison-warn">Rare</span> })
   }
   if (parts.length === 0) {
-    parts.push({ key: "state", node: <span className={ink}>{earned ? "Earned" : "Locked"}</span> })
+    const label = earned ? "Earned" : (ctaText(def, userBadge) ?? "Locked")
+    parts.push({ key: "state", node: <span className={ink}>{label}</span> })
   }
 
   return (
@@ -116,7 +124,7 @@ function BadgeTile({
       <div
         className={cn("mt-0.5 text-[11px] font-semibold", earned ? "text-unison-medal-gold" : "text-unison-text-muted")}
       >
-        {stateText(userBadge)}
+        {stateText(def, userBadge)}
       </div>
       <div className="mt-1.5 text-xs leading-[1.4] text-unison-text-secondary">{def.description}</div>
     </>

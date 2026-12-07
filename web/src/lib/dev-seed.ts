@@ -585,7 +585,7 @@ const SEED_CATALOGUE: BadgeCatalogue = {
     inlineGlyphs: 1,
     featuredMax: 5,
     rarityThreshold: 0.1,
-    categoryOrder: ["tier", "output", "craft", "coverage", "curation", "acclaim", "consistency", "special"],
+    categoryOrder: ["supporter", "tier", "output", "craft", "coverage", "curation", "acclaim", "consistency", "special"],
   },
 }
 

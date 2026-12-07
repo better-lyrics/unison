@@ -1,4 +1,7 @@
+import { config } from "@/config"
+
 export type BadgeCategory =
+	| "supporter"
 	| "tier"
 	| "output"
 	| "craft"
@@ -23,6 +26,14 @@ export interface BadgeTier {
 	image?: BadgeImage
 }
 
+export interface BadgeCta {
+	url: string
+	locked: string
+	past: string
+	join: string
+	again: string
+}
+
 export interface BadgeDef {
 	key: string
 	name: string
@@ -33,6 +44,7 @@ export interface BadgeDef {
 	secret?: boolean
 	rarity?: number
 	image: BadgeImage
+	cta?: BadgeCta
 }
 
 const ART_VERSION = 2
@@ -58,6 +70,22 @@ function tiers(key: string, thresholds: number[]): BadgeTier[] {
 }
 
 export const BADGES: BadgeDef[] = [
+	{
+		key: "supporter",
+		name: "Supporter",
+		description:
+			"Supports Unison on Buy Me a Coffee at Forte or above. Shown while the membership is active.",
+		category: "supporter",
+		kind: "special",
+		image: image("supporter"),
+		cta: {
+			url: config.supporters.url,
+			locked: "Become one",
+			past: "Past supporter",
+			join: "Buy me a coffee",
+			again: "Support Unison too",
+		},
+	},
 	{
 		key: "most-loved",
 		name: "Most Loved",

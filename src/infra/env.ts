@@ -125,6 +125,8 @@ export function createEnv(): Env {
 		CDN: createStorage(readR2Config()),
 		BUTLER_BOT_SECRET: process.env.BUTLER_BOT_SECRET || null,
 		ADMIN_SECRET: process.env.ADMIN_SECRET || null,
+		BMC_WEBHOOK_SECRET: process.env.BMC_WEBHOOK_SECRET || null,
+		BMC_API_TOKEN: process.env.BMC_API_TOKEN || null,
 		DISCORD_OAUTH: readDiscordOAuthConfig(),
 		EXAM_DEV_ENABLED: readFlag("EXAM_DEV_ENABLED"),
 		EXAM_BASE_URL: process.env.EXAM_BASE_URL || "",

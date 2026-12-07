@@ -36,6 +36,7 @@ export interface MigrationSnapshot {
 	notifications?: unknown[]
 	badge_awards?: unknown[]
 	committee_members?: unknown[]
+	supporters?: unknown[]
 	boosts?: unknown[]
 	rejections?: unknown[]
 	council_events?: unknown[]
@@ -436,6 +437,11 @@ export async function runMigration(
 				"SELECT * FROM committee_members WHERE user_id = ANY(?)",
 				[ids]
 			)
+			snapshot.supporters = await all(
+				tx,
+				"SELECT id, user_id FROM supporters WHERE user_id = ANY(?)",
+				[ids]
+			)
 			snapshot.boosts = await all(
 				tx,
 				"SELECT id, booster_id FROM boosts WHERE booster_id = ANY(?)",
@@ -502,6 +508,10 @@ export async function runMigration(
 				.run()
 			await tx
 				.prepare("UPDATE committee_members SET user_id = ? WHERE user_id = ?")
+				.bind(oldId, newId)
+				.run()
+			await tx
+				.prepare("UPDATE supporters SET user_id = ? WHERE user_id = ?")
 				.bind(oldId, newId)
 				.run()
 			await tx
@@ -924,6 +934,10 @@ interface SnapNotification {
 	data: unknown
 	created_at: number
 	discord_sent_at: number | null
+}
+interface SnapSupporter {
+	id: number
+	user_id: number
 }
 interface SnapCommitteeMember {
 	user_id: number
@@ -1364,6 +1378,16 @@ export async function restoreFromSnapshot(
 						"INSERT INTO badge_awards (id, user_id, badge_key, tier, awarded_at, context) VALUES (?, ?, ?, ?, ?, ?)"
 					)
 					.bind(b.id, b.user_id, b.badge_key, b.tier, b.awarded_at, b.context)
+					.run()
+			}
+		}
+
+		const snapSupporters = snap.supporters as SnapSupporter[] | undefined
+		if (snapSupporters) {
+			for (const r of snapSupporters) {
+				await tx
+					.prepare("UPDATE supporters SET user_id = ? WHERE id = ?")
+					.bind(r.user_id, r.id)
 					.run()
 			}
 		}

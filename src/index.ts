@@ -32,6 +32,7 @@ import { pruneNotifications, queueOwnerReminders } from "@/jobs/notifications"
 import { RELEASE_CRON, releaseFreshUploads } from "@/jobs/release-fresh-uploads"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { prepareStanding, settleBans, updateScores } from "@/jobs/score-updater"
+import { runSupporterSync } from "@/jobs/supporter-sync"
 import { auditThresholds } from "@/jobs/threshold-audit"
 import {
 	backfillRivalStrikes,
@@ -63,6 +64,7 @@ import { translateRoutes } from "@/routes/translate"
 import { userRoutes } from "@/routes/users"
 import { videoLinkRoutes } from "@/routes/video-links"
 import { voteBotRoutes, voteRoutes } from "@/routes/votes"
+import { webhookRoutes } from "@/routes/webhooks"
 import { backfillArtworkFallbacks, evictArtworkFallbacks } from "@/services/artwork-fallback"
 import { sharePage } from "@/share-meta"
 import { htmlDocument, loadSpa, serveSpa } from "@/spa"
@@ -300,6 +302,20 @@ const app = new Elysia({ adapter: node() })
 			},
 		})
 	)
+	.use(
+		cron({
+			name: "supporter-sync",
+			pattern: config.supporters.syncSchedule,
+			timezone: "UTC",
+			async run() {
+				try {
+					await runSupporterSync(env)
+				} catch (err) {
+					cronLog.error("supporter sync failed", { error: (err as Error).message })
+				}
+			},
+		})
+	)
 	.onRequest(({ request, store }) => {
 		const s = store as Record<string, unknown>
 		s.__startTime = performance.now()
@@ -379,6 +395,7 @@ const app = new Elysia({ adapter: node() })
 	.use(linkRoutes(env))
 	.use(migrationRoutes(env))
 	.use(adminRoutes(env))
+	.use(webhookRoutes(env))
 	.use(ogRoutes(env))
 	.get("/*", async ({ request }) => {
 		const { pathname } = new URL(request.url)

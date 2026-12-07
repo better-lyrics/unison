@@ -1,6 +1,7 @@
 import { config } from "@/config"
 import { getFulfillmentStatsBySubmitter } from "@/db/fulfillments"
 import { COUNTED_VOTER_PREDICATE, VOTE_COUNTS_NOW, countedFrom } from "@/db/predicates"
+import { getSupporterStanding } from "@/db/supporter-standing"
 import type { Env } from "@/types"
 import { isLinkBlacklisted } from "@/utils/blacklist"
 import { BADGES } from "./definitions"
@@ -50,6 +51,10 @@ async function scalar(env: Env, sql: string, ...params: unknown[]): Promise<numb
 }
 
 export const DERIVATIONS: Record<string, Evaluator> = {
+	supporter: async (env, userId) => ({
+		earned: (await getSupporterStanding(env, userId))?.active ?? false,
+	}),
+
 	"verified-contributor": async (env, userId) => {
 		const count = await scalar(
 			env,

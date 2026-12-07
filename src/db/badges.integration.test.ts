@@ -59,8 +59,17 @@ describeIntegration("badges award and read model (integration)", () => {
 		await pool.query("DELETE FROM lyrics")
 		await pool.query("DELETE FROM discord_links")
 		await wipeCouncilTables(pool)
+		await pool.query("DELETE FROM supporters")
 		await pool.query("DELETE FROM users")
 		await pool.query("DELETE FROM public_keys")
+	}
+
+	async function seedSupporter(userId: number, periodEnd: number): Promise<void> {
+		await pool.query(
+			`INSERT INTO supporters (bmc_membership_id, level_name, status, started_at, current_period_end, event_at, user_id)
+			VALUES ($1, 'Forte', 'active', 1000, $2, 1000, $3)`,
+			[`m-${userId}`, periodEnd, userId]
+		)
 	}
 
 	async function seedUser(keyId?: string): Promise<number> {
@@ -190,9 +199,39 @@ describeIntegration("badges award and read model (integration)", () => {
 			const rows = await awardsFor(communityId)
 			expect(rows.map((r) => r.badge_key)).toEqual(["community"])
 		})
+
+		it("never stores an award for an active supporter", async () => {
+			const userId = await seedUser()
+			await seedSupporter(userId, nowEpoch() + 86_400)
+
+			await evaluateAndAward(env, userId)
+
+			expect((await awardsFor(userId)).map((r) => r.badge_key)).not.toContain("supporter")
+		})
 	})
 
 	describe("getUserBadges", () => {
+		it("shows a lapsed supporter as unearned with its dates and keeps it out of featured", async () => {
+			const keyId = "b".repeat(64)
+			const userId = await seedUser(keyId)
+			await seedSupporter(userId, 2000)
+			await pool.query("UPDATE users SET featured_badges = $1 WHERE id = $2", [
+				JSON.stringify(["supporter"]),
+				userId,
+			])
+
+			const profile = await getUserBadges(env, keyId)
+
+			expect(profile.badges.find((b) => b.key === "supporter")).toEqual({
+				key: "supporter",
+				earned: false,
+				earnedAt: 1000,
+				endedAt: 2000,
+				featured: false,
+			})
+			expect(profile.featured).not.toContain("supporter")
+		})
+
 		it("returns a zero-state for an unknown key", async () => {
 			const g = await getUserBadges(env, "does-not-exist")
 			const { level, xpForNext, xpFloor } = levelForXp(0, thresholds)
@@ -311,13 +350,28 @@ describeIntegration("badges award and read model (integration)", () => {
 			const keyId = "c".repeat(64)
 			const userId = await seedUser(keyId)
 			for (let i = 0; i < 3; i++)
-				await insertLyric({ submitterId: userId, confidence: "medium", artist: "Radiohead", language: "en" })
+				await insertLyric({
+					submitterId: userId,
+					confidence: "medium",
+					artist: "Radiohead",
+					language: "en",
+				})
 			for (let i = 0; i < 2; i++)
-				await insertLyric({ submitterId: userId, confidence: "medium", artist: "Bjork", language: "is" })
+				await insertLyric({
+					submitterId: userId,
+					confidence: "medium",
+					artist: "Bjork",
+					language: "is",
+				})
 
 			const rival = await seedUser()
 			for (let i = 0; i < 5; i++)
-				await insertLyric({ submitterId: rival, confidence: "medium", artist: "Radiohead", language: "en" })
+				await insertLyric({
+					submitterId: rival,
+					confidence: "medium",
+					artist: "Radiohead",
+					language: "en",
+				})
 
 			const g = await getUserBadges(env, keyId)
 
@@ -335,9 +389,9 @@ describeIntegration("badges award and read model (integration)", () => {
 				ids.push(await insertLyric({ submitterId: userId, confidence: "medium" }))
 
 			await evaluateAndAward(env, userId)
-			expect((await awardsFor(userId)).find((a) => a.badge_key === "verified-contributor")?.tier).toBe(
-				2
-			)
+			expect(
+				(await awardsFor(userId)).find((a) => a.badge_key === "verified-contributor")?.tier
+			).toBe(2)
 
 			await pool.query(
 				`UPDATE lyrics SET deleted_at = $1, deleted_by_user_id = $2, deleted_by_role = 'submitter'
@@ -379,7 +433,10 @@ describeIntegration("badges award and read model (integration)", () => {
 
 		it("rejects a list over the featured cap", async () => {
 			const userId = await seedUser()
-			const overCap = Array.from({ length: config.gamification.featured.maxSlots + 1 }, (_, i) => `k${i}`)
+			const overCap = Array.from(
+				{ length: config.gamification.featured.maxSlots + 1 },
+				(_, i) => `k${i}`
+			)
 
 			expect(await setFeatured(env, userId, overCap)).toEqual({
 				ok: false,
@@ -402,9 +459,7 @@ describeIntegration("badges award and read model (integration)", () => {
 			for (const key of keys) {
 				expect(result.gamification.badges.find((b) => b.key === key)?.featured).toBe(true)
 			}
-			expect(
-				result.gamification.badges.find((b) => b.key === "sharp-ear")?.featured
-			).toBe(false)
+			expect(result.gamification.badges.find((b) => b.key === "sharp-ear")?.featured).toBe(false)
 
 			const stored = await one<{ featured_badges: string }>(
 				"SELECT featured_badges FROM users WHERE id = $1",

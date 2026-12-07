@@ -316,3 +316,11 @@ export const CLAIMABLE_HOLD = `u.banned_at IS NULL
 	AND NOT EXISTS (SELECT 1 FROM vote_strike_holds r WHERE r.user_id = u.id AND r.released
 		AND ${sameFamilySql("r.strike_id", "h.strike_id")})
 	AND NOT ${exemptFromAutoAction("u")}`
+
+const SUPPORTER_LEVELS = config.supporters.levels
+	.map((l) => `'${l.replaceAll("'", "''")}'`)
+	.join(", ")
+
+export const SUPPORTER_LEVEL_PREDICATE = `s.level_name IN (${SUPPORTER_LEVELS})`
+
+export const SUPPORTER_ACTIVE_PREDICATE = `(${SUPPORTER_LEVEL_PREDICATE} AND s.status <> 'paused' AND s.current_period_end > ${NOW_EPOCH})`

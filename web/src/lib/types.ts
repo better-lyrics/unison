@@ -262,6 +262,14 @@ export interface BadgeTier {
   image?: BadgeImage
 }
 
+export interface BadgeCta {
+  url: string
+  locked: string
+  past: string
+  join: string
+  again: string
+}
+
 export interface BadgeDef {
   key: string
   name: string
@@ -272,6 +280,7 @@ export interface BadgeDef {
   secret?: boolean
   rarity?: number
   image: BadgeImage
+  cta?: BadgeCta
 }
 
 export interface BadgeDisplay {
@@ -295,6 +304,7 @@ export interface UserBadge {
   key: string
   earned: boolean
   earnedAt?: number
+  endedAt?: number
   tier?: number
   progress?: BadgeProgress
   featured: boolean
