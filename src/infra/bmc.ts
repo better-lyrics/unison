@@ -5,7 +5,10 @@ import { type Static, getSchemaValidator, t } from "elysia"
 
 const subscriptionSchema = t.Object(
 	{
-		subscription_id: t.Union([t.Number(), t.String({ pattern: "^[0-9]+$", maxLength: 255 })]),
+		subscription_id: t.Union([
+			t.Number({ minimum: 1, multipleOf: 1 }),
+			t.String({ pattern: "^[0-9]+$", maxLength: 255 }),
+		]),
 		subscription_is_cancelled: t.Optional(t.Unknown()),
 		subscription_current_period_end: t.Optional(t.Unknown()),
 		subscription_created_on: t.Optional(t.Unknown()),
@@ -45,6 +48,7 @@ export interface BmcSubscription {
 	startedAt: number | null
 	updatedAt: number | null
 	currentPeriodEnd: number | null
+	fetchedAt: number
 }
 
 const MAX_NAME_LENGTH = 255
@@ -70,6 +74,7 @@ export async function* activeSubscriptions(
 			signal: AbortSignal.timeout(requestTimeoutMs),
 		})
 		if (!res.ok) throw new Error(`bmc subscriptions page ${page} answered ${res.status}`)
+		const fetchedAt = Math.floor(Date.now() / 1000)
 		const body: unknown = await res.json()
 		if (!isPage(body)) throw new Error(`bmc subscriptions page ${page} has an unknown shape`)
 		for (const item of body.data) {
@@ -86,6 +91,7 @@ export async function* activeSubscriptions(
 				startedAt: toEpoch(item.subscription_created_on),
 				updatedAt: toEpoch(item.subscription_updated_on),
 				currentPeriodEnd: toEpoch(item.subscription_current_period_end),
+				fetchedAt,
 			}
 		}
 		if (body.data.length === 0 || !body.next_page_url) return

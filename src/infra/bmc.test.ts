@@ -41,6 +41,7 @@ describe("activeSubscriptions", () => {
 		expect(counters.invalid).toBe(0)
 		expect(seen).toEqual([
 			{
+				fetchedAt: expect.any(Number),
 				membershipId: "1147015",
 				status: "active",
 				paused: false,

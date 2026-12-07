@@ -218,6 +218,7 @@ describeIntegration("supporters (integration)", () => {
 			startedAt: 1_700_000_000,
 			updatedAt: 1_700_000_100,
 			currentPeriodEnd: now + 86_400,
+			fetchedAt: now,
 		}
 		expect(await refreshMembership(env, subscription)).toEqual({ outcome: "created", userId: null })
 		expect(
@@ -227,7 +228,7 @@ describeIntegration("supporters (integration)", () => {
 			status: "active",
 			user_id: null,
 			started_at: 1_700_000_000,
-			event_at: 1_700_000_100,
+			event_at: 0,
 		})
 
 		const piano = { ...subscription, membershipId: "1147016", levelId: "347721" }
@@ -239,6 +240,7 @@ describeIntegration("supporters (integration)", () => {
 		const userId = await newUser()
 		await applyMembership(env, state({}))
 		await linkSupporter(env, "m-1", await keyOf(userId))
+		const now = Math.floor(Date.now() / 1000)
 		const subscription = {
 			membershipId: "m-1",
 			status: "active" as const,
@@ -247,17 +249,22 @@ describeIntegration("supporters (integration)", () => {
 			name: null,
 			startedAt: null,
 			updatedAt: null,
-			currentPeriodEnd: Math.floor(Date.now() / 1000) + 86_400,
+			currentPeriodEnd: now + 86_400,
+			fetchedAt: now,
 		}
 		expect(await refreshMembership(env, subscription)).toEqual({ outcome: "changed", userId })
 		expect((await getSupporterStanding(env, userId))?.active).toBe(false)
 		await refreshMembership(env, { ...subscription, paused: false })
 		expect((await getSupporterStanding(env, userId))?.active).toBe(true)
+		await refreshMembership(env, { ...subscription, paused: false, levelId: "999999" })
+		expect((await getSupporterStanding(env, userId))?.active).toBe(true)
 		await refreshMembership(env, { ...subscription, paused: false, levelId: "347721" })
 		expect(await getSupporterStanding(env, userId)).toBeNull()
 	})
 
-	it("regression: a row the sync creates without dates never outranks a webhook", async () => {
+	it("keeps a webhook state that arrived after the API page was fetched", async () => {
+		const now = Math.floor(Date.now() / 1000)
+		await applyMembership(env, state({ status: "paused", eventAt: now }))
 		await refreshMembership(env, {
 			membershipId: "m-1",
 			status: "active",
@@ -266,7 +273,26 @@ describeIntegration("supporters (integration)", () => {
 			name: null,
 			startedAt: null,
 			updatedAt: null,
+			currentPeriodEnd: now + 40 * 86_400,
+			fetchedAt: now - 5,
+		})
+		const row = await one<{ status: string; current_period_end: number }>(
+			"SELECT status, current_period_end FROM supporters"
+		)
+		expect(row).toEqual({ status: "paused", current_period_end: now + 40 * 86_400 })
+	})
+
+	it("regression: a row the sync creates never outranks a webhook", async () => {
+		await refreshMembership(env, {
+			membershipId: "m-1",
+			status: "active",
+			paused: false,
+			levelId: "347723",
+			name: null,
+			startedAt: 1_700_000_000,
+			updatedAt: 1_800_000_000,
 			currentPeriodEnd: Math.floor(Date.now() / 1000) + 86_400,
+			fetchedAt: Math.floor(Date.now() / 1000),
 		})
 		await applyMembership(env, state({ status: "paused", eventAt: 1_700_000_000 }))
 		expect((await one<{ status: string }>("SELECT status FROM supporters")).status).toBe("paused")

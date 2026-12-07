@@ -219,12 +219,15 @@ export async function usersWhosePeriodEnded(env: Env, sinceEpoch: number): Promi
 const levelNameFor = (levelId: string | null): string | null =>
 	levelId === null ? null : (config.supporters.levels[levelId] ?? null)
 
+const earnsBadge = (levelName: string | null): levelName is string =>
+	levelName !== null && config.supporters.badgeLevels.includes(levelName)
+
 async function createFromSubscription(
 	env: Env,
 	r: BmcSubscription
 ): Promise<{ outcome: RefreshOutcome; userId: number | null }> {
 	const levelName = levelNameFor(r.levelId)
-	if (!levelName) return { outcome: "missing", userId: null }
+	if (!earnsBadge(levelName)) return { outcome: "missing", userId: null }
 	const userId = await upsertMembership(env, {
 		membershipId: r.membershipId,
 		email: null,
@@ -233,7 +236,7 @@ async function createFromSubscription(
 		status: r.paused ? "paused" : r.status,
 		startedAt: r.startedAt,
 		currentPeriodEnd: r.currentPeriodEnd,
-		eventAt: r.updatedAt ?? r.startedAt ?? 0,
+		eventAt: 0,
 	})
 	return { outcome: "created", userId }
 }
@@ -245,7 +248,7 @@ export async function refreshMembership(
 	r: BmcSubscription
 ): Promise<{ outcome: RefreshOutcome; userId: number | null }> {
 	const row = await env.DB.prepare(
-		`SELECT id, status, level_name, current_period_end, user_id
+		`SELECT id, status, level_name, current_period_end, event_at, user_id
 		FROM supporters WHERE bmc_membership_id = ?`
 	)
 		.bind(r.membershipId)
@@ -254,12 +257,14 @@ export async function refreshMembership(
 			status: string
 			level_name: string | null
 			current_period_end: number | string | null
+			event_at: number | string
 			user_id: number | null
 		}>()
 	if (!row) return createFromSubscription(env, r)
 	const userId = row.user_id == null ? null : Number(row.user_id)
-	const status = r.paused ? "paused" : r.status
-	const levelName = r.levelId === null ? row.level_name : levelNameFor(r.levelId)
+	const snapshotIsNewer = Number(row.event_at) <= r.fetchedAt
+	const status = snapshotIsNewer ? (r.paused ? "paused" : r.status) : row.status
+	const levelName = (snapshotIsNewer && levelNameFor(r.levelId)) || row.level_name
 	const storedEnd = toNumber(row.current_period_end)
 	const periodEnd =
 		r.currentPeriodEnd !== null && storedEnd !== null
@@ -268,11 +273,13 @@ export async function refreshMembership(
 	if (row.status === status && row.level_name === levelName && periodEnd === storedEnd)
 		return { outcome: "unchanged", userId }
 	await env.DB.prepare(
-		`UPDATE supporters SET status = ?, level_name = ?,
+		`UPDATE supporters SET
+			status = CASE WHEN event_at <= ? THEN ? ELSE status END,
+			level_name = CASE WHEN event_at <= ? THEN ? ELSE level_name END,
 			current_period_end = GREATEST(current_period_end, ?), updated_at = ${NOW_EPOCH}
 		WHERE id = ?`
 	)
-		.bind(status, levelName, periodEnd, row.id)
+		.bind(r.fetchedAt, status, r.fetchedAt, levelName, periodEnd, row.id)
 		.run()
 	return { outcome: "changed", userId }
 }
