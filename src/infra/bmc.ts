@@ -12,7 +12,6 @@ const subscriptionSchema = t.Object(
 		subscription_is_cancelled: t.Optional(t.Unknown()),
 		subscription_current_period_end: t.Optional(t.Unknown()),
 		subscription_created_on: t.Optional(t.Unknown()),
-		subscription_updated_on: t.Optional(t.Unknown()),
 		membership_level_id: t.Optional(t.Unknown()),
 		is_paused: t.Optional(t.Unknown()),
 		payer_name: t.Optional(t.Unknown()),
@@ -46,7 +45,6 @@ export interface BmcSubscription {
 	levelId: string | null
 	name: string | null
 	startedAt: number | null
-	updatedAt: number | null
 	currentPeriodEnd: number | null
 	fetchedAt: number
 }
@@ -89,7 +87,6 @@ export async function* activeSubscriptions(
 				levelId: idOrNull(item.membership_level_id),
 				name: textOrNull(item.payer_name),
 				startedAt: toEpoch(item.subscription_created_on),
-				updatedAt: toEpoch(item.subscription_updated_on),
 				currentPeriodEnd: toEpoch(item.subscription_current_period_end),
 				fetchedAt,
 			}

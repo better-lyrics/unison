@@ -48,7 +48,6 @@ describe("activeSubscriptions", () => {
 				levelId: "347723",
 				name: "Listener",
 				startedAt: Date.UTC(2026, 10, 26, 20, 37, 42) / 1000,
-				updatedAt: Date.UTC(2026, 10, 26, 20, 37, 42) / 1000,
 				currentPeriodEnd: Date.UTC(2026, 11, 26, 20, 37, 38) / 1000,
 			},
 		])

@@ -32,13 +32,13 @@ export async function upsertMembership(env: Env, m: MembershipState): Promise<nu
 	const row = await env.DB.prepare(
 		`INSERT INTO supporters (bmc_membership_id, supporter_email, supporter_name, level_name, status,
 			started_at, current_period_end, event_at)
-		VALUES (?, ?, ?, ?, ?, COALESCE(?::integer, ?::integer), ?, ?)
+		VALUES (?, ?, ?, ?, ?, COALESCE(?::integer, NULLIF(?::integer, 0)), ?, ?)
 		ON CONFLICT (bmc_membership_id) DO UPDATE SET
 			supporter_email = COALESCE(EXCLUDED.supporter_email, supporters.supporter_email),
 			supporter_name = COALESCE(EXCLUDED.supporter_name, supporters.supporter_name),
 			level_name = COALESCE(EXCLUDED.level_name, supporters.level_name),
 			status = EXCLUDED.status,
-			started_at = COALESCE(supporters.started_at, EXCLUDED.started_at, EXCLUDED.event_at),
+			started_at = COALESCE(supporters.started_at, EXCLUDED.started_at, NULLIF(EXCLUDED.event_at, 0)),
 			current_period_end = COALESCE(EXCLUDED.current_period_end, supporters.current_period_end),
 			event_at = EXCLUDED.event_at,
 			updated_at = ${NOW_EPOCH}

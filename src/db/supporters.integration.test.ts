@@ -216,7 +216,6 @@ describeIntegration("supporters (integration)", () => {
 			levelId: "347723",
 			name: "Listener",
 			startedAt: 1_700_000_000,
-			updatedAt: 1_700_000_100,
 			currentPeriodEnd: now + 86_400,
 			fetchedAt: now,
 		}
@@ -248,7 +247,6 @@ describeIntegration("supporters (integration)", () => {
 			levelId: "347723",
 			name: null,
 			startedAt: null,
-			updatedAt: null,
 			currentPeriodEnd: now + 86_400,
 			fetchedAt: now,
 		}
@@ -272,7 +270,6 @@ describeIntegration("supporters (integration)", () => {
 			levelId: "347723",
 			name: null,
 			startedAt: null,
-			updatedAt: null,
 			currentPeriodEnd: now + 40 * 86_400,
 			fetchedAt: now - 5,
 		})
@@ -290,11 +287,27 @@ describeIntegration("supporters (integration)", () => {
 			levelId: "347723",
 			name: null,
 			startedAt: 1_700_000_000,
-			updatedAt: 1_800_000_000,
 			currentPeriodEnd: Math.floor(Date.now() / 1000) + 86_400,
 			fetchedAt: Math.floor(Date.now() / 1000),
 		})
 		await applyMembership(env, state({ status: "paused", eventAt: 1_700_000_000 }))
 		expect((await one<{ status: string }>("SELECT status FROM supporters")).status).toBe("paused")
+	})
+
+	it("regression: a sync row without a start date takes the webhook's start date", async () => {
+		await refreshMembership(env, {
+			membershipId: "m-1",
+			status: "active",
+			paused: false,
+			levelId: "347723",
+			name: null,
+			startedAt: null,
+			currentPeriodEnd: Math.floor(Date.now() / 1000) + 86_400,
+			fetchedAt: Math.floor(Date.now() / 1000),
+		})
+		await applyMembership(env, state({ startedAt: 1_650_000_000, eventAt: 1_700_000_000 }))
+		expect(
+			(await one<{ started_at: number }>("SELECT started_at FROM supporters")).started_at
+		).toBe(1_650_000_000)
 	})
 })
