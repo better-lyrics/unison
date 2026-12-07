@@ -10,6 +10,7 @@ import {
 	SUPPORTER_STANDING_JOIN,
 } from "@/db/supporter-standing"
 import { displayNameFor } from "@/db/users"
+import type { BmcSubscription } from "@/infra/bmc"
 import type { Env } from "@/types"
 
 export interface SupporterRow {
@@ -215,11 +216,30 @@ export async function usersWhosePeriodEnded(env: Env, sinceEpoch: number): Promi
 	return rows.results.map((r) => Number(r.user_id))
 }
 
-export type RefreshOutcome = "missing" | "paused" | "unchanged" | "changed"
+async function createFromSubscription(
+	env: Env,
+	r: BmcSubscription
+): Promise<{ outcome: RefreshOutcome; userId: number | null }> {
+	const levelName = r.levelId === null ? undefined : config.supporters.levels[r.levelId]
+	if (!levelName) return { outcome: "missing", userId: null }
+	const userId = await upsertMembership(env, {
+		membershipId: r.membershipId,
+		email: null,
+		name: r.name,
+		levelName,
+		status: r.paused ? "paused" : r.status,
+		startedAt: r.startedAt,
+		currentPeriodEnd: r.currentPeriodEnd,
+		eventAt: r.updatedAt ?? r.startedAt ?? Math.floor(Date.now() / 1000),
+	})
+	return { outcome: "created", userId }
+}
+
+export type RefreshOutcome = "created" | "missing" | "paused" | "unchanged" | "changed"
 
 export async function refreshMembership(
 	env: Env,
-	r: { membershipId: string; status: string; currentPeriodEnd: number | null }
+	r: BmcSubscription
 ): Promise<{ outcome: RefreshOutcome; userId: number | null }> {
 	const row = await env.DB.prepare(
 		"SELECT id, status, current_period_end, user_id FROM supporters WHERE bmc_membership_id = ?"
@@ -231,7 +251,7 @@ export async function refreshMembership(
 			current_period_end: number | string | null
 			user_id: number | null
 		}>()
-	if (!row) return { outcome: "missing", userId: null }
+	if (!row) return createFromSubscription(env, r)
 	const userId = row.user_id == null ? null : Number(row.user_id)
 	if (row.status === "paused") return { outcome: "paused", userId }
 	const storedEnd = toNumber(row.current_period_end)

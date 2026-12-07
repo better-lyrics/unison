@@ -7,6 +7,11 @@ const subscriptionSchema = t.Object({
 	subscription_id: t.Union([t.Number(), t.String({ pattern: "^[0-9]+$" })]),
 	subscription_is_cancelled: t.Optional(t.Unknown()),
 	subscription_current_period_end: t.Optional(t.Unknown()),
+	subscription_created_on: t.Optional(t.Unknown()),
+	subscription_updated_on: t.Optional(t.Unknown()),
+	membership_level_id: t.Optional(t.Unknown()),
+	is_paused: t.Optional(t.Unknown()),
+	payer_name: t.Optional(t.Unknown()),
 })
 
 const pageSchema = t.Object({
@@ -23,13 +28,26 @@ const isPage = (v: unknown): v is Static<typeof pageSchema> => pageValidator.Che
 
 const log = new Logger("bmc")
 
-const CANCELLED = new Set<unknown>([true, 1, "1", "true"])
+const FLAG_SET = new Set<unknown>([true, 1, "1", "true"])
 
 export interface BmcSubscription {
 	membershipId: string
 	status: "active" | "canceled"
+	paused: boolean
+	levelId: string | null
+	name: string | null
+	startedAt: number | null
+	updatedAt: number | null
 	currentPeriodEnd: number | null
 }
+
+const MAX_NAME_LENGTH = 255
+
+const textOrNull = (v: unknown): string | null =>
+	typeof v === "string" && !v.includes("\u0000") && v.length <= MAX_NAME_LENGTH ? v : null
+
+const idOrNull = (v: unknown): string | null =>
+	typeof v === "number" || (typeof v === "string" && /^[0-9]+$/.test(v)) ? String(v) : null
 
 export interface SyncCounters {
 	invalid: number
@@ -55,7 +73,12 @@ export async function* activeSubscriptions(
 			}
 			yield {
 				membershipId: String(item.subscription_id),
-				status: CANCELLED.has(item.subscription_is_cancelled) ? "canceled" : "active",
+				status: FLAG_SET.has(item.subscription_is_cancelled) ? "canceled" : "active",
+				paused: FLAG_SET.has(item.is_paused),
+				levelId: idOrNull(item.membership_level_id),
+				name: textOrNull(item.payer_name),
+				startedAt: toEpoch(item.subscription_created_on),
+				updatedAt: toEpoch(item.subscription_updated_on),
 				currentPeriodEnd: toEpoch(item.subscription_current_period_end),
 			}
 		}

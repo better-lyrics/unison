@@ -31,6 +31,7 @@ export async function runSupporterSync(env: Env): Promise<SupporterSyncResult> {
 	const changed = new Set<number>()
 	const counters = { invalid: 0 }
 	const outcomes: Record<RefreshOutcome, number> = {
+		created: 0,
 		missing: 0,
 		paused: 0,
 		unchanged: 0,

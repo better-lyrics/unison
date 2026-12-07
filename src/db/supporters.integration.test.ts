@@ -6,7 +6,12 @@ import type { Env } from "@/types"
 import pg from "pg"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { type MembershipState, getSupporterStanding } from "./supporter-standing"
-import { applyMembership, linkSupporter, listCreditedSupporters } from "./supporters"
+import {
+	applyMembership,
+	linkSupporter,
+	listCreditedSupporters,
+	refreshMembership,
+} from "./supporters"
 
 const { Pool } = pg
 
@@ -200,5 +205,33 @@ describeIntegration("supporters (integration)", () => {
 		await applyMembership(env, state({}))
 		await linkSupporter(env, "m-1", await keyOf(userId))
 		expect((await listCreditedSupporters(env)).map((c) => c.keyId)).toEqual([await keyOf(userId)])
+	})
+
+	it("creates an unlinked row for a qualifying membership the webhook never sent", async () => {
+		const now = Math.floor(Date.now() / 1000)
+		const subscription = {
+			membershipId: "1147015",
+			status: "active" as const,
+			paused: false,
+			levelId: "347723",
+			name: "Listener",
+			startedAt: 1_700_000_000,
+			updatedAt: 1_700_000_100,
+			currentPeriodEnd: now + 86_400,
+		}
+		expect(await refreshMembership(env, subscription)).toEqual({ outcome: "created", userId: null })
+		expect(
+			await one("SELECT level_name, status, user_id, started_at, event_at FROM supporters")
+		).toEqual({
+			level_name: "Forte",
+			status: "active",
+			user_id: null,
+			started_at: 1_700_000_000,
+			event_at: 1_700_000_100,
+		})
+
+		const piano = { ...subscription, membershipId: "1147016", levelId: "347721" }
+		expect((await refreshMembership(env, piano)).outcome).toBe("missing")
+		expect((await one<{ n: string }>("SELECT count(*) AS n FROM supporters")).n).toBe("1")
 	})
 })
