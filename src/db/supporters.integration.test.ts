@@ -6,7 +6,12 @@ import type { Env } from "@/types"
 import pg from "pg"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { type MembershipState, getSupporterStanding } from "./supporter-standing"
-import { applyMembership, linkSupporter, listCreditedSupporters } from "./supporters"
+import {
+	applyMembership,
+	linkSupporter,
+	listCreditedSupporters,
+	refreshMembership,
+} from "./supporters"
 
 const { Pool } = pg
 
@@ -200,5 +205,109 @@ describeIntegration("supporters (integration)", () => {
 		await applyMembership(env, state({}))
 		await linkSupporter(env, "m-1", await keyOf(userId))
 		expect((await listCreditedSupporters(env)).map((c) => c.keyId)).toEqual([await keyOf(userId)])
+	})
+
+	it("creates an unlinked row for a qualifying membership the webhook never sent", async () => {
+		const now = Math.floor(Date.now() / 1000)
+		const subscription = {
+			membershipId: "1147015",
+			status: "active" as const,
+			paused: false,
+			levelId: "347723",
+			name: "Listener",
+			startedAt: 1_700_000_000,
+			currentPeriodEnd: now + 86_400,
+			fetchedAt: now,
+		}
+		expect(await refreshMembership(env, subscription)).toEqual({ outcome: "created", userId: null })
+		expect(
+			await one("SELECT level_name, status, user_id, started_at, event_at FROM supporters")
+		).toEqual({
+			level_name: "Forte",
+			status: "active",
+			user_id: null,
+			started_at: 1_700_000_000,
+			event_at: 0,
+		})
+
+		const piano = { ...subscription, membershipId: "1147016", levelId: "347721" }
+		expect((await refreshMembership(env, piano)).outcome).toBe("missing")
+		expect((await one<{ n: string }>("SELECT count(*) AS n FROM supporters")).n).toBe("1")
+	})
+
+	it("applies the API's pause state and level to an existing row", async () => {
+		const userId = await newUser()
+		await applyMembership(env, state({}))
+		await linkSupporter(env, "m-1", await keyOf(userId))
+		const now = Math.floor(Date.now() / 1000)
+		const subscription = {
+			membershipId: "m-1",
+			status: "active" as const,
+			paused: true,
+			levelId: "347723",
+			name: null,
+			startedAt: null,
+			currentPeriodEnd: now + 86_400,
+			fetchedAt: now,
+		}
+		expect(await refreshMembership(env, subscription)).toEqual({ outcome: "changed", userId })
+		expect((await getSupporterStanding(env, userId))?.active).toBe(false)
+		await refreshMembership(env, { ...subscription, paused: false })
+		expect((await getSupporterStanding(env, userId))?.active).toBe(true)
+		await refreshMembership(env, { ...subscription, paused: false, levelId: "999999" })
+		expect((await getSupporterStanding(env, userId))?.active).toBe(true)
+		await refreshMembership(env, { ...subscription, paused: false, levelId: "347721" })
+		expect(await getSupporterStanding(env, userId)).toBeNull()
+	})
+
+	it("keeps a webhook state that arrived after the API page was fetched", async () => {
+		const now = Math.floor(Date.now() / 1000)
+		await applyMembership(env, state({ status: "paused", eventAt: now }))
+		await refreshMembership(env, {
+			membershipId: "m-1",
+			status: "active",
+			paused: false,
+			levelId: "347723",
+			name: null,
+			startedAt: null,
+			currentPeriodEnd: now + 40 * 86_400,
+			fetchedAt: now - 5,
+		})
+		const row = await one<{ status: string; current_period_end: number }>(
+			"SELECT status, current_period_end FROM supporters"
+		)
+		expect(row).toEqual({ status: "paused", current_period_end: now + 40 * 86_400 })
+	})
+
+	it("regression: a row the sync creates never outranks a webhook", async () => {
+		await refreshMembership(env, {
+			membershipId: "m-1",
+			status: "active",
+			paused: false,
+			levelId: "347723",
+			name: null,
+			startedAt: 1_700_000_000,
+			currentPeriodEnd: Math.floor(Date.now() / 1000) + 86_400,
+			fetchedAt: Math.floor(Date.now() / 1000),
+		})
+		await applyMembership(env, state({ status: "paused", eventAt: 1_700_000_000 }))
+		expect((await one<{ status: string }>("SELECT status FROM supporters")).status).toBe("paused")
+	})
+
+	it("regression: a sync row without a start date takes the webhook's start date", async () => {
+		await refreshMembership(env, {
+			membershipId: "m-1",
+			status: "active",
+			paused: false,
+			levelId: "347723",
+			name: null,
+			startedAt: null,
+			currentPeriodEnd: Math.floor(Date.now() / 1000) + 86_400,
+			fetchedAt: Math.floor(Date.now() / 1000),
+		})
+		await applyMembership(env, state({ startedAt: 1_650_000_000, eventAt: 1_700_000_000 }))
+		expect(
+			(await one<{ started_at: number }>("SELECT started_at FROM supporters")).started_at
+		).toBe(1_650_000_000)
 	})
 })

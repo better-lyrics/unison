@@ -10,6 +10,7 @@ import {
 	SUPPORTER_STANDING_JOIN,
 } from "@/db/supporter-standing"
 import { displayNameFor } from "@/db/users"
+import type { BmcSubscription } from "@/infra/bmc"
 import type { Env } from "@/types"
 
 export interface SupporterRow {
@@ -31,13 +32,13 @@ export async function upsertMembership(env: Env, m: MembershipState): Promise<nu
 	const row = await env.DB.prepare(
 		`INSERT INTO supporters (bmc_membership_id, supporter_email, supporter_name, level_name, status,
 			started_at, current_period_end, event_at)
-		VALUES (?, ?, ?, ?, ?, COALESCE(?::integer, ?::integer), ?, ?)
+		VALUES (?, ?, ?, ?, ?, COALESCE(?::integer, NULLIF(?::integer, 0)), ?, ?)
 		ON CONFLICT (bmc_membership_id) DO UPDATE SET
 			supporter_email = COALESCE(EXCLUDED.supporter_email, supporters.supporter_email),
 			supporter_name = COALESCE(EXCLUDED.supporter_name, supporters.supporter_name),
 			level_name = COALESCE(EXCLUDED.level_name, supporters.level_name),
 			status = EXCLUDED.status,
-			started_at = COALESCE(supporters.started_at, EXCLUDED.started_at, EXCLUDED.event_at),
+			started_at = COALESCE(supporters.started_at, EXCLUDED.started_at, NULLIF(EXCLUDED.event_at, 0)),
 			current_period_end = COALESCE(EXCLUDED.current_period_end, supporters.current_period_end),
 			event_at = EXCLUDED.event_at,
 			updated_at = ${NOW_EPOCH}
@@ -215,37 +216,70 @@ export async function usersWhosePeriodEnded(env: Env, sinceEpoch: number): Promi
 	return rows.results.map((r) => Number(r.user_id))
 }
 
-export type RefreshOutcome = "missing" | "paused" | "unchanged" | "changed"
+const levelNameFor = (levelId: string | null): string | null =>
+	levelId === null ? null : (config.supporters.levels[levelId] ?? null)
+
+const earnsBadge = (levelName: string | null): levelName is string =>
+	levelName !== null && config.supporters.badgeLevels.includes(levelName)
+
+async function createFromSubscription(
+	env: Env,
+	r: BmcSubscription
+): Promise<{ outcome: RefreshOutcome; userId: number | null }> {
+	const levelName = levelNameFor(r.levelId)
+	if (!earnsBadge(levelName)) return { outcome: "missing", userId: null }
+	const userId = await upsertMembership(env, {
+		membershipId: r.membershipId,
+		email: null,
+		name: r.name,
+		levelName,
+		status: r.paused ? "paused" : r.status,
+		startedAt: r.startedAt,
+		currentPeriodEnd: r.currentPeriodEnd,
+		eventAt: 0,
+	})
+	return { outcome: "created", userId }
+}
+
+export type RefreshOutcome = "created" | "missing" | "unchanged" | "changed"
 
 export async function refreshMembership(
 	env: Env,
-	r: { membershipId: string; status: string; currentPeriodEnd: number | null }
+	r: BmcSubscription
 ): Promise<{ outcome: RefreshOutcome; userId: number | null }> {
 	const row = await env.DB.prepare(
-		"SELECT id, status, current_period_end, user_id FROM supporters WHERE bmc_membership_id = ?"
+		`SELECT id, status, level_name, current_period_end, event_at, user_id
+		FROM supporters WHERE bmc_membership_id = ?`
 	)
 		.bind(r.membershipId)
 		.first<{
 			id: number
 			status: string
+			level_name: string | null
 			current_period_end: number | string | null
+			event_at: number | string
 			user_id: number | null
 		}>()
-	if (!row) return { outcome: "missing", userId: null }
+	if (!row) return createFromSubscription(env, r)
 	const userId = row.user_id == null ? null : Number(row.user_id)
-	if (row.status === "paused") return { outcome: "paused", userId }
+	const snapshotIsNewer = Number(row.event_at) <= r.fetchedAt
+	const status = snapshotIsNewer ? (r.paused ? "paused" : r.status) : row.status
+	const levelName = (snapshotIsNewer && levelNameFor(r.levelId)) || row.level_name
 	const storedEnd = toNumber(row.current_period_end)
 	const periodEnd =
 		r.currentPeriodEnd !== null && storedEnd !== null
 			? Math.max(r.currentPeriodEnd, storedEnd)
 			: (r.currentPeriodEnd ?? storedEnd)
-	if (row.status === r.status && periodEnd === storedEnd) return { outcome: "unchanged", userId }
+	if (row.status === status && row.level_name === levelName && periodEnd === storedEnd)
+		return { outcome: "unchanged", userId }
 	await env.DB.prepare(
-		`UPDATE supporters SET status = ?, current_period_end = GREATEST(current_period_end, ?),
-			updated_at = ${NOW_EPOCH}
-		WHERE id = ? AND status <> 'paused'`
+		`UPDATE supporters SET
+			status = CASE WHEN event_at <= ? THEN ? ELSE status END,
+			level_name = CASE WHEN event_at <= ? THEN ? ELSE level_name END,
+			current_period_end = GREATEST(current_period_end, ?), updated_at = ${NOW_EPOCH}
+		WHERE id = ?`
 	)
-		.bind(r.status, periodEnd, row.id)
+		.bind(r.fetchedAt, status, r.fetchedAt, levelName, periodEnd, row.id)
 		.run()
 	return { outcome: "changed", userId }
 }
