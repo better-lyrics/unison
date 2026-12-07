@@ -5,7 +5,7 @@ import { type Static, getSchemaValidator, t } from "elysia"
 
 const subscriptionSchema = t.Object(
 	{
-		subscription_id: t.Union([t.Number(), t.String({ pattern: "^[0-9]+$" })]),
+		subscription_id: t.Union([t.Number(), t.String({ pattern: "^[0-9]+$", maxLength: 255 })]),
 		subscription_is_cancelled: t.Optional(t.Unknown()),
 		subscription_current_period_end: t.Optional(t.Unknown()),
 		subscription_created_on: t.Optional(t.Unknown()),

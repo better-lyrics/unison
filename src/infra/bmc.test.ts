@@ -52,4 +52,12 @@ describe("activeSubscriptions", () => {
 			},
 		])
 	})
+
+	it("counts an oversized membership id as invalid instead of storing it", async () => {
+		const long = { ...page, data: [{ ...page.data[0], subscription_id: "9".repeat(300) }] }
+		vi.stubGlobal("fetch", async () => new Response(JSON.stringify(long)))
+		const counters = { invalid: 0 }
+		for await (const _ of activeSubscriptions("token", counters)) throw new Error("yielded")
+		expect(counters.invalid).toBe(1)
+	})
 })

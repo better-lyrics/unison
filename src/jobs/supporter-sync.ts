@@ -33,7 +33,6 @@ export async function runSupporterSync(env: Env): Promise<SupporterSyncResult> {
 	const outcomes: Record<RefreshOutcome, number> = {
 		created: 0,
 		missing: 0,
-		paused: 0,
 		unchanged: 0,
 		changed: 0,
 	}
