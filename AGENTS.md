@@ -109,6 +109,7 @@ first. If you cannot tell why a test fails, stop and say so.
   `src/config.ts`: every tunable value.
 - `web/`: the Unison website (SPA). `web/src/lib/` holds pure logic, `web/src/components/ui.ts` the
   shared class recipes.
+- `.github/workflows/pr-line-counts.yml` groups changed files by path and updates the PR summary comment.
 
 Every concept has one owner. Some of them, so you know the pattern:
 
