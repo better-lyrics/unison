@@ -193,6 +193,8 @@ describeIntegration("identity v2 (integration)", () => {
 	})
 
 	afterEach(() => {
+		db.env.IDENTITY_ISSUER = issuer
+		db.env.STORE_JWT_PRIVATE_KEY = undefined
 		Object.assign(config.identity, { p256DistrustAt: distrustAt })
 	})
 
@@ -499,14 +501,17 @@ describeIntegration("identity v2 (integration)", () => {
 			expect(res).toMatchObject({ status: 400, body: { code: "INVALID_SIGNED_BODY" } })
 		}
 	})
+
 	it("separates lyrics reads, rotates refresh tokens once and cuts off revoked devices", async () => {
-		const { id, device } = await migrated()
+		const keys = await generateKeyPair("ES384", { extractable: true })
+		db.env.STORE_JWT_PRIVATE_KEY = await exportPKCS8(keys.privateKey)
+		db.env.IDENTITY_ISSUER = null
+		const { id, device, certificate } = await migrated()
+		expect(certificate).toBeUndefined()
 		const second = await makeDevice()
 		expect(
 			(await post("/identity/bind", await vouchedBody(id.keyId, second, device, "device"))).status
 		).toBe(200)
-		const keys = await generateKeyPair("ES384", { extractable: true })
-		db.env.STORE_JWT_PRIVATE_KEY = await exportPKCS8(keys.privateKey)
 		const challenge = await app.handle(new Request("http://localhost/auth/challenge"))
 		const {
 			data: { nonce },

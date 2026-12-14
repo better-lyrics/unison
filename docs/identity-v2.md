@@ -1,15 +1,33 @@
 # Identity v2
 
-Better Lyrics identities are moving off ECDSA P-256. Every browser gets its own **device key**, made
-of an ECDSA P-384 key and an ML-DSA-65 key (FIPS 204), and every signed request carries both
-signatures. Unison binds device keys to an identity and issues each one a dated **certificate**, so
-other services (the Theme Store, partners) can verify requests without calling Unison.
+Each browser binds a P-384 and ML-DSA-65 key pair to the existing identity. The same
+`keyId` keeps votes, submissions and ratings together. Both keys sign the login challenge,
+new key bindings and device revocations. Ordinary extension requests use bearer tokens.
 
-The `keyId` an identity already has does not change. Users, votes and history stay attached to it.
+## Device sessions
 
-This file is the wire format. `src/utils/identity-v2.ts` is the reference implementation, and
-`src/utils/__fixtures__/identity-v2-vectors.json` holds test vectors every signer and verifier
-should pass.
+1. Fetch a nonce from **GET /auth/challenge**.
+2. Sign the nonce in a v2 body for **POST /auth/device** with audience **unison**.
+   Unison consumes the challenge once and returns the identity, device ID and tokens in
+   the data object. The access expiry (expiresAt) is in Unix seconds.
+3. The background holds the tokens in browser session storage. Before expiry, send
+   **POST /auth/refresh** with a JSON body containing only refreshToken. Atomic redemption
+   returns a new set. After a 401 or browser restart, sign a fresh challenge.
+
+| Field | Send only to | Lifetime |
+| --- | --- | --- |
+| accessToken | Unison routes accepting sessions | 15 minutes |
+| lyricsToken | Lyric and ranking reads, including through the lyrics Worker | 15 minutes |
+| storeToken | Theme Store installs, ratings and personal ratings | 15 minutes |
+| refreshToken | Unison refresh endpoint | 30 days, single use |
+
+Unison checks device status, bans and the P-256 cutoff when accepting opaque device tokens.
+The Store verifies its ES384 JWT locally with issuer **unison**, audience **theme-store**
+and scope **themes**. Revocation reaches the Store at expiry. Only the lyricsToken may
+travel through the lyrics Worker. Keep all tokens out of logs, query strings and exports.
+
+The website keeps its origin-bound **POST /auth/session** exchange. The certificate sections
+below document the optional compatibility protocol. Token deployments leave its issuer unset.
 
 ## Encoding
 
@@ -215,25 +233,19 @@ Until P-256 migration closes, the P-256 key still vouches for new device keys an
 even for identities that already have device keys. Whoever holds it (a stolen browser profile, a
 leaked export file) can bind new browsers after the owner revokes them, up to the cap.
 
-This stays open on purpose for now: export files hold only the P-256 key, so it is the only way to
-restore an identity onto another browser. The plan:
-
-1. The extension creates v2 export keys, and export files carry them.
-2. Then, once an identity has a device key, Unison and store-api refuse v1 writes and `via: "p256"`
-   binds for it, and the extension stops falling back to P-256 after `DEVICE_REVOKED`.
+Older exports hold only the P-256 key. New exports can also carry a separately revocable
+export key. Disable legacy writes and P-256 migration only after a recovery path is available
+for users with older backups.
 
 ## Rollout order
 
-Clients send v2 everywhere once they hold a certificate, with no fallback to v1, so:
-
-1. Deploy Unison without the issuer secrets. `/identity/bind` answers `ISSUER_UNAVAILABLE`, so
-   nothing migrates yet.
-2. Generate the issuer keys (`pnpm tsx scripts/identity-issuer-keygen.ts unison-1`). Commit the
-   public keys to `IDENTITY_ISSUERS` in store-api's `wrangler.toml` (not the dashboard: deploys
-   from git overwrite dashboard vars) and deploy store-api.
-3. Set `IDENTITY_ISSUER_ID`, `IDENTITY_ISSUER_SEED` and `IDENTITY_ISSUER_EC_JWK` on Unison. Binding
-   opens.
-4. Release the extension.
+1. Apply Unison's schema and deploy the auth routes before updating the extension.
+2. Generate a dedicated P-384 signing pair. Configure the Store Worker secret
+   STORE_JWT_PUBLIC_KEY with the SPKI public PEM and deploy the Store.
+3. Configure STORE_JWT_PRIVATE_KEY with the PKCS#8 private PEM on Unison only.
+   Leave IDENTITY_ISSUER_ID, IDENTITY_ISSUER_SEED and IDENTITY_ISSUER_EC_JWK unset.
+   Without a signer, binding returns ISSUER_UNAVAILABLE.
+4. Release the extension. Deploy the voting endpoints before enabling ranked selection.
 
 ## Errors
 
