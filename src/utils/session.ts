@@ -69,11 +69,12 @@ export function bearerToken(authorization: string | undefined): string | null {
  */
 export async function bearerSession(
 	env: Env,
-	authorization: string | undefined
+	authorization: string | undefined,
+	purpose: "unison" | "lyrics" = "unison"
 ): Promise<{ keyId: string | null; invalid: boolean }> {
 	const token = bearerToken(authorization)
 	if (!token) return { keyId: null, invalid: false }
-	const keyId = (await getSession(env, token))?.keyId ?? null
+	const keyId = (await getSession(env, token, purpose))?.keyId ?? null
 	return { keyId, invalid: keyId === null }
 }
 

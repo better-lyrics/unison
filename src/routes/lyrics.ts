@@ -61,11 +61,13 @@ export const lyricsRoutes = (env: Env) =>
 	new Elysia({ prefix: "/lyrics" })
 		.decorate("env", env)
 		.use(readRateLimit)
-		.derive({ as: "scoped" }, async ({ headers, env }) => {
+		.derive({ as: "scoped" }, async ({ headers, env, request }) => {
 			// Key ids are public, so x-key-id alone only steers what is served (the caller's own lyric,
 			// the exploration bucket). Anything that reveals a key's votes needs the session bearer,
 			// which wins when both are sent.
-			const bearer = await bearerSession(env, headers.authorization)
+			const lookup =
+				request.method === "GET" && /^\/lyrics(?:\/\d+)?\/?$/.test(new URL(request.url).pathname)
+			const bearer = await bearerSession(env, headers.authorization, lookup ? "lyrics" : "unison")
 			const keyId = bearer.keyId ?? headers["x-key-id"] ?? null
 			if (!keyId) {
 				return {
