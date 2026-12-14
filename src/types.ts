@@ -41,6 +41,7 @@ export interface Env {
 	BINILINK_LOOKUP_ENABLED?: boolean
 	EDGE_SHARED_SECRET?: string | null
 	KEY_ORIGIN_SALT?: string | null
+	STORE_JWT_PRIVATE_KEY?: string
 }
 
 export interface RateLimiter {

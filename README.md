@@ -140,6 +140,10 @@ All write operations require signed requests using ECDSA P-256:
 - `signature`: ECDSA signature over the canonical JSON payload
 - `publicKey`: Required on first request to register the key
 
+The extension can also sign a login challenge with per-browser P-384 and ML-DSA-65 keys.
+Unison issues separate tokens for writes, lyric reads and the Theme Store. P-256 requests
+remain supported. See [device sessions and signed requests](docs/identity-v2.md).
+
 ## Database dump
 
 There's a daily snapshot of the public lyrics corpus at

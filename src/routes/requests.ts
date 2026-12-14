@@ -1,13 +1,13 @@
-import { Elysia } from "elysia"
 import { config } from "@/config"
 import { getByDiscordId } from "@/db/discordLinks"
 import { createRequest } from "@/db/requests"
 import { getUserById, getUserByKeyId } from "@/db/users"
 import type { Env } from "@/types"
-import { signedRequest } from "@/utils/auth"
 import { isLinkBlacklisted } from "@/utils/blacklist"
 import { isAuthorizedBot } from "@/utils/bot-auth"
+import { eitherAuth } from "@/utils/either-auth"
 import { ErrorCode, buildError } from "@/utils/errors"
+import { Elysia } from "elysia"
 
 type FieldErrorCode =
 	| typeof ErrorCode.INVALID_PAYLOAD
@@ -120,8 +120,8 @@ export const requestRoutes = (env: Env) =>
 			const code = result.status === "created" ? 201 : 200
 			return status(code, { success: true, data: result })
 		})
-		.use(signedRequest)
-		.post("/", async ({ env, keyId, userId, signedPayload, status }) => {
+		.use(eitherAuth)
+		.post("/", async ({ env, keyId, userId, body: signedPayload, status }) => {
 			const { success } = await env.RATE_LIMITER.limit({ key: keyId })
 			if (!success) {
 				return status(429, buildError(ErrorCode.RATE_LIMITED))

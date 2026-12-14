@@ -4,11 +4,12 @@ import { suggestStanding } from "@/db/suggest-standing"
 import { clearNickname, getUserByKeyId, resolveIdentity, setNickname } from "@/db/users"
 import type { Env } from "@/types"
 import { signedRequest } from "@/utils/auth"
+import { issueDeviceSession, rotateDeviceSession } from "@/utils/device-session"
 import { eitherAuth } from "@/utils/either-auth"
 import { isProfane } from "@/utils/profanity"
 import { readRateLimit } from "@/utils/read-rate-limit"
 import { bearerToken, createSession, deleteSession, getSession } from "@/utils/session"
-import { Elysia } from "elysia"
+import { Elysia, t } from "elysia"
 
 const CHALLENGE_PREFIX = "challenge:"
 
@@ -39,6 +40,19 @@ export const authRoutes = (env: Env) =>
 			const expiresAt = Math.floor(Date.now() / 1000) + ttl
 			return { success: true, data: { nonce, expiresAt } }
 		})
+		.post(
+			"/refresh",
+			async ({ env, body, set }) => {
+				set.headers["cache-control"] = "no-store"
+				const data = await rotateDeviceSession(env, body.refreshToken)
+				if (!data) {
+					set.status = 401
+					return { success: false, error: "INVALID_REFRESH" }
+				}
+				return { success: true, data }
+			},
+			{ body: t.Object({ refreshToken: t.String({ pattern: "^[A-Za-z0-9_-]{43}$" }) }) }
+		)
 		.post("/logout", async ({ env, headers, set }) => {
 			const token = bearerToken(headers.authorization)
 			if (!token) {
@@ -168,7 +182,24 @@ export const authRoutes = (env: Env) =>
 			new Elysia()
 				.decorate("env", env)
 				.use(signedRequest)
-				.post("/session", async ({ env, keyId, signedPayload, headers, set }) => {
+				.post("/device", async ({ env, device, signedPayload, set }) => {
+					set.headers["cache-control"] = "no-store"
+					if (!device || !(await env.CACHE.getDel(CHALLENGE_PREFIX + signedPayload.nonce))) {
+						set.status = 401
+						return { success: false, error: "CHALLENGE_INVALID" }
+					}
+					const data = await issueDeviceSession(env, device)
+					if (!data) {
+						set.status = 403
+						return { success: false, error: "DEVICE_DENIED" }
+					}
+					return { success: true, data }
+				})
+				.post("/session", async ({ env, keyId, signedPayload, headers, set, device }) => {
+					if (device) {
+						set.status = 400
+						return { success: false, error: "USE_DEVICE_SESSION" }
+					}
 					const signedOrigin = signedPayload.origin
 					const requestOrigin = headers.origin
 					if (

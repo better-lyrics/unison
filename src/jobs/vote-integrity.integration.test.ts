@@ -28,7 +28,8 @@ const HOUR = 3600
 const DAY = 86400
 
 const { launchedAt, repeatPenalty, lookbackSec } = config.voteIntegrity
-const NOW = launchedAt + 10 * DAY
+// Ranking compares strike dates against the database clock and drops strikes after 30 days.
+const NOW = Math.max(launchedAt + 10 * DAY, Math.floor(Date.now() / 1000))
 
 let db: IntegrationDb
 let seq = 0

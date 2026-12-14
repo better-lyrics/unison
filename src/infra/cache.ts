@@ -33,12 +33,16 @@ export class KVCompat {
 		try {
 			return await this.redis.get(key)
 		} catch (err) {
-			log.warn("cache get failed", { key, error: (err as Error).message })
+			log.warn("cache get failed", { error: (err as Error).message })
 			return null
 		}
 	}
 
-	async put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void> {
+	async put(
+		key: string,
+		value: string,
+		opts?: { expirationTtl?: number; required?: boolean }
+	): Promise<void> {
 		try {
 			if (opts?.expirationTtl) {
 				await this.redis.setex(key, opts.expirationTtl, value)
@@ -46,7 +50,8 @@ export class KVCompat {
 				await this.redis.set(key, value)
 			}
 		} catch (err) {
-			log.warn("cache put failed", { key, error: (err as Error).message })
+			if (opts?.required) throw new Error("Required cache write failed")
+			log.warn("cache put failed", { error: (err as Error).message })
 		}
 	}
 
@@ -54,7 +59,7 @@ export class KVCompat {
 		try {
 			await this.redis.del(key)
 		} catch (err) {
-			log.warn("cache delete failed", { key, error: (err as Error).message })
+			log.warn("cache delete failed", { error: (err as Error).message })
 		}
 	}
 
@@ -62,7 +67,7 @@ export class KVCompat {
 		try {
 			return await this.redis.getdel(key)
 		} catch (err) {
-			log.warn("cache getDel failed", { key, error: (err as Error).message })
+			log.warn("cache getDel failed", { error: (err as Error).message })
 			return null
 		}
 	}
@@ -80,6 +85,14 @@ export class KVCompat {
 		} catch (err) {
 			log.warn("cache keys failed", { pattern, error: (err as Error).message })
 			return []
+		}
+	}
+
+	async incr(key: string, ttlSeconds: number): Promise<void> {
+		try {
+			await this.redis.multi().incr(key).expire(key, ttlSeconds).exec()
+		} catch (err) {
+			log.warn("cache incr failed", { key, error: (err as Error).message })
 		}
 	}
 

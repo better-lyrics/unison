@@ -1,6 +1,7 @@
 import { config } from "@/config"
 import { userIdByKeyId } from "@/db/users"
 import type { Env } from "@/types"
+import { deviceCacheKey, liveDevice } from "./device-session"
 
 interface SessionRecord {
 	keyId: string
@@ -33,14 +34,27 @@ export async function createSession(
 	return { token, expiresAt }
 }
 
-export async function getSession(env: Env, token: string): Promise<SessionRecord | null> {
-	const raw = await env.CACHE.get(`${SESSION_PREFIX}${token}`)
+export async function getSession(
+	env: Env,
+	token: string,
+	purpose: "unison" | "lyrics" = "unison"
+): Promise<SessionRecord | null> {
+	const raw =
+		(await env.CACHE.get(`access:${deviceCacheKey(token)}`)) ??
+		(await env.CACHE.get(SESSION_PREFIX + token))
 	if (!raw) return null
+	let record: SessionRecord & { scope?: string; deviceKeyId?: string }
 	try {
-		return JSON.parse(raw) as SessionRecord
+		record = JSON.parse(raw)
 	} catch {
 		return null
 	}
+	if (!record?.keyId || record.expiresAt <= Date.now() / 1000) return null
+	if (record.scope === undefined) return record
+	if ((record.scope !== purpose && record.scope !== "unison") || !record.deviceKeyId) return null
+	return (await liveDevice(env, { keyId: record.keyId, deviceKeyId: record.deviceKeyId }))
+		? record
+		: null
 }
 
 export function bearerToken(authorization: string | undefined): string | null {
@@ -67,5 +81,6 @@ export async function bearerUserId(
 }
 
 export async function deleteSession(env: Env, token: string): Promise<void> {
+	await env.CACHE.delete(`access:${deviceCacheKey(token)}`)
 	await env.CACHE.delete(`${SESSION_PREFIX}${token}`)
 }

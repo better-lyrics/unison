@@ -109,7 +109,10 @@ export function createEnv(): Env {
 	const pool = getPool(databaseUrl)
 	const redis = getRedis(redisUrl)
 	const unlimited = readFlag("RATE_LIMITS_DISABLED")
-	const limiter = ({ maxRequests, windowSeconds }: { maxRequests: number; windowSeconds: number }) =>
+	const limiter = ({
+		maxRequests,
+		windowSeconds,
+	}: { maxRequests: number; windowSeconds: number }) =>
 		new RedisRateLimiter(redis, unlimited ? Number.MAX_SAFE_INTEGER : maxRequests, windowSeconds)
 
 	return {
@@ -139,5 +142,6 @@ export function createEnv(): Env {
 		BINILINK_LOOKUP_ENABLED: readFlag("BINILINK_LOOKUP_ENABLED"),
 		EDGE_SHARED_SECRET: process.env.EDGE_SHARED_SECRET?.trim() || null,
 		KEY_ORIGIN_SALT: process.env.KEY_ORIGIN_SALT?.trim() || null,
+		STORE_JWT_PRIVATE_KEY: process.env.STORE_JWT_PRIVATE_KEY?.trim(),
 	}
 }
