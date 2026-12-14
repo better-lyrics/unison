@@ -46,7 +46,7 @@ const LANTERNS: LyricsSubmission = {
 }
 
 interface LookupBody {
-	data: { id: number; videoId: string; variant: string; userVote: number | null } | null
+	data: { id: number; videoId: string; variant: string; userVote?: number | null } | null
 	ranking: RankingPayload
 	challenger?: { id: number; videoId: string; variant: string; lyrics: string }
 }
@@ -228,10 +228,10 @@ describeIntegration("provider entry routes (integration)", () => {
 		it("regression: x-key-id alone reads no lyric or provider vote", async () => {
 			const { lyricId, alice } = await aliceVoted()
 			expect(await votesSeen(lyricId, { "x-key-id": alice.keyId })).toEqual({
-				ranked: null,
+				ranked: undefined,
 				entry: "none",
-				plain: null,
-				byId: null,
+				plain: undefined,
+				byId: undefined,
 			})
 		})
 
@@ -270,8 +270,8 @@ describeIntegration("provider entry routes (integration)", () => {
 			expect((await rankings(VIDEO, "no-such-session")).status).toBe(401)
 			const plain = await read(`/lyrics?v=${VIDEO}`, headers)
 			expect(plain.status).toBe(200)
-			expect(plain.body.data?.userVote).toBeNull()
-			expect((await read(`/lyrics/${lyricId}`, headers)).body.data?.userVote).toBeNull()
+			expect(plain.body.data?.userVote).toBeUndefined()
+			expect((await read(`/lyrics/${lyricId}`, headers)).body.data?.userVote).toBeUndefined()
 		})
 	})
 
@@ -648,7 +648,8 @@ describeIntegration("provider entry routes (integration)", () => {
 			const submitter = await voter()
 			await submitLyrics(db.env, LANTERNS, submitter.id)
 			const res = await lookup(`v=${VIDEO}&ranking=1`)
-			expect(res.body.data).toMatchObject({ videoId: VIDEO, variant: "primary", userVote: null })
+			expect(res.body.data).toMatchObject({ videoId: VIDEO, variant: "primary" })
+			expect(res.body.data).not.toHaveProperty("userVote")
 			expect(res.body.ranking.unison).toMatchObject({
 				id: res.body.data?.id,
 				syncType: "line",

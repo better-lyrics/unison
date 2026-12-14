@@ -127,11 +127,12 @@ export const lyricsRoutes = (env: Env) =>
 						findServedByVideoId(env, query.v, lyricsKeyId, lyricsKeyFresh, { explore }),
 						getRanking(env, query.v, lyricsBearerUserId),
 					])
+					// An omitted vote is unknown. An authenticated null clears a vote on the client.
 					const withVote = async (row: LyricsRow, variant: ServedVariant) => ({
 						...(await lyricResponse(env, row)),
 						userVote: lyricsBearerUserId
 							? await getUserVote(env, row.id, lyricsBearerUserId)
-							: null,
+							: undefined,
 						variant,
 					})
 					return {
@@ -152,7 +153,7 @@ export const lyricsRoutes = (env: Env) =>
 					const [userVote, fulfilled] = await Promise.all([
 						lyricsBearerUserId
 							? getUserVote(env, result.id, lyricsBearerUserId)
-							: Promise.resolve(null),
+							: Promise.resolve(undefined),
 						getFulfillmentByLyricsId(env, result.id),
 					])
 					const marks = await buildSealMarks(env, [result])
@@ -406,7 +407,7 @@ export const lyricsRoutes = (env: Env) =>
 				const [userVote, fulfilled, revision] = await Promise.all([
 					lyricsBearerUserId
 						? getUserVote(env, result.id, lyricsBearerUserId)
-						: Promise.resolve(null),
+						: Promise.resolve(undefined),
 					getFulfillmentByLyricsId(env, result.id),
 					getRevisionBar(env.DB, result, lyricsBearerUserId),
 				])
