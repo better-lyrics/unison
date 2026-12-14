@@ -214,7 +214,7 @@ export async function bindDevice(
 	endpoint: Endpoint
 ): Promise<Result<{ deviceKeyId: string; kind: DeviceKind; certificate?: Certificate }>> {
 	const issuer = env.IDENTITY_ISSUER
-	if (!issuer) return fail(503, ErrorCode.ISSUER_UNAVAILABLE)
+	if (!issuer && !env.STORE_JWT_PRIVATE_KEY) return fail(503, ErrorCode.ISSUER_UNAVAILABLE)
 	if (!isV2Body(body)) return fail(400, ErrorCode.INVALID_SIGNED_BODY)
 	const perIp = await env.RATE_LIMITER.limit({
 		key: `identity_bind_ip:${origin.ip}`,
@@ -292,7 +292,7 @@ export async function bindDevice(
 
 	const device = bound.data
 	log.info("device key bound", { keyId: device.keyId, via: device.boundVia, kind: device.kind })
-	if (device.kind === "export")
+	if (!issuer || device.kind === "export")
 		return { ok: true, data: { deviceKeyId: device.deviceKeyId, kind: device.kind } }
 	return {
 		ok: true,

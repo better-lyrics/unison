@@ -21,7 +21,9 @@ import {
 } from "@/utils/identity-v2"
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js"
 import { Elysia } from "elysia"
+import { exportPKCS8, generateKeyPair, jwtVerify } from "jose"
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest"
+import { authRoutes } from "./auth"
 import { identityRoutes } from "./identity"
 
 const encoder = new TextEncoder()
@@ -171,12 +173,15 @@ describeIntegration("identity v2 (integration)", () => {
 		issuer = (await generateIssuer("test-issuer-1")).issuer
 		issuers = new Map([[issuer.id, issuerPublicKeyOf(issuer)]])
 		db.env.IDENTITY_ISSUER = issuer
-		app = new Elysia().use(identityRoutes(db.env)).use(
-			new Elysia()
-				.decorate("env", db.env)
-				.use(signedRequest)
-				.post("/write", ({ keyId }) => ({ success: true, data: { keyId } }))
-		)
+		app = new Elysia()
+			.use(identityRoutes(db.env))
+			.use(authRoutes(db.env))
+			.use(
+				new Elysia()
+					.decorate("env", db.env)
+					.use(signedRequest)
+					.post("/write", ({ keyId }) => ({ success: true, data: { keyId } }))
+			)
 	})
 
 	afterAll(async () => {
@@ -493,5 +498,60 @@ describeIntegration("identity v2 (integration)", () => {
 			})
 			expect(res).toMatchObject({ status: 400, body: { code: "INVALID_SIGNED_BODY" } })
 		}
+	})
+	it("separates lyrics reads, rotates refresh tokens once and cuts off revoked devices", async () => {
+		const { id, device } = await migrated()
+		const second = await makeDevice()
+		expect(
+			(await post("/identity/bind", await vouchedBody(id.keyId, second, device, "device"))).status
+		).toBe(200)
+		const keys = await generateKeyPair("ES384", { extractable: true })
+		db.env.STORE_JWT_PRIVATE_KEY = await exportPKCS8(keys.privateKey)
+		const challenge = await app.handle(new Request("http://localhost/auth/challenge"))
+		const {
+			data: { nonce },
+		} = (await challenge.json()) as { data: { nonce: string } }
+		const proof = await v2Body(id.keyId, second, {}, "POST /auth/device")
+		const payload = { ...proof.payload, nonce }
+		const login = await post("/auth/device", { payload, ...(await second.sign(payload)) })
+		expect(login.status).toBe(200)
+		const tokens = login.body.data as unknown as {
+			accessToken: string
+			lyricsToken: string
+			refreshToken: string
+		}
+		const { payload: claims } = await jwtVerify(
+			(login.body.data as unknown as { storeToken: string }).storeToken,
+			keys.publicKey,
+			{ issuer: "unison", audience: "theme-store", algorithms: ["ES384"] }
+		)
+		expect(claims).toMatchObject({ scope: "themes", sub: id.keyId, device: second.deviceKeyId })
+		const authorized = async (token: string) =>
+			(
+				await app.handle(
+					new Request("http://localhost/identity/devices", {
+						method: "POST",
+						headers: { authorization: `Bearer ${token}` },
+					})
+				)
+			).status
+		expect(await authorized(tokens.accessToken)).toBe(200)
+		expect(await authorized(tokens.lyricsToken)).toBe(401)
+		expect(await authorized(tokens.refreshToken)).toBe(401)
+		const refresh = (refreshToken: string) => post("/auth/refresh", { refreshToken })
+		const results = await Promise.all([refresh(tokens.refreshToken), refresh(tokens.refreshToken)])
+		expect(results.map((r) => r.status).sort()).toEqual([200, 401])
+		const next = results.find((r) => r.status === 200)?.body.data as unknown as typeof tokens
+		expect(next.refreshToken).not.toBe(tokens.refreshToken)
+		expect(
+			(
+				await post(
+					"/identity/devices/revoke",
+					await revokeBody(id.keyId, device, second.deviceKeyId)
+				)
+			).status
+		).toBe(200)
+		expect(await authorized(next.accessToken)).toBe(401)
+		expect((await refresh(next.refreshToken)).status).toBe(401)
 	})
 })

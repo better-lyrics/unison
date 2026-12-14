@@ -92,7 +92,7 @@ export async function countActive(
 ): Promise<number> {
 	const live =
 		kind === "device"
-			? `AND COALESCE(cert_not_after, bound_at + ${certTtlSec}) >= ${NOW_EPOCH}`
+			? `AND COALESCE(cert_not_after, COALESCE(last_used_at, bound_at) + ${certTtlSec}) >= ${NOW_EPOCH}`
 			: ""
 	const row = await env.DB.prepare(
 		`SELECT COUNT(*)::INTEGER AS n FROM identity_device_keys

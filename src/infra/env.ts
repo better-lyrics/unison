@@ -105,7 +105,8 @@ function readIdentityIssuer(): IssuerKey | null {
 	const seed = process.env.IDENTITY_ISSUER_SEED?.trim()
 	const ecJwk = process.env.IDENTITY_ISSUER_EC_JWK?.trim()
 	if (!id || !seed || !ecJwk) {
-		log.warn("identity issuer not configured; device keys cannot be bound")
+		if (!process.env.STORE_JWT_PRIVATE_KEY)
+			log.warn("identity signer not configured; device keys cannot be bound")
 		return null
 	}
 	return issuerFromSecrets(id, base64ToBytes(seed), JSON.parse(ecJwk) as JsonWebKey)
@@ -154,6 +155,7 @@ export function createEnv(): Env {
 		BINILINK_LOOKUP_ENABLED: readFlag("BINILINK_LOOKUP_ENABLED"),
 		EDGE_SHARED_SECRET: process.env.EDGE_SHARED_SECRET?.trim() || null,
 		KEY_ORIGIN_SALT: process.env.KEY_ORIGIN_SALT?.trim() || null,
+		STORE_JWT_PRIVATE_KEY: process.env.STORE_JWT_PRIVATE_KEY?.trim(),
 		IDENTITY_ISSUER: readIdentityIssuer(),
 	}
 }
