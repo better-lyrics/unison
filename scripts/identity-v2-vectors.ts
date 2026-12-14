@@ -1,24 +1,20 @@
 /**
- * Writes src/utils/__fixtures__/identity-v2-vectors.json: keys, a certificate and signed bodies
- * that every v2 signer and verifier (extension, store-api, Castle) should agree on. The keys are
+ * Writes src/utils/__fixtures__/identity-v2-vectors.json: keys and signed bodies
+ * that every v2 signer and verifier (extension, Unison) should agree on. The keys are
  * test-only. Re-running makes new keys and signatures; the vectors stay valid either way.
  */
 import fs from "node:fs"
 import path from "node:path"
 import { canonicalJson, hashPublicKey } from "@/utils/crypto"
 import {
-	type CertBody,
 	type EcPublicJwk,
 	REQUEST_CONTEXT,
 	bytesToBase64,
 	deviceKeyIdOf,
-	generateIssuer,
-	signCertificate,
 } from "@/utils/identity-v2"
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js"
 
 const NOW = 1_767_225_600_000
-const DAY = 24 * 60 * 60 * 1000
 const encoder = new TextEncoder()
 
 function seed(): Uint8Array {
@@ -83,32 +79,11 @@ async function device() {
 }
 
 async function main() {
-	const {
-		issuer,
-		pqSeed: issuerSeed,
-		ecPrivateJwk: issuerEcPrivateJwk,
-	} = await generateIssuer("test-issuer-1")
-
 	const p256 = await ecPair("P-256")
 	const keyId = await hashPublicKey(p256.publicJwk)
 
 	const dev = await device()
 	const other = await device()
-
-	const cert: CertBody = {
-		v: 2,
-		keyId,
-		deviceKeyId: dev.pub.deviceKeyId,
-		ecPublicKey: dev.pub.ecPublicKey,
-		pqPublicKey: dev.pub.pqPublicKey,
-		boundVia: "p256",
-		boundAt: NOW - DAY,
-		p256BoundAt: NOW - DAY,
-		issuedAt: NOW - DAY,
-		notAfter: NOW - DAY + 90 * DAY,
-		issuer: issuer.id,
-	}
-	const certificate = await signCertificate(cert, issuer)
 
 	const requestPayload = {
 		themeId: "example-theme",
@@ -121,7 +96,7 @@ async function main() {
 		timestamp: NOW,
 		nonce: "0f8e3b1c-6c4e-4d0b-9d3e-2a7f5c1b9e44",
 	}
-	const request = { payload: requestPayload, ...(await dev.sign(requestPayload)), certificate }
+	const request = { payload: requestPayload, ...(await dev.sign(requestPayload)) }
 
 	const bindPayload = {
 		action: "bind",
@@ -149,21 +124,6 @@ async function main() {
 
 	const tampered = { ...request, payload: { ...requestPayload, rating: 1 } }
 	const wrongSigner = { ...request, ...(await other.sign(requestPayload)) }
-	const certForOtherDevice = await signCertificate(
-		{
-			...cert,
-			deviceKeyId: other.pub.deviceKeyId,
-			ecPublicKey: other.pub.ecPublicKey,
-			pqPublicKey: other.pub.pqPublicKey,
-		},
-		issuer
-	)
-	const forgedCert = { ...certificate, cert: { ...cert, notAfter: cert.notAfter + 365 * DAY } }
-	// A device vouched for by a P-256-bound device: it inherits p256BoundAt, so the date rule reaches it.
-	const chainedCert = await signCertificate(
-		{ ...cert, boundVia: "device", boundAt: NOW - DAY / 2, p256BoundAt: NOW - DAY },
-		issuer
-	)
 	// The same 1,952 bytes with a nonzero spare bit in the last character: not the canonical encoding.
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 	const pq = dev.pub.pqPublicKey
@@ -175,34 +135,13 @@ async function main() {
 			"Identity v2 test vectors. Test-only keys. Verify with the clock set to `now`. See docs/identity-v2.md.",
 		now: NOW,
 		requestContext: REQUEST_CONTEXT,
-		certContext: "better-lyrics/v2/cert",
-		issuer: {
-			id: issuer.id,
-			pqSeed: bytesToBase64(issuerSeed),
-			ecPrivateJwk: issuerEcPrivateJwk,
-			pqPublicKey: bytesToBase64(issuer.pqPublicKey),
-			ecPublicKey: issuer.ecPublicKey,
-		},
 		p256: { ...p256, keyId },
 		device: dev.pub,
-		certificate,
 		canonicalPayload: canonicalJson(requestPayload),
 		valid: { request, bind },
 		invalid: {
 			tamperedPayload: { body: tampered, expect: "INVALID_SIGNATURE" },
 			signedByAnotherDevice: { body: wrongSigner, expect: "INVALID_SIGNATURE" },
-			certificateForAnotherDevice: {
-				body: { ...request, certificate: certForOtherDevice },
-				expect: "CERT_MISMATCH",
-			},
-			certificateNotAfterEdited: { certificate: forgedCert, expect: "CERT_INVALID" },
-			expiredAt: { now: cert.notAfter + 1, expect: "CERT_EXPIRED" },
-			distrustedAt: { p256DistrustAt: cert.boundAt, expect: "CERT_DISTRUSTED" },
-			distrustedChain: {
-				certificate: chainedCert,
-				p256DistrustAt: cert.boundAt,
-				expect: "CERT_DISTRUSTED",
-			},
 			nonCanonicalPqPublicKey: { pqPublicKey: nonCanonicalPq, expect: "INVALID_SIGNED_BODY" },
 		},
 	}

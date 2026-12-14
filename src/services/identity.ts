@@ -7,7 +7,6 @@ import {
 	hasDeviceKeys,
 	insertDeviceKey,
 	lockIdentity,
-	recordCertificate,
 	revokeDeviceKey,
 } from "@/db/device-keys"
 import { getPublicKey } from "@/db/publicKeys"
@@ -18,12 +17,9 @@ import { ErrorCode } from "@/utils/errors"
 import { hmacSha256Hex } from "@/utils/hash"
 import {
 	type BoundVia,
-	type Certificate,
 	type EcPublicJwk,
 	type Endpoint,
-	type IssuerKey,
 	type V2SignedBody,
-	bytesToBase64,
 	deviceKeyIdOf,
 	distrusted,
 	isEcPublicJwk,
@@ -31,7 +27,6 @@ import {
 	isKeyId,
 	isPqPublicKey,
 	isV2Body,
-	signCertificate,
 	verifyHybrid,
 } from "@/utils/identity-v2"
 import type { ClientOrigin } from "@/utils/read-rate-limit"
@@ -96,47 +91,6 @@ async function isBanned(env: Env, keyId: string): Promise<boolean> {
 	return ((await bannedAt(env, keyId))?.banned_at ?? null) !== null
 }
 
-export function issuerPublicKeys(
-	env: Env
-): { id: string; pqPublicKey: string; ecPublicKey: EcPublicJwk }[] {
-	const issuer = env.IDENTITY_ISSUER
-	if (!issuer) return []
-	return [
-		{
-			id: issuer.id,
-			pqPublicKey: bytesToBase64(issuer.pqPublicKey),
-			ecPublicKey: issuer.ecPublicKey,
-		},
-	]
-}
-
-async function issueCertificate(
-	env: Env,
-	issuer: IssuerKey,
-	device: DeviceKey
-): Promise<Certificate> {
-	const issuedAt = Date.now()
-	const notAfter = issuedAt + config.identity.certTtlMs
-	const certificate = await signCertificate(
-		{
-			v: 2,
-			keyId: device.keyId,
-			deviceKeyId: device.deviceKeyId,
-			ecPublicKey: device.ecPublicKey,
-			pqPublicKey: device.pqPublicKey,
-			boundVia: device.boundVia,
-			boundAt: device.boundAt * 1000,
-			p256BoundAt: p256BoundAtMs(device),
-			issuedAt,
-			notAfter,
-			issuer: issuer.id,
-		},
-		issuer
-	)
-	await recordCertificate(env, device.deviceKeyId, Math.ceil(notAfter / 1000))
-	return certificate
-}
-
 /**
  * Checks who vouches for the new key. On success, returns the p256BoundAt the new key inherits:
  * now for a P-256 voucher, the voucher's own for a device or export key, null for a new identity.
@@ -154,7 +108,7 @@ async function checkVoucher(
 		if (p.kind !== "device" || p.keyId !== p.deviceKeyId) {
 			return fail(400, ErrorCode.INVALID_SIGNED_BODY)
 		}
-		// A repeat bind of the first device: the transaction re-issues its certificate.
+		// The first device can repeat its binding.
 		if ((await getDeviceKey(env, p.deviceKeyId))?.keyId === p.keyId) return { p256BoundAt: null }
 		const taken =
 			(await getPublicKey(env, p.keyId)) !== null ||
@@ -205,16 +159,15 @@ async function checkVoucher(
 /**
  * Binds a device or export key to an identity. The new key proves possession by signing the
  * payload; the voucher (the P-256 key, or an active key of the identity) proves the identity agrees.
- * Binding the same key again only issues a fresh certificate.
+ * Binding the same key again is idempotent.
  */
 export async function bindDevice(
 	env: Env,
 	body: unknown,
 	origin: ClientOrigin,
 	endpoint: Endpoint
-): Promise<Result<{ deviceKeyId: string; kind: DeviceKind; certificate?: Certificate }>> {
-	const issuer = env.IDENTITY_ISSUER
-	if (!issuer && !env.STORE_JWT_PRIVATE_KEY) return fail(503, ErrorCode.ISSUER_UNAVAILABLE)
+): Promise<Result<{ deviceKeyId: string; kind: DeviceKind }>> {
+	if (!env.STORE_JWT_PRIVATE_KEY) return fail(503, ErrorCode.DEVICE_AUTH_UNAVAILABLE)
 	if (!isV2Body(body)) return fail(400, ErrorCode.INVALID_SIGNED_BODY)
 	const perIp = await env.RATE_LIMITER.limit({
 		key: `identity_bind_ip:${origin.ip}`,
@@ -266,8 +219,10 @@ export async function bindDevice(
 		if (p.via === "new" && (await hasDeviceKeys(db, p.keyId))) {
 			return fail(409, ErrorCode.IDENTITY_EXISTS)
 		}
-		const certTtlSec = config.identity.certTtlMs / 1000
-		if ((await countActive(db, p.keyId, p.kind, certTtlSec)) >= config.identity.maxActive[p.kind]) {
+		const inactivitySec = config.identity.deviceInactivityMs / 1000
+		if (
+			(await countActive(db, p.keyId, p.kind, inactivitySec)) >= config.identity.maxActive[p.kind]
+		) {
 			return fail(409, ErrorCode.DEVICE_LIMIT)
 		}
 		await insertDeviceKey(db, {
@@ -292,30 +247,7 @@ export async function bindDevice(
 
 	const device = bound.data
 	log.info("device key bound", { keyId: device.keyId, via: device.boundVia, kind: device.kind })
-	if (!issuer || device.kind === "export")
-		return { ok: true, data: { deviceKeyId: device.deviceKeyId, kind: device.kind } }
-	return {
-		ok: true,
-		data: {
-			deviceKeyId: device.deviceKeyId,
-			kind: device.kind,
-			certificate: await issueCertificate(env, issuer, device),
-		},
-	}
-}
-
-/** Re-issues from Unison's record, never from the old certificate, so expired ones renew too. */
-export async function renewDevice(env: Env, device: DeviceKey): Promise<Result<Certificate>> {
-	const issuer = env.IDENTITY_ISSUER
-	if (!issuer) return fail(503, ErrorCode.ISSUER_UNAVAILABLE)
-	if (device.kind !== "device") return fail(403, ErrorCode.EXPORT_KEY_NOT_ALLOWED)
-	const { success } = await env.RATE_LIMITER.limit({
-		key: `identity_renew:${device.deviceKeyId}`,
-		...config.identity.renew,
-	})
-	if (!success) return fail(429, ErrorCode.RATE_LIMITED)
-	if (await isBanned(env, device.keyId)) return fail(403, ErrorCode.IDENTITY_BANNED)
-	return { ok: true, data: await issueCertificate(env, issuer, device) }
+	return { ok: true, data: { deviceKeyId: device.deviceKeyId, kind: device.kind } }
 }
 
 export async function revokeDevice(

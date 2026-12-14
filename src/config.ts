@@ -238,7 +238,7 @@ const defaults = {
 		audience: "unison",
 		accessSeconds: 15 * 60,
 		refreshSeconds: 30 * 24 * 60 * 60,
-		certTtlMs: 90 * 24 * 60 * 60 * 1000,
+		deviceInactivityMs: 90 * 24 * 60 * 60 * 1000,
 		maxActive: { device: 5, export: 3 },
 		labelMaxLength: 64,
 		// Stage C turns v1 writes off; P-256 is then only accepted to bind a device key.
@@ -251,8 +251,6 @@ const defaults = {
 		bind: { maxRequests: 10, windowSeconds: 3600 },
 		// Checked before any signature work, so junk binds can't burn CPU.
 		bindPerIp: { maxRequests: 30, windowSeconds: 3600 },
-		renew: { maxRequests: 10, windowSeconds: 3600 },
-		revocationsCacheControl: "public, max-age=300",
 	},
 
 	migration: {

@@ -36,14 +36,14 @@ export const ErrorCode = {
 	DEVICE_UNKNOWN: "DEVICE_UNKNOWN",
 	DEVICE_REVOKED: "DEVICE_REVOKED",
 	EXPORT_KEY_NOT_ALLOWED: "EXPORT_KEY_NOT_ALLOWED",
-	CERT_DISTRUSTED: "CERT_DISTRUSTED",
+	DEVICE_DISTRUSTED: "DEVICE_DISTRUSTED",
 	VOUCHER_INVALID: "VOUCHER_INVALID",
 	DEVICE_KEY_TAKEN: "DEVICE_KEY_TAKEN",
 	DEVICE_LIMIT: "DEVICE_LIMIT",
 	IDENTITY_EXISTS: "IDENTITY_EXISTS",
 	P256_MIGRATION_CLOSED: "P256_MIGRATION_CLOSED",
 	IDENTITY_BANNED: "IDENTITY_BANNED",
-	ISSUER_UNAVAILABLE: "ISSUER_UNAVAILABLE",
+	DEVICE_AUTH_UNAVAILABLE: "DEVICE_AUTH_UNAVAILABLE",
 	CLIENT_UPGRADE_REQUIRED: "CLIENT_UPGRADE_REQUIRED",
 	CANNOT_REVOKE_SELF: "CANNOT_REVOKE_SELF",
 	INVALID_VOTE: "INVALID_VOTE",
@@ -237,8 +237,8 @@ const TEMPLATES: Record<ErrorCode, Template> = {
 		error: "EXPORT_KEY_NOT_ALLOWED",
 		hint: "An export key can only add a new browser or sign in on the website. It can't sign this request.",
 	},
-	CERT_DISTRUSTED: {
-		error: "CERT_DISTRUSTED",
+	DEVICE_DISTRUSTED: {
+		error: "DEVICE_DISTRUSTED",
 		hint: "This browser was bound after P-256 stopped being trusted. Recover your identity through Discord.",
 	},
 	VOUCHER_INVALID: {
@@ -265,8 +265,8 @@ const TEMPLATES: Record<ErrorCode, Template> = {
 		error: "IDENTITY_BANNED",
 		hint: "This identity is banned.",
 	},
-	ISSUER_UNAVAILABLE: {
-		error: "ISSUER_UNAVAILABLE",
+	DEVICE_AUTH_UNAVAILABLE: {
+		error: "DEVICE_AUTH_UNAVAILABLE",
 		hint: "Identity upgrades are unavailable right now. Try again later.",
 	},
 	CLIENT_UPGRADE_REQUIRED: {

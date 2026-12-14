@@ -2,7 +2,6 @@ import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js"
 import { canonicalJson } from "./crypto"
 
 export const REQUEST_CONTEXT = "better-lyrics/v2/request"
-export const CERT_CONTEXT = "better-lyrics/v2/cert"
 
 const EC_PARAMS = { name: "ECDSA", namedCurve: "P-384" } as const
 const EC_SIGN_PARAMS = { name: "ECDSA", hash: "SHA-384" } as const
@@ -15,34 +14,12 @@ const PQ_SIGNATURE_BYTES = ml_dsa65.lengths.signature ?? 3309
 const KEY_ID_PATTERN = /^[0-9a-f]{64}$/
 
 export type BoundVia = "p256" | "new" | "device" | "export" | "admin"
-export const BOUND_VIA: readonly BoundVia[] = ["p256", "new", "device", "export", "admin"]
 
 export interface EcPublicJwk {
 	kty: "EC"
 	crv: "P-384"
 	x: string
 	y: string
-}
-
-export interface CertBody {
-	v: 2
-	keyId: string
-	deviceKeyId: string
-	ecPublicKey: EcPublicJwk
-	pqPublicKey: string
-	boundVia: BoundVia
-	boundAt: number
-	/** When a P-256 key vouched at the root of this key's chain of bindings; null if none did. */
-	p256BoundAt: number | null
-	issuedAt: number
-	notAfter: number
-	issuer: string
-}
-
-export interface Certificate {
-	cert: CertBody
-	ecSignature: string
-	pqSignature: string
 }
 
 export interface V2Payload {
@@ -62,7 +39,6 @@ export interface V2SignedBody {
 	payload: V2Payload
 	ecSignature: string
 	pqSignature: string
-	certificate?: unknown
 }
 
 const encoder = new TextEncoder()
@@ -212,121 +188,6 @@ export async function verifyHybrid(
 	const message = encoder.encode(canonicalJson(payload))
 	if (!(await verifyEc(message, ecSignature, key.ecPublicKey))) return false
 	return verifyPq(message, pqSignature, key.pqPublicKey, REQUEST_CONTEXT)
-}
-
-export interface IssuerKey {
-	id: string
-	pqSecretKey: Uint8Array
-	pqPublicKey: Uint8Array
-	ecPrivateJwk: JsonWebKey
-	ecPublicKey: EcPublicJwk
-}
-
-/** What a verifier pins for an issuer. */
-export interface IssuerPublicKey {
-	pqPublicKey: Uint8Array
-	ecPublicKey: EcPublicJwk
-}
-
-/** The issuer from its two secrets: a 32-byte ML-DSA seed and a P-384 private JWK. */
-export function issuerFromSecrets(
-	id: string,
-	pqSeed: Uint8Array,
-	ecPrivateJwk: JsonWebKey
-): IssuerKey {
-	if (pqSeed.length !== 32) throw new Error("issuer ML-DSA seed must be 32 bytes")
-	const ecPublicKey = {
-		kty: ecPrivateJwk.kty,
-		crv: ecPrivateJwk.crv,
-		x: ecPrivateJwk.x,
-		y: ecPrivateJwk.y,
-	}
-	if (!isEcPublicJwk(ecPublicKey) || typeof ecPrivateJwk.d !== "string") {
-		throw new Error("issuer EC key must be a P-384 private JWK")
-	}
-	const { secretKey, publicKey } = ml_dsa65.keygen(pqSeed)
-	return { id, pqSecretKey: secretKey, pqPublicKey: publicKey, ecPrivateJwk, ecPublicKey }
-}
-
-/** A fresh issuer and the secrets to configure it with. Used by the keygen script and tests. */
-export async function generateIssuer(id: string) {
-	const pair = await crypto.subtle.generateKey(EC_PARAMS, true, ["sign", "verify"])
-	const ecPrivateJwk = (await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey
-	const pqSeed = crypto.getRandomValues(new Uint8Array(32))
-	return { issuer: issuerFromSecrets(id, pqSeed, ecPrivateJwk), pqSeed, ecPrivateJwk }
-}
-
-export function issuerPublicKeyOf(issuer: IssuerKey): IssuerPublicKey {
-	return { pqPublicKey: issuer.pqPublicKey, ecPublicKey: issuer.ecPublicKey }
-}
-
-/** Signed with both of the issuer's keys, so a forged certificate needs both algorithms broken. */
-export async function signCertificate(cert: CertBody, issuer: IssuerKey): Promise<Certificate> {
-	const message = encoder.encode(canonicalJson(cert))
-	const ecKey = await crypto.subtle.importKey("jwk", issuer.ecPrivateJwk, EC_PARAMS, false, [
-		"sign",
-	])
-	const ecSignature = new Uint8Array(await crypto.subtle.sign(EC_SIGN_PARAMS, ecKey, message))
-	const pqSignature = ml_dsa65.sign(message, issuer.pqSecretKey, {
-		context: encoder.encode(CERT_CONTEXT),
-	})
-	return {
-		cert,
-		ecSignature: bytesToBase64(ecSignature),
-		pqSignature: bytesToBase64(pqSignature),
-	}
-}
-
-export function isCertBody(value: unknown): value is CertBody {
-	if (!value || typeof value !== "object") return false
-	const c = value as Record<string, unknown>
-	return (
-		c.v === 2 &&
-		isKeyId(c.keyId) &&
-		isKeyId(c.deviceKeyId) &&
-		isEcPublicJwk(c.ecPublicKey) &&
-		isPqPublicKey(c.pqPublicKey) &&
-		BOUND_VIA.includes(c.boundVia as BoundVia) &&
-		Number.isSafeInteger(c.boundAt) &&
-		(c.p256BoundAt === null || Number.isSafeInteger(c.p256BoundAt)) &&
-		Number.isSafeInteger(c.issuedAt) &&
-		Number.isSafeInteger(c.notAfter) &&
-		typeof c.issuer === "string"
-	)
-}
-
-export type CertProblem = "CERT_INVALID" | "CERT_EXPIRED" | "CERT_DISTRUSTED"
-
-/**
- * Checks what a verifier without Unison's database can check: the issuer signature, that the
- * deviceKeyId matches the keys, expiry and the P-256 date rule. Revocation is the caller's job.
- */
-export async function checkCertificate(
-	value: unknown,
-	issuers: ReadonlyMap<string, IssuerPublicKey>,
-	now: number,
-	p256DistrustAt: number | null
-): Promise<{ ok: true; cert: CertBody } | { ok: false; problem: CertProblem }> {
-	if (!value || typeof value !== "object") return { ok: false, problem: "CERT_INVALID" }
-	const { cert, ecSignature, pqSignature } = value as Record<string, unknown>
-	if (!isCertBody(cert) || typeof ecSignature !== "string" || typeof pqSignature !== "string") {
-		return { ok: false, problem: "CERT_INVALID" }
-	}
-	const issuer = issuers.get(cert.issuer)
-	if (!issuer) return { ok: false, problem: "CERT_INVALID" }
-	const message = encoder.encode(canonicalJson(cert))
-	const valid =
-		(await verifyEc(message, ecSignature, issuer.ecPublicKey)) &&
-		verifyPqBytes(message, pqSignature, issuer.pqPublicKey, CERT_CONTEXT)
-	if (!valid) return { ok: false, problem: "CERT_INVALID" }
-	if ((await deviceKeyIdOf(cert.ecPublicKey, cert.pqPublicKey)) !== cert.deviceKeyId) {
-		return { ok: false, problem: "CERT_INVALID" }
-	}
-	if (distrusted(cert.p256BoundAt, p256DistrustAt)) {
-		return { ok: false, problem: "CERT_DISTRUSTED" }
-	}
-	if (now > cert.notAfter) return { ok: false, problem: "CERT_EXPIRED" }
-	return { ok: true, cert }
 }
 
 /**

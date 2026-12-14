@@ -140,10 +140,9 @@ All write operations require signed requests using ECDSA P-256:
 - `signature`: ECDSA signature over the canonical JSON payload
 - `publicKey`: Required on first request to register the key
 
-These P-256 signatures are being replaced by identity v2: per-browser device keys that sign with
-both ECDSA P-384 and ML-DSA-65, and Unison-issued certificates that other services verify on their
-own. Unison accepts both formats until the switch-over. The wire format, endpoints and test vectors
-are in [docs/identity-v2.md](docs/identity-v2.md).
+The extension can also sign a login challenge with per-browser P-384 and ML-DSA-65 keys.
+Unison issues separate tokens for writes, lyric reads and the Theme Store. P-256 requests
+remain supported. See [device sessions and signed requests](docs/identity-v2.md).
 
 ## Database dump
 

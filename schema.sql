@@ -1055,7 +1055,6 @@ CREATE TABLE IF NOT EXISTS identity_device_keys (
     p256_bound_at INTEGER,
     bound_ip_hash TEXT,
     bound_asn BIGINT,
-    cert_not_after INTEGER,
     last_used_at INTEGER,
     revoked_at INTEGER,
     revoked_by TEXT

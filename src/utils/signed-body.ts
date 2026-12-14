@@ -155,7 +155,7 @@ async function verifyV2(env: Env, body: unknown, endpoint: Endpoint): Promise<Si
 		return { ok: false, status: 403, code: ErrorCode.DEVICE_REVOKED }
 	}
 	if (distrusted(p256BoundAtMs(device), config.identity.p256DistrustAt)) {
-		return { ok: false, status: 403, code: ErrorCode.CERT_DISTRUSTED }
+		return { ok: false, status: 403, code: ErrorCode.DEVICE_DISTRUSTED }
 	}
 	if (!(await verifyHybrid(payload, ecSignature, pqSignature, device))) {
 		log.warn("invalid v2 signature", { keyId: device.keyId, deviceKeyId: device.deviceKeyId })

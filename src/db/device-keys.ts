@@ -16,7 +16,6 @@ export interface DeviceKeyRow {
 	vouched_by: string | null
 	bound_at: number
 	p256_bound_at: number | null
-	cert_not_after: number | null
 	last_used_at: number | null
 	revoked_at: number | null
 }
@@ -79,20 +78,16 @@ export async function hasDeviceKeys(env: Db, keyId: string): Promise<boolean> {
 	return row !== null
 }
 
-/**
- * Keys that count toward the per-identity cap. Device keys stop counting once their certificate
- * has expired (they still work, and renew, if the browser comes back), so lost or abandoned
- * browsers can't fill the cap for good. Export keys count until revoked.
- */
+/** Dormant browsers free a slot without losing their key. Export keys count until revoked. */
 export async function countActive(
 	env: Db,
 	keyId: string,
 	kind: DeviceKind,
-	certTtlSec: number
+	inactivitySec: number
 ): Promise<number> {
 	const live =
 		kind === "device"
-			? `AND COALESCE(cert_not_after, COALESCE(last_used_at, bound_at) + ${certTtlSec}) >= ${NOW_EPOCH}`
+			? `AND COALESCE(last_used_at, bound_at) + ${inactivitySec} >= ${NOW_EPOCH}`
 			: ""
 	const row = await env.DB.prepare(
 		`SELECT COUNT(*)::INTEGER AS n FROM identity_device_keys
@@ -147,15 +142,6 @@ export async function lockIdentity(tx: D1Compat, keyId: string): Promise<void> {
 	await tx.prepare("SELECT pg_advisory_xact_lock(hashtext(?))").bind(`identity:${keyId}`).run()
 }
 
-export async function recordCertificate(env: Db, deviceKeyId: string, notAfterSec: number) {
-	await env.DB.prepare(
-		`UPDATE identity_device_keys SET cert_not_after = GREATEST(COALESCE(cert_not_after, 0), ?)
-		WHERE device_key_id = ?`
-	)
-		.bind(notAfterSec, deviceKeyId)
-		.run()
-}
-
 /** Last use, at most once an hour per key so writes don't each cost an UPDATE. */
 export async function touchDeviceKey(env: Db, deviceKeyId: string): Promise<void> {
 	await env.DB.prepare(
@@ -179,16 +165,4 @@ export async function revokeDeviceKey(
 		.bind(revokedBy, deviceKeyId, keyId)
 		.all()
 	return rows.results.length > 0
-}
-
-/** Revoked device keys whose last certificate has not expired yet. Older ones can't be used anywhere. */
-export async function listLiveRevocations(env: Db): Promise<string[]> {
-	const rows = await env.DB.prepare(
-		`SELECT device_key_id FROM identity_device_keys
-		WHERE revoked_at IS NOT NULL AND kind = 'device' AND cert_not_after >= ${NOW_EPOCH}
-		ORDER BY device_key_id`
-	)
-		.bind()
-		.all<{ device_key_id: string }>()
-	return rows.results.map((r) => r.device_key_id)
 }

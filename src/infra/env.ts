@@ -2,7 +2,6 @@ import { config } from "@/config"
 import { type JevGate, createTypesafeJevGate, disabledJevGate } from "@/services/jev-gate"
 import { type TypesafeClient, createTypesafeClient } from "@/services/typesafe"
 import type { B2Config, Env } from "@/types"
-import { type IssuerKey, base64ToBytes, issuerFromSecrets } from "@/utils/identity-v2"
 import { KVCompat, getRedis } from "./cache"
 import { D1Compat, getPool } from "./database"
 import { Logger } from "./logger"
@@ -100,18 +99,6 @@ function readBlyricsApiInvalidate(): Env["BLYRICS_API_INVALIDATE"] {
 	return { url, secret }
 }
 
-function readIdentityIssuer(): IssuerKey | null {
-	const id = process.env.IDENTITY_ISSUER_ID?.trim()
-	const seed = process.env.IDENTITY_ISSUER_SEED?.trim()
-	const ecJwk = process.env.IDENTITY_ISSUER_EC_JWK?.trim()
-	if (!id || !seed || !ecJwk) {
-		if (!process.env.STORE_JWT_PRIVATE_KEY)
-			log.warn("identity signer not configured; device keys cannot be bound")
-		return null
-	}
-	return issuerFromSecrets(id, base64ToBytes(seed), JSON.parse(ecJwk) as JsonWebKey)
-}
-
 export function createEnv(): Env {
 	const databaseUrl = process.env.DATABASE_URL
 	if (!databaseUrl) throw new Error("DATABASE_URL is required")
@@ -156,6 +143,5 @@ export function createEnv(): Env {
 		EDGE_SHARED_SECRET: process.env.EDGE_SHARED_SECRET?.trim() || null,
 		KEY_ORIGIN_SALT: process.env.KEY_ORIGIN_SALT?.trim() || null,
 		STORE_JWT_PRIVATE_KEY: process.env.STORE_JWT_PRIVATE_KEY?.trim(),
-		IDENTITY_ISSUER: readIdentityIssuer(),
 	}
 }

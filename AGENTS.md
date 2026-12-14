@@ -115,8 +115,8 @@ Every concept has one owner. Some of them, so you know the pattern:
 
 - Signed bodies, v1 (P-256) and v2 (P-384 + ML-DSA-65): `verifySignedBody` in
   `src/utils/signed-body.ts`, used by `signedRequest` and `eitherAuth`. Identity v2 crypto:
-  `src/utils/identity-v2.ts`. Device keys: `src/db/device-keys.ts`. Binding, renewal and revocation:
-  `src/services/identity.ts`. Wire format and test vectors: `docs/identity-v2.md`.
+  `src/utils/identity-v2.ts`. Device keys: `src/db/device-keys.ts`. Binding and revocation:
+  `src/services/identity.ts`. Device sessions: `src/utils/device-session.ts`. Wire format and test vectors: `docs/identity-v2.md`.
 - Ranking: `RANKING_EXPR` in `src/db/lyrics.ts`. Shared SQL predicates (what is hidden, which votes
   count): `src/db/predicates.ts`. Curator board credit: `src/db/board-credit.ts`.
 - Reputation: `updateReputations` in `src/db/reputation.ts` is its only writer. XP: the
