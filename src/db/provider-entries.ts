@@ -26,6 +26,7 @@ export interface ProviderEntryRef {
 
 export interface ProviderVoteResult {
 	success: boolean
+	code?: "ALREADY_VOTED"
 	message: string
 	countsAt: number | null
 }
@@ -116,7 +117,7 @@ async function castAttempt(
 					.bind(found, userId)
 					.first<{ vote: number }>()
 	if (existing && existing.vote === vote) {
-		return { success: false, message: "Already voted", countsAt: null }
+		return { success: false, code: "ALREADY_VOTED", message: "Already voted", countsAt: null }
 	}
 
 	const write = existing

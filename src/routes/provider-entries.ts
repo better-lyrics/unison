@@ -94,6 +94,7 @@ export const providerEntryRoutes = (env: Env) =>
 			const held = result.countsAt === null ? {} : { counted: false, countsAt: result.countsAt }
 			return status(result.success ? 200 : 409, {
 				success: result.success,
+				code: result.code,
 				data: { message: result.message, ...held },
 			})
 		})

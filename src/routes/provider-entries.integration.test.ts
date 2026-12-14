@@ -521,7 +521,10 @@ describeIntegration("provider entry routes (integration)", () => {
 	it("removes a vote and rejects a repeat or a missing one", async () => {
 		const a = await voter()
 		await vote(a.token, 11, 1)
-		expect((await vote(a.token, 11, 1)).status).toBe(409)
+		expect(await vote(a.token, 11, 1)).toMatchObject({
+			status: 409,
+			body: { success: false, code: "ALREADY_VOTED" },
+		})
 		const removed = await send("DELETE", "/provider-entries/vote", a.token, {
 			videoId: VIDEO,
 			fingerprint: fp(11),
