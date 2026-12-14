@@ -21,7 +21,8 @@ new key bindings and device revocations. Ordinary extension requests use bearer 
 | storeToken | Theme Store installs, ratings and personal ratings | 15 minutes |
 | refreshToken | Unison refresh endpoint | 30 days, single use |
 
-Unison checks device status, bans and the P-256 cutoff when accepting opaque device tokens.
+Unison checks device status and the P-256 cutoff when accepting opaque device tokens.
+Shadowbans affect content visibility and vote counts. They leave device sessions active.
 The Store verifies its ES384 JWT locally with issuer **unison**, audience **theme-store**
 and scope **themes**. Revocation reaches the Store at expiry. Only the lyricsToken may
 travel through the lyrics Worker. Keep all tokens out of logs, query strings and exports.

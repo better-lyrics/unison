@@ -6,7 +6,7 @@ import { SignJWT, importPKCS8 } from "jose"
 
 type DeviceRef = { keyId: string; deviceKeyId: string }
 type Scope = "unison" | "lyrics" | "refresh"
-// Cache failures log keys. Never include a credential in the key.
+// Keep raw credentials out of Redis keys.
 export function deviceCacheKey(token: string) {
 	return createHash("sha256").update(token).digest("hex")
 }
@@ -16,7 +16,7 @@ export async function liveDevice(env: Env, ref: DeviceRef): Promise<boolean> {
 	const row = await env.DB.prepare(
 		`SELECT 1 AS active FROM identity_device_keys d JOIN users u ON u.key_id = d.key_id
    WHERE d.device_key_id = ? AND d.key_id = ? AND d.kind = 'device'
-   AND d.revoked_at IS NULL AND u.banned_at IS NULL
+   AND d.revoked_at IS NULL
    AND (d.p256_bound_at IS NULL OR d.p256_bound_at::bigint * 1000 < ?)`
 	)
 		.bind(ref.deviceKeyId, ref.keyId, config.identity.p256DistrustAt ?? Number.MAX_SAFE_INTEGER)
@@ -50,6 +50,7 @@ export async function issueDeviceSession(env: Env, { keyId, deviceKeyId }: Devic
 		const prefix = scope === "refresh" ? "refresh:" : "access:"
 		await env.CACHE.put(prefix + deviceCacheKey(token), JSON.stringify(record), {
 			expirationTtl: ttl,
+			required: true,
 		})
 		return token
 	}

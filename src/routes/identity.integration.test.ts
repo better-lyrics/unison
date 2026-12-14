@@ -466,6 +466,8 @@ describeIntegration("identity v2 (integration)", () => {
 		expect(
 			(await post("/identity/bind", await vouchedBody(id.keyId, second, device, "device"))).status
 		).toBe(200)
+		// Shadowbans affect which votes count, including after a device signs in again.
+		await db.pool.query("UPDATE users SET banned_at = 1 WHERE key_id = $1", [id.keyId])
 		const challenge = await app.handle(new Request("http://localhost/auth/challenge"))
 		const {
 			data: { nonce },
