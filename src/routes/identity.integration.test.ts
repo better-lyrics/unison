@@ -19,6 +19,7 @@ import { exportPKCS8, generateKeyPair, jwtVerify } from "jose"
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest"
 import { authRoutes } from "./auth"
 import { identityRoutes } from "./identity"
+import { rankingRoutes } from "./provider-entries"
 
 const encoder = new TextEncoder()
 
@@ -164,6 +165,7 @@ describeIntegration("identity v2 (integration)", () => {
 		app = new Elysia()
 			.use(identityRoutes(db.env))
 			.use(authRoutes(db.env))
+			.use(rankingRoutes(db.env))
 			.use(
 				new Elysia()
 					.decorate("env", db.env)
@@ -498,6 +500,13 @@ describeIntegration("identity v2 (integration)", () => {
 			).status
 		expect(await authorized(tokens.accessToken)).toBe(200)
 		expect(await authorized(tokens.lyricsToken)).toBe(401)
+		const ranking = async () =>
+			app.handle(
+				new Request("http://localhost/rankings?v=abcdefghijk", {
+					headers: { authorization: `Bearer ${tokens.lyricsToken}` },
+				})
+			)
+		expect((await ranking()).status).toBe(200)
 		expect(await authorized(tokens.refreshToken)).toBe(401)
 		const refresh = (refreshToken: string) => post("/auth/refresh", { refreshToken })
 		const results = await Promise.all([refresh(tokens.refreshToken), refresh(tokens.refreshToken)])
@@ -513,6 +522,7 @@ describeIntegration("identity v2 (integration)", () => {
 			).status
 		).toBe(200)
 		expect(await authorized(next.accessToken)).toBe(401)
+		expect((await ranking()).status).toBe(401)
 		expect((await refresh(next.refreshToken)).status).toBe(401)
 	})
 })

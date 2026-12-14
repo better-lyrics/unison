@@ -1,4 +1,4 @@
-import { invalidateCacheForLyric } from "@/db/lyrics"
+import { dropCacheForLyric, refreshCacheForLyric } from "@/db/lyrics"
 import { NOW_EPOCH } from "@/db/predicates"
 import { spendVoteBudget } from "@/db/vote-budget"
 import type { D1Compat } from "@/infra/database"
@@ -79,7 +79,6 @@ async function castVoteAttempt(
 			return { success: false, message: "Already voted", countsAt: null }
 		}
 
-		await invalidateCacheForLyric(env, lyricsId)
 		await updateUserAvgVote(env, userId)
 		await recalculateAfterVote(env, lyricsId, gen)
 		log.info("vote changed", { lyricsId, userId, vote, countsAt })
@@ -101,7 +100,6 @@ async function castVoteAttempt(
 		return { success: false, message: "Already voted", countsAt: null }
 	}
 
-	await invalidateCacheForLyric(env, lyricsId)
 	await updateUserAvgVote(env, userId)
 	await recalculateAfterVote(env, lyricsId, gen)
 	log.info("vote cast", { lyricsId, userId, vote, selfVote: !!isSelfVote, countsAt })
@@ -165,7 +163,6 @@ export async function removeVote(
 	})
 	if (!written) return { success: false, message: "No vote to remove" }
 
-	await invalidateCacheForLyric(env, lyricsId)
 	await updateUserAvgVote(env, userId)
 	await recalculateAfterVote(env, lyricsId, gen)
 	log.info("vote removed", { lyricsId, userId })
@@ -192,9 +189,18 @@ async function writeVote(
 	})
 }
 
+// The recalculation pushes the lyric's videos to the Worker only when something served moved. Unison's
+// own copies are dropped either way: it is cheap, and it heals a copy a missed refresh left behind.
 async function recalculateAfterVote(env: Env, lyricsId: number, gen: string | null): Promise<void> {
 	if (gen === null) return
-	await recalculateScore(env, lyricsId, { marked: gen }).catch((err) =>
+	try {
+		if (await recalculateScore(env, lyricsId, { marked: gen })) return
+		await dropCacheForLyric(env, lyricsId)
+	} catch (err) {
 		log.error("vote recalculation failed", { lyricsId, error: String(err) })
-	)
+		// Nothing proved the vote a no-op, so refresh as if it moved the score.
+		await refreshCacheForLyric(env, lyricsId).catch((refreshErr) =>
+			log.error("vote cache refresh failed", { lyricsId, error: String(refreshErr) })
+		)
+	}
 }

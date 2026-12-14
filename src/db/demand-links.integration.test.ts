@@ -26,7 +26,13 @@ describeIntegration("demand routes through the video link junction (integration)
 		await pool.query(schema)
 		env = {
 			DB: new D1Compat(pool),
-			CACHE: { get: async () => null, put: async () => {}, delete: async () => {} },
+			CACHE: {
+				get: async () => null,
+				put: async () => {},
+				delete: async () => {},
+				bumpVersion: async () => 1,
+				sAdd: async () => {},
+			},
 		} as unknown as Env
 	})
 

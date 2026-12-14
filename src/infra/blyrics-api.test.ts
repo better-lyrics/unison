@@ -32,6 +32,24 @@ describe("notifyLyricsInvalidated", () => {
 		expect(JSON.parse(fetchSpy.mock.calls[1][1].body).videoIds).toEqual(["v500"])
 	})
 
+	it("sends each batch the versions of its own videos and leaves out unknown ones", () => {
+		const fetchSpy = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }))
+		vi.stubGlobal("fetch", fetchSpy)
+		const ids = Array.from({ length: 502 }, (_, i) => `v${i}`)
+		const versions = new Map<string, number | null>([
+			["v0", 1_765_000_000_001],
+			["v1", null],
+			["v501", 1_765_000_000_002],
+		])
+		notifyLyricsInvalidated({ BLYRICS_API_INVALIDATE: target } as Env, ids, versions)
+
+		expect(JSON.parse(fetchSpy.mock.calls[0][1].body).versions).toEqual({ v0: 1_765_000_000_001 })
+		expect(JSON.parse(fetchSpy.mock.calls[1][1].body)).toEqual({
+			videoIds: ["v500", "v501"],
+			versions: { v501: 1_765_000_000_002 },
+		})
+	})
+
 	it("swallows network failures", async () => {
 		vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")))
 		expect(() =>

@@ -23,8 +23,10 @@ export function scoreEveryCountedVote(): void {
 
 export function makeMemoryCache() {
 	const store = new Map<string, string>()
+	const sets = new Map<string, Set<string>>()
 	return {
 		store,
+		sets,
 		async get(key: string) {
 			return store.get(key) ?? null
 		},
@@ -46,6 +48,52 @@ export function makeMemoryCache() {
 		async setNX(key: string, value: string) {
 			if (store.has(key)) return false
 			store.set(key, value)
+			return true
+		},
+		async bumpVersion(key: string, atLeast: number) {
+			const next = Math.max(Number(store.get(key) ?? 0) + 1, Math.floor(atLeast))
+			store.set(key, String(next))
+			return next
+		},
+		async sAdd(key: string, members: readonly string[]) {
+			const set = sets.get(key) ?? new Set<string>()
+			for (const member of members) set.add(member)
+			sets.set(key, set)
+			return true
+		},
+		async sCard(key: string) {
+			return sets.get(key)?.size ?? 0
+		},
+		async sClaim(from: string, to: string, count: number) {
+			const source = sets.get(from)
+			if (!source) return []
+			const claimed = [...source].slice(0, count)
+			const target = sets.get(to) ?? new Set<string>()
+			for (const member of claimed) {
+				source.delete(member)
+				target.add(member)
+			}
+			sets.set(to, target)
+			return claimed
+		},
+		async sMoveAll(from: string, to: string) {
+			const source = sets.get(from)
+			if (!source) return 0
+			const target = sets.get(to) ?? new Set<string>()
+			for (const member of source) target.add(member)
+			sets.set(to, target)
+			sets.delete(from)
+			return source.size
+		},
+		async sRem(key: string, members: readonly string[]) {
+			const set = sets.get(key)
+			for (const member of members) set?.delete(member)
+			return true
+		},
+		async putIfNewer<T extends { version: number }>(key: string, value: T) {
+			const current = store.get(key)
+			if (current && Number(JSON.parse(current).version) > value.version) return false
+			store.set(key, JSON.stringify(value))
 			return true
 		},
 	}
@@ -164,6 +212,7 @@ export async function wipeRevisionData(db: IntegrationDb): Promise<void> {
 	await db.pool.query("DELETE FROM committee_members")
 	await db.pool.query("DELETE FROM contribution_events")
 	await db.pool.query("DELETE FROM request_fulfillments")
+	await db.pool.query("DELETE FROM provider_entries")
 	await db.pool.query("DELETE FROM votes")
 	await db.pool.query("DELETE FROM reports")
 	await db.pool.query("DELETE FROM lyrics")
@@ -174,6 +223,7 @@ export async function wipeRevisionData(db: IntegrationDb): Promise<void> {
 	await db.pool.query("DELETE FROM vote_strikes")
 	await db.pool.query("DELETE FROM users")
 	db.cache.store.clear()
+	db.cache.sets.clear()
 }
 
 export async function seedUser(

@@ -37,7 +37,7 @@ describeIntegration("findBySongArtist / searchBySongArtist album + duration matc
 		await pool.query(schema)
 		env = {
 			DB: new D1Compat(pool),
-			CACHE: { delete: async () => {}, put: async () => {} },
+			CACHE: { delete: async () => {}, put: async () => {}, bumpVersion: async () => 1, sAdd: async () => {} },
 		} as unknown as Env
 	})
 

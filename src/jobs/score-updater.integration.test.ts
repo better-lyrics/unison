@@ -81,7 +81,10 @@ describeIntegration("score-updater xp emission (integration)", () => {
 		pool = new Pool({ connectionString: url })
 		const schema = readFileSync(new URL("../../schema.sql", import.meta.url), "utf-8")
 		await pool.query(schema)
-		env = { DB: new D1Compat(pool), CACHE: { delete: async () => {} } } as unknown as Env
+		env = {
+			DB: new D1Compat(pool),
+			CACHE: { delete: async () => {}, bumpVersion: async () => 1, sAdd: async () => {} },
+		} as unknown as Env
 	})
 
 	afterAll(async () => {

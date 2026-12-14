@@ -136,6 +136,7 @@ export const LOCK_NAMESPACE = {
 	voteBudget: 5302,
 	voteIntegrity: 5303,
 	freshUploads: 5304,
+	providerRecalc: 5305,
 } as const
 
 export async function advisoryXactLock(tx: D1Compat, key: string): Promise<void> {

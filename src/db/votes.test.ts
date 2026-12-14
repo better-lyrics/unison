@@ -1,3 +1,4 @@
+import { recalculateScore } from "@/jobs/score-updater"
 import type { Env } from "@/types"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { castVote, removeVote } from "./votes"
@@ -5,7 +6,7 @@ import { castVote, removeVote } from "./votes"
 // Mock fire-and-forget side effects so they don't run in tests.
 vi.mock("@/jobs/score-updater", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/jobs/score-updater")>()),
-	recalculateScore: vi.fn(() => Promise.resolve()),
+	recalculateScore: vi.fn(() => Promise.resolve(true)),
 }))
 vi.mock("./users", () => ({
 	updateUserAvgVote: vi.fn(() => Promise.resolve()),
@@ -84,21 +85,28 @@ function createMockDB(queue: unknown[] = []): MockDB {
 
 interface MockCache {
 	deleteCalls: string[]
+	dirty: string[]
 	get(key: string): Promise<string | null>
 	put(): Promise<void>
 	delete(key: string): Promise<void>
+	sAdd(key: string, members: readonly string[]): Promise<void>
 }
 
 function createMockCache(): MockCache {
 	const deleteCalls: string[] = []
+	const dirty: string[] = []
 	return {
 		deleteCalls,
+		dirty,
 		async get() {
 			return null
 		},
 		async put() {},
 		async delete(key: string) {
 			deleteCalls.push(key)
+		},
+		async sAdd(_key: string, members: readonly string[]) {
+			dirty.push(...members)
 		},
 	}
 }
@@ -133,7 +141,8 @@ const VOTER = {
 // -- Tests -----------------------------------------------------------------
 
 describe("castVote", () => {
-	it("invalidates v:${video_id} cache after first-time vote so other readers get fresh data", async () => {
+	it("leaves the push to the score recalc when the vote moved something served", async () => {
+		vi.mocked(recalculateScore).mockResolvedValueOnce(true)
 		const cache = createMockCache()
 		const db = createMockDB([
 			{ submitter_id: 99, video_id: "vidABC" }, // SELECT submitter_id, video_id
@@ -142,17 +151,40 @@ describe("castVote", () => {
 			VOTER,
 			null, // release time (not held)
 			{ gen: "1" },
-			[{ video_id: "vidABC" }], // invalidateCacheForLyric fan-out
 		])
 		const env = createEnv(db, cache)
 
 		const result = await castVote(env, 1, 42, 1)
 
 		expect(result.success).toBe(true)
-		expect(cache.deleteCalls).toEqual(["v:vidABC"])
+		expect(recalculateScore).toHaveBeenCalledWith(env, 1, { marked: "1" })
+		expect(cache.deleteCalls).toEqual([])
+		expect(cache.dirty).toEqual([])
 	})
 
-	it("invalidates cache when changing an existing vote", async () => {
+	it("drops Unison's own copies but pushes nothing when the vote moved nothing served", async () => {
+		vi.mocked(recalculateScore).mockResolvedValueOnce(false)
+		const cache = createMockCache()
+		const db = createMockDB([
+			{ submitter_id: 99, video_id: "vidABC" }, // SELECT submitter_id, video_id
+			null, // SELECT existing vote (none)
+			{ written: 1 },
+			VOTER,
+			null, // release time (not held)
+			{ gen: "1" },
+			[{ video_id: "vidABC" }], // dropCacheForLyric fan-out
+		])
+		const env = createEnv(db, cache)
+
+		const result = await castVote(env, 1, 42, 1)
+
+		expect(result.success).toBe(true)
+		expect(cache.deleteCalls).toEqual(["r:vidABC", "v:vidABC"])
+		expect(cache.dirty).toEqual([])
+	})
+
+	it("refreshes the caches when changing a vote and the recalc fails", async () => {
+		vi.mocked(recalculateScore).mockRejectedValueOnce(new Error("db down"))
 		const cache = createMockCache()
 		const db = createMockDB([
 			{ submitter_id: 99, video_id: "vidXYZ" }, // SELECT lyrics row
@@ -162,14 +194,15 @@ describe("castVote", () => {
 			null, // downvote budget slot (none used)
 			null, // release time (not held)
 			{ gen: "1" },
-			[{ video_id: "vidXYZ" }], // invalidateCacheForLyric fan-out
+			[{ video_id: "vidXYZ" }], // refreshCacheForLyric fan-out
 		])
 		const env = createEnv(db, cache)
 
 		const result = await castVote(env, 1, 42, -1)
 
 		expect(result.success).toBe(true)
-		expect(cache.deleteCalls).toEqual(["v:vidXYZ"])
+		expect(cache.deleteCalls).toEqual(["r:vidXYZ", "v:vidXYZ"])
+		expect(cache.dirty).toEqual(["vidXYZ"])
 	})
 
 	it("does NOT invalidate cache when the vote is a duplicate (no DB change)", async () => {
@@ -185,26 +218,6 @@ describe("castVote", () => {
 		expect(result.success).toBe(false)
 		expect(result.message).toBe("Already voted")
 		expect(cache.deleteCalls).toEqual([])
-	})
-
-	it("invalidates cache BEFORE awaiting the (potentially failing) score recalc", async () => {
-		const cache = createMockCache()
-		const db = createMockDB([
-			{ submitter_id: 99, video_id: "vid" },
-			null,
-			{ written: 1 },
-			VOTER,
-			null, // release time (not held)
-			{ gen: "1" },
-			[{ video_id: "vid" }], // invalidateCacheForLyric fan-out
-		])
-		const env = createEnv(db, cache)
-
-		// recalc is mocked to resolve immediately, but the contract is that
-		// cache invalidation happens regardless of recalc success/failure.
-		await castVote(env, 1, 42, 1)
-
-		expect(cache.deleteCalls).toEqual(["v:vid"])
 	})
 
 	it("flags self-vote when submitter_id matches voter (regression check)", async () => {
@@ -254,20 +267,21 @@ describe("castVote", () => {
 })
 
 describe("removeVote", () => {
-	it("invalidates v:${video_id} cache after removing a vote", async () => {
+	it("refreshes the caches after removing a vote when the recalc fails", async () => {
+		vi.mocked(recalculateScore).mockRejectedValueOnce(new Error("db down"))
 		const cache = createMockCache()
 		const db = createMockDB([
 			{ vote: 1, video_id: "vidREM" }, // SELECT vote + joined video_id
 			{ written: 1 },
 			{ gen: "1" },
-			[{ video_id: "vidREM" }], // invalidateCacheForLyric fan-out
+			[{ video_id: "vidREM" }], // refreshCacheForLyric fan-out
 		])
 		const env = createEnv(db, cache)
 
 		const result = await removeVote(env, 1, 42)
 
 		expect(result.success).toBe(true)
-		expect(cache.deleteCalls).toEqual(["v:vidREM"])
+		expect(cache.dirty).toEqual(["vidREM"])
 	})
 
 	it("does NOT invalidate cache when there's nothing to remove", async () => {

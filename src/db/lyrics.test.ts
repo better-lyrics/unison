@@ -91,6 +91,8 @@ interface MockCache {
 	put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void>
 	delete(key: string): Promise<void>
 	keys(pattern: string): Promise<string[]>
+	bumpVersion(key: string, atLeast: number): Promise<number>
+	sAdd(key: string, members: readonly string[]): Promise<void>
 }
 
 function createMockCache(initial: Record<string, string> = {}): MockCache {
@@ -110,6 +112,10 @@ function createMockCache(initial: Record<string, string> = {}): MockCache {
 			getCalls.push(key)
 			return store.get(key) ?? null
 		},
+		async bumpVersion() {
+			return 1
+		},
+		async sAdd() {},
 		async put(key: string, value: string) {
 			putCalls.push({ key, value })
 			store.set(key, value)
@@ -956,7 +962,7 @@ describe("invalidateCacheForSubmitter", () => {
 
 		await invalidateCacheForSubmitter(env, "k1")
 
-		expect(cache.deleteCalls).toEqual(["v:vA", "v:vB", "v:vC"])
+		expect(cache.deleteCalls.filter((k) => k.startsWith("v:"))).toEqual(["v:vA", "v:vB", "v:vC"])
 	})
 
 	it("issues a JOIN on users.key_id and filters deleted rows", async () => {
@@ -1016,7 +1022,7 @@ describe("invalidateCacheForSubmitter", () => {
 
 		await invalidateCacheForSubmitter(env, "k1")
 
-		expect(cache.deleteCalls).toEqual(["v:vA"])
+		expect(cache.deleteCalls.sort()).toEqual(["r:vA", "v:vA"])
 		expect(cache.store.has("v:other")).toBe(true)
 		expect(cache.store.has("feed:global:home")).toBe(true)
 	})
