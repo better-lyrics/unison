@@ -4,7 +4,7 @@ import type { Env } from "@/types"
 
 const log = new Logger("supporter-lapses")
 
-const LAST_RUN_KEY = "supporters:lapses:last"
+const LAST_RUN_KEY = "supporters:sync:last"
 const DAY_SECONDS = 86_400
 
 async function lastRun(env: Env, now: number): Promise<number> {
