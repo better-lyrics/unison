@@ -351,10 +351,7 @@ const defaults = {
 	supporters: {
 		badgeLevels: ["Forte", "Fortissimo"] as string[],
 		url: "https://www.buymeacoffee.com/boidu",
-		apiBase: "https://developers.buymeacoffee.com/api/v1",
 		lapseSchedule: "23 4 * * *",
-		syncMaxPages: 50,
-		requestTimeoutMs: 10_000,
 		creditsCacheSeconds: 300,
 		creditsMaxAgeSeconds: 300,
 	},

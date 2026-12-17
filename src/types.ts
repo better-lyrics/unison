@@ -28,7 +28,6 @@ export interface Env {
 	BUTLER_BOT_SECRET?: string | null
 	ADMIN_SECRET?: string | null
 	BMC_WEBHOOK_SECRET?: string | null
-	BMC_API_TOKEN?: string | null
 	DISCORD_OAUTH?: { clientId: string; clientSecret: string; redirectUri: string } | null
 	EXAM_DEV_ENABLED?: boolean
 	EXAM_BASE_URL?: string
