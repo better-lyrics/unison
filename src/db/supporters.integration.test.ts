@@ -138,6 +138,18 @@ describeIntegration("supporters (integration)", () => {
 		expect((await getSupporterStanding(env, userId))?.active).toBe(true)
 	})
 
+	it("regression: a row without an event or start date takes the webhook's start date", async () => {
+		await pool.query(
+			`INSERT INTO supporters (bmc_membership_id, level_name, status, started_at,
+				current_period_end, event_at) VALUES ('m-1', 'Forte', 'active', NULL, $1, 0)`,
+			[Math.floor(Date.now() / 1000) + 86_400]
+		)
+		await applyMembership(env, state({ startedAt: 1_650_000_000, eventAt: 1_700_000_000 }))
+		expect(
+			(await one<{ started_at: number }>("SELECT started_at FROM supporters")).started_at
+		).toBe(1_650_000_000)
+	})
+
 	it("ignores a webhook state older than the stored one", async () => {
 		await applyMembership(env, state({ status: "active", eventAt: 200 }))
 		await applyMembership(env, state({ status: "paused", eventAt: 100 }))
