@@ -32,7 +32,7 @@ import { pruneNotifications, queueOwnerReminders } from "@/jobs/notifications"
 import { RELEASE_CRON, releaseFreshUploads } from "@/jobs/release-fresh-uploads"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
 import { prepareStanding, settleBans, updateScores } from "@/jobs/score-updater"
-import { runSupporterSync } from "@/jobs/supporter-sync"
+import { evictLapsedSupporters } from "@/jobs/supporter-lapses"
 import { auditThresholds } from "@/jobs/threshold-audit"
 import {
 	backfillRivalStrikes,
@@ -305,14 +305,14 @@ const app = new Elysia({ adapter: node() })
 	)
 	.use(
 		cron({
-			name: "supporter-sync",
-			pattern: config.supporters.syncSchedule,
+			name: "supporter-lapses",
+			pattern: config.supporters.lapseSchedule,
 			timezone: "UTC",
 			async run() {
 				try {
-					await runSupporterSync(env)
+					await evictLapsedSupporters(env)
 				} catch (err) {
-					cronLog.error("supporter sync failed", { error: (err as Error).message })
+					cronLog.error("supporter lapse eviction failed", { error: (err as Error).message })
 				}
 			},
 		})
