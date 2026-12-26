@@ -115,6 +115,18 @@
     ]
   },
   {
+    "name": "NewSync",
+    "description": "NewSync is a browser extension that brings synchronized lyrics to YouTube Music with Apple Music-inspired interface.",
+    "url": "https://github.com/ban-heesoo/NewSync",
+    "icon": "/showcase/newsync-1f2dc662.png",
+    "iconFillsTile": true,
+    "platforms": [
+      "macOS",
+      "Windows",
+      "Linux"
+    ]
+  },
+  {
     "name": "Vey",
     "description": "a cross-platform music player",
     "url": "https://github.com/superstilist/Vey",
