@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { aiSong } from "@/db/ai-songs"
 import { approvedMetadata } from "@/db/approved-metadata"
 import { awardPenaltyXp } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
@@ -826,7 +827,7 @@ export async function searchByQuery(
 
 	// Buckets: 0 identifier, 1 strong metadata, 2 lyrics text, 3 weak metadata. RANKING_EXPR only breaks relevance ties.
 	const sql = `
-		SELECT DISTINCT ON (id) * FROM (
+		SELECT DISTINCT ON (id) *, ${aiSong("video_id")} AS ai_generated FROM (
 			SELECT ${SEARCH_COLUMNS},
 				1.0::DOUBLE PRECISION AS match_score,
 				1 AS tier,
@@ -866,7 +867,7 @@ export async function searchByQuery(
 
 	const ranked = `
 		SELECT * FROM (${sql}) AS deduped
-		ORDER BY bucket ASC, ROUND(match_score::NUMERIC, 1) DESC, ${RANKING_EXPR} DESC, id ASC
+		ORDER BY (bucket > 0 AND ai_generated), bucket ASC, ROUND(match_score::NUMERIC, 1) DESC, ${RANKING_EXPR} DESC, id ASC
 		LIMIT ?
 	`
 

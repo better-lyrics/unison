@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { aiSong } from "@/db/ai-songs"
 import {
 	FEED_SORTS,
 	type FeedFilters,
@@ -77,6 +78,7 @@ export async function getGlobalFeed(
 		`NOT ${BANNED_SUBMITTER_PREDICATE}`,
 		`NOT ${FRESH_SUBMITTER_PREDICATE}`,
 		`NOT ${REPORT_HIDE_PREDICATE}`,
+		`NOT ${aiSong("video_id")}`,
 	]
 	const params: (number | string)[] = []
 
@@ -199,6 +201,7 @@ export async function getPersonalizedFeed(
 		`NOT ${BANNED_SUBMITTER_PREDICATE}`,
 		`NOT ${FRESH_SUBMITTER_PREDICATE}`,
 		`NOT ${REPORT_HIDE_PREDICATE}`,
+		`NOT ${aiSong("video_id")}`,
 		...fragments.conditions,
 	]
 

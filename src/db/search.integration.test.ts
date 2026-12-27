@@ -172,12 +172,14 @@ describeIntegration("searchByQuery (integration)", () => {
 
 	afterAll(async () => {
 		await db.pool.query("DELETE FROM lyrics_video_ids")
+		await db.pool.query("DELETE FROM song_ai_labels")
 		await wipeRevisionData(db)
 		await db.pool.end()
 	})
 
 	beforeEach(async () => {
 		await db.pool.query("DELETE FROM lyrics_video_ids")
+		await db.pool.query("DELETE FROM song_ai_labels")
 		await wipeRevisionData(db)
 		submitter = await seedUser(db, "searcher")
 		ids.clear()
@@ -244,6 +246,28 @@ describeIntegration("searchByQuery (integration)", () => {
 		async function insertAll(extra: Fixture[]): Promise<void> {
 			for (const f of [...popular, ...extra]) ids.set(f.song, await insertFixture(f))
 		}
+
+		it("ranks an AI song below weaker human matches, unless its video id was searched", async () => {
+			await insertAll([
+				{
+					videoId: "izrUfSWD4lA",
+					song: "Speakerphone Nights",
+					artist: "Velvet Circuit",
+					text: "humming down the speakerphone line",
+				},
+			])
+			const aiSong = ids.get("Speakerphone Nights")
+			await db.pool.query(
+				"INSERT INTO song_ai_labels (video_id, labelled) VALUES ('izrUfSWD4lA', TRUE)"
+			)
+
+			const byTitle = await searchByQuery(db.env, "speakerphone nights", 20)
+			expect(byTitle.map((r) => r.id)).toContain(ids.get("Speakerphone"))
+			expect(byTitle.at(-1)?.id).toBe(aiSong)
+
+			const byVideoId = await searchByQuery(db.env, "izrUfSWD4lA", 20)
+			expect(byVideoId[0].id).toBe(aiSong)
+		})
 
 		it("regression: an exact title and artist match outranks popular partial matches", async () => {
 			await insertAll([

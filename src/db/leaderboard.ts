@@ -1,5 +1,5 @@
 import { config } from "@/config"
-import { uncreditedSince } from "@/db/ai-songs"
+import { aiSong, uncreditedSince } from "@/db/ai-songs"
 import { AVATAR_COLUMNS, AVATAR_JOINS, type AvatarRow, avatarUrlForRow } from "@/db/avatar-join"
 import { getBadgeSummaries } from "@/db/badge-summary"
 import { cappedCredit, joinedAfterCredit, unconfirmedCredit } from "@/db/board-credit"
@@ -92,6 +92,7 @@ async function queryMostWanted(env: Env, limit: number): Promise<MostWantedRow[]
 		 JOIN requested_songs rs ON rs.video_id = lr.video_id
 		 WHERE lr.created_at > ?
 		   AND ${noServableSyncedVariantServes("lr.video_id")}
+		   AND NOT ${aiSong("lr.video_id")}
 		 GROUP BY rs.video_id, rs.song, rs.artist, rs.thumbnail_url
 		 ORDER BY demand DESC, rs.video_id ASC
 		 LIMIT ?`
@@ -125,6 +126,7 @@ export async function getMostWantedPage(
 	 JOIN requested_songs rs ON rs.video_id = lr.video_id
 	 WHERE lr.created_at > ?
 	   AND ${noServableSyncedVariantServes("lr.video_id")}
+	   AND NOT ${aiSong("lr.video_id")}
 	 GROUP BY rs.video_id, rs.song, rs.artist, rs.thumbnail_url
 	 ${havingClause}
 	 ORDER BY demand DESC, rs.video_id ASC
@@ -170,6 +172,7 @@ async function queryNeedsFixing(env: Env, limit: number): Promise<NeedsFixingRow
 		   WHERE sync_type IN ('linesync', 'richsync')
 		     AND deleted_at IS NULL
 		     AND NOT ${AUTO_HIDE_PREDICATE}
+		     AND NOT ${aiSong("video_id")}
 		   ORDER BY video_id, ${RANKING_EXPR} DESC
 		 )
 		 SELECT ts.video_id, ts.song, ts.artist, rs.thumbnail_url,
