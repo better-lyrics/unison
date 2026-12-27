@@ -13,11 +13,16 @@ const circuit = createCircuitBreaker(breaker)
 const paused = () => circuit.stateOf().openUntil > Date.now()
 let running = false
 
-export async function checkAiSongs(env: Env): Promise<{ checked: number; changed: number }> {
-	if (running || paused()) return { checked: 0, changed: 0 }
+type AiSongCheck = {
+	checked: number
+	changed: number
+	unanswered: number
+}
+
+export async function checkAiSongs(env: Env): Promise<AiSongCheck> {
+	const totals: AiSongCheck = { checked: 0, changed: 0, unanswered: 0 }
+	if (running || paused()) return totals
 	running = true
-	const changed: string[] = []
-	let checked = 0
 	const deadline = Date.now() + runBudgetMs
 	try {
 		for (const videoId of await videosToCheck(env, perRun)) {
@@ -33,12 +38,15 @@ export async function checkAiSongs(env: Env): Promise<{ checked: number; changed
 			} finally {
 				await sleep(delayMs)
 			}
-			if (await recordLabel(env, videoId, label)) changed.push(videoId)
-			checked++
+			totals.checked++
+			if (label === null) totals.unanswered++
+			if (await recordLabel(env, videoId, label)) {
+				totals.changed++
+				await invalidateCacheForHomeVideos(env, [videoId])
+			}
 		}
 	} finally {
 		running = false
-		if (changed.length > 0) await invalidateCacheForHomeVideos(env, changed)
 	}
-	return { checked, changed: changed.length }
+	return totals
 }

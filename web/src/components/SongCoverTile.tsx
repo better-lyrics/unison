@@ -32,7 +32,7 @@ export function SongCoverTile({ song: s }: { song: CoverTileSong }) {
     <li className="relative flex min-w-0 flex-col gap-2.5 rounded-xl">
       <Link
         to={`/song/${s.videoId}`}
-        aria-label={`${s.song} by ${s.artist}`}
+        aria-label={`${s.song} by ${s.artist}${s.aiGenerated ? ", AI-generated" : ""}`}
         {...preview}
         className={CARD_LINK_OVERLAY}
       />
