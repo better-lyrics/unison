@@ -1,4 +1,4 @@
-import { evictAiSongPrimaries, evictContestedPrimaries } from "@/jobs/evict-primary-caches"
+import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
 import {
 	type IntegrationDb,
 	describeIntegration,
@@ -14,7 +14,7 @@ const LRC = readRevisionFixture("amazing-grace.lrc")
 const CONTESTED = "LZTOfQiudx0"
 const SOLE = "HsBfV2A5dUY"
 
-describeIntegration("primary cache eviction (integration)", () => {
+describeIntegration("contested primary eviction (integration)", () => {
 	let db: IntegrationDb
 
 	beforeAll(async () => {
@@ -57,25 +57,5 @@ describeIntegration("primary cache eviction (integration)", () => {
 		db.cache.store.set(`v:${CONTESTED}`, "cached")
 		expect(await evictContestedPrimaries(db.env)).toBeNull()
 		expect(db.cache.store.has(`v:${CONTESTED}`)).toBe(true)
-	})
-
-	it("evicts every video that serves an AI song, once", async () => {
-		const lyricsId = await seedLyric(db, await seedUser(db, "a".repeat(64)), {
-			lyrics: LRC,
-			format: "lrc",
-			videoId: CONTESTED,
-		})
-		await db.pool.query("INSERT INTO lyrics_video_ids (lyrics_id, video_id) VALUES ($1, $2)", [
-			lyricsId,
-			"dQw4w9WgXcQ",
-		])
-		await db.pool.query("INSERT INTO song_ai_labels (video_id, labelled) VALUES ($1, TRUE)", [
-			CONTESTED,
-		])
-		for (const id of [CONTESTED, "dQw4w9WgXcQ", SOLE]) db.cache.store.set(`v:${id}`, "cached")
-
-		expect(await evictAiSongPrimaries(db.env)).toBe(1)
-		expect([...db.cache.store.keys()]).toEqual([`v:${SOLE}`])
-		expect(await evictAiSongPrimaries(db.env)).toBeNull()
 	})
 })

@@ -1,7 +1,6 @@
 import { config } from "@/config"
-import { markedVideos } from "@/db/ai-songs"
 import { runOnce } from "@/db/boot-tasks"
-import { invalidateCacheForHomeVideos, invalidateCacheForVideos } from "@/db/lyrics"
+import { invalidateCacheForVideos } from "@/db/lyrics"
 import { AUTO_HIDE_PREDICATE_JOINED } from "@/db/predicates"
 import type { Env } from "@/types"
 
@@ -23,14 +22,6 @@ export function evictContestedPrimaries(env: Env): Promise<number | null> {
 			await invalidateCacheForVideos(env, ids.slice(start, start + batch))
 			await new Promise((resolve) => setTimeout(resolve, gapMs))
 		}
-		return ids.length
-	})
-}
-
-export function evictAiSongPrimaries(env: Env): Promise<number | null> {
-	return runOnce(env, "evict-primaries-ai-songs", async () => {
-		const ids = await markedVideos(env)
-		await invalidateCacheForHomeVideos(env, ids)
 		return ids.length
 	})
 }

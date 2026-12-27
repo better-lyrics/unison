@@ -67,13 +67,6 @@ export async function videosToCheck(env: Env, limit: number): Promise<string[]> 
 	return results.map((r) => r.video_id)
 }
 
-export async function markedVideos(env: Env): Promise<string[]> {
-	const { results } = await env.DB.prepare(
-		`SELECT video_id FROM song_ai_labels WHERE ${MARKED} ORDER BY video_id`
-	).all<{ video_id: string }>()
-	return results.map((r) => r.video_id)
-}
-
 export interface AiSongRow {
 	videoId: string
 	song: string | null

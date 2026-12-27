@@ -28,7 +28,7 @@ import { checkSoleConfirmers } from "@/jobs/board-credit"
 import { checkAiSongs } from "@/jobs/check-ai-songs"
 import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
 import { runDumpJob } from "@/jobs/dump"
-import { evictAiSongPrimaries, evictContestedPrimaries } from "@/jobs/evict-primary-caches"
+import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
 import { pruneNotifications, queueOwnerReminders } from "@/jobs/notifications"
 import { RELEASE_CRON, releaseFreshUploads } from "@/jobs/release-fresh-uploads"
 import { resyncVoteCounts } from "@/jobs/resync-vote-counts"
@@ -484,12 +484,6 @@ prepareStanding(env)
 		if (evicted !== null) log.info("primary lookup caches evicted", { videos: evicted })
 	})
 	.catch((err) => log.error("standing refresh failed", { error: (err as Error).message }))
-
-evictAiSongPrimaries(env)
-	.then((evicted) => {
-		if (evicted !== null) log.info("AI song caches evicted", { videos: evicted })
-	})
-	.catch((err) => log.error("AI song cache eviction failed", { error: (err as Error).message }))
 
 settleBans(env)
 	.then((settled) => {
