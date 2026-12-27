@@ -70,6 +70,7 @@ describeIntegration("curator leaderboard (integration)", () => {
 		await pool.query("DELETE FROM users")
 		await pool.query("DELETE FROM public_keys")
 		await pool.query("DELETE FROM song_artwork")
+		await pool.query("DELETE FROM song_ai_labels")
 	}
 
 	let listener: number
@@ -312,6 +313,40 @@ describeIntegration("curator leaderboard (integration)", () => {
 				name: "Verified Contributor",
 				tier: 3,
 			})
+		})
+	})
+
+	it("credits an AI song only if it was submitted before the cutoff", async () => {
+		const { creditFrom } = config.aiSongs
+		const { id: curator, keyId } = await seedUser()
+		const songs = [
+			{ videoId: "eQJ9IWoclhk", score: 1, at: creditFrom - 60, ai: true },
+			{ videoId: "izrUfSWD4lA", score: 2, at: creditFrom, ai: true },
+			{ videoId: "Ei8UnOPJX7w", score: 4, at: creditFrom, ai: false },
+		]
+		for (const song of songs) {
+			const id = await insertLyric(curator, song.videoId, song.score, 1)
+			await pool.query("UPDATE lyrics SET created_at = $2 WHERE id = $1", [id, song.at])
+			await pool.query(
+				`INSERT INTO request_fulfillments
+					(video_id, lyrics_id, submitter_id, demand_snapshot, request_count_snapshot, fulfilled_at)
+				 VALUES ($1, $2, $3, $4, 1, $5)`,
+				[song.videoId, id, curator, song.score, song.at]
+			)
+			await pool.query("INSERT INTO song_ai_labels (video_id, labelled) VALUES ($1, $2)", [
+				song.videoId,
+				song.ai,
+			])
+		}
+
+		const [row] = await getCuratorLeaderboard(env, SCAN)
+
+		expect(row).toMatchObject({
+			keyId,
+			score: 5,
+			submissionCount: 2,
+			fulfilledCount: 2,
+			fulfilledDemand: 5,
 		})
 	})
 

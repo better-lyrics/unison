@@ -1,3 +1,4 @@
+import { uncreditedSince } from "@/db/ai-songs"
 import { awardRequestFilledXp } from "@/db/contribution-events"
 import {
 	AUTO_HIDE_PREDICATE_JOINED,
@@ -168,7 +169,8 @@ export async function getFulfillmentStatsBySubmitter(
 		 JOIN lyrics l ON l.id = f.lyrics_id
 		 WHERE f.submitter_id = ?
 		   AND l.deleted_at IS NULL
-		   AND NOT ${AUTO_HIDE_PREDICATE_JOINED}`
+		   AND NOT ${AUTO_HIDE_PREDICATE_JOINED}
+		   AND NOT ${uncreditedSince("l.video_id", "f.fulfilled_at")}`
 	)
 		.bind(submitterId)
 		.first<{ count: number; demand: number }>()

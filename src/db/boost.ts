@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { aiSong, uncreditedSince } from "@/db/ai-songs"
 import { isCommittee } from "@/db/committee"
 import { releaseBookmarksForItem } from "@/db/council-bookmarks"
 import { type CouncilSource, recordCouncilEvent } from "@/db/council-events"
@@ -26,6 +27,7 @@ export type BoostResult =
 				| "lyric_not_found"
 				| "self"
 				| "target_committee"
+				| "ai_generated"
 				| "over_quota"
 				| "already_boosted"
 				| "rejected"
@@ -61,6 +63,7 @@ export async function getQuota(env: Env, boosterId: number): Promise<BoostQuota>
 		 WHERE l.submitter_id = ? AND l.created_at >= ? AND l.created_at < ?
 		   AND l.deleted_at IS NULL
 		   AND NOT ${AUTO_HIDE_PREDICATE_JOINED}
+		   AND NOT ${uncreditedSince("l.video_id", "l.created_at")}
 		   AND NOT EXISTS (SELECT 1 FROM rejections rj WHERE rj.lyrics_id = l.id AND rj.revoked_at IS NULL)`
 	)
 		.bind(boosterId, monthStart, boosterId, lastMonthStart, boosterId, lastMonthStart, monthStart)
@@ -96,12 +99,14 @@ export async function createBoost(
 	}
 
 	const lyric = await env.DB.prepare(
-		"SELECT submitter_id, committee_approved_at FROM lyrics WHERE id = ? AND deleted_at IS NULL"
+		`SELECT submitter_id, committee_approved_at, ${aiSong("video_id")} AS ai_generated
+		 FROM lyrics WHERE id = ? AND deleted_at IS NULL`
 	)
 		.bind(lyricsId)
 		.first<{
 			submitter_id: number | string | null
 			committee_approved_at: number | null
+			ai_generated: boolean
 		}>()
 	if (!lyric) {
 		return { ok: false, reason: "lyric_not_found" }
@@ -113,6 +118,9 @@ export async function createBoost(
 	}
 	if (submitterId != null && (await isCommittee(env, submitterId))) {
 		return { ok: false, reason: "target_committee" }
+	}
+	if (lyric.ai_generated) {
+		return { ok: false, reason: "ai_generated" }
 	}
 
 	let result: BoostResult

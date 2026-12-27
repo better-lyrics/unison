@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { uncreditedSince } from "@/db/ai-songs"
 import { AVATAR_COLUMNS, AVATAR_JOINS, type AvatarRow, avatarUrlForRow } from "@/db/avatar-join"
 import { getBadgeSummaries } from "@/db/badge-summary"
 import { cappedCredit, joinedAfterCredit, unconfirmedCredit } from "@/db/board-credit"
@@ -308,6 +309,7 @@ async function queryCuratorBoard(env: Env, limit: number): Promise<CuratorLeader
 		     WHERE deleted_at IS NULL
 		       AND submitter_id IS NOT NULL
 		       AND NOT ${AUTO_HIDE_PREDICATE}
+		       AND NOT ${uncreditedSince("video_id", "created_at")}
 		     GROUP BY submitter_id
 		   ) credited
 		 ) agg
@@ -319,6 +321,7 @@ async function queryCuratorBoard(env: Env, limit: number): Promise<CuratorLeader
 		   FROM request_fulfillments f
 		   JOIN lyrics l ON l.id = f.lyrics_id
 		   WHERE l.deleted_at IS NULL AND NOT ${AUTO_HIDE_PREDICATE_JOINED}
+		     AND NOT ${uncreditedSince("l.video_id", "f.fulfilled_at")}
 		   GROUP BY f.submitter_id
 		 ) ff ON ff.submitter_id = u.id
 		 ${AVATAR_JOINS}

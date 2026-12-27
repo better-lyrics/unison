@@ -1,3 +1,4 @@
+import { aiSong } from "@/db/ai-songs"
 import { isCommittee } from "@/db/committee"
 import { releaseBookmarksForItem } from "@/db/council-bookmarks"
 import { type CouncilSource, recordCouncilEvent } from "@/db/council-events"
@@ -48,6 +49,7 @@ const CANDIDATE_COLUMNS = `l.id, l.video_id, l.song, l.artist, l.format, l.score
 const SEAL_ELIGIBLE_JOINED = `${UNDECIDED_LYRIC_JOINED}
 	AND l.effective_score > 0
 	AND NOT ${AUTO_HIDE_PREDICATE_JOINED}
+	AND NOT ${aiSong("l.video_id")}
 	AND NOT EXISTS (SELECT 1 FROM committee_members c WHERE c.user_id = l.submitter_id)`
 
 export async function getSealCandidates(
