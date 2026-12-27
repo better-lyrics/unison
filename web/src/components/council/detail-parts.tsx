@@ -1,5 +1,6 @@
 import { AuthorBadges } from "@/components/AuthorBadges"
 import { Kbd } from "@/components/Kbd"
+import { AiTag } from "@/components/SongTag"
 import { SongThumbnail } from "@/components/SongThumbnail"
 import { UserAvatar } from "@/components/UserAvatar"
 import { YouTubeMusicIcon } from "@/components/icons/YouTubeMusicIcon"
@@ -24,12 +25,14 @@ export function DetailHeader({
   videoId,
   title,
   artist,
+  aiGenerated,
   chips,
   songLink,
 }: {
   videoId: string
   title: string
   artist: string
+  aiGenerated?: boolean
   chips: ReactNode
   songLink?: { href: string; label: string }
 }) {
@@ -44,7 +47,10 @@ export function DetailHeader({
       <div className="min-w-0">
         <h2 className="text-[26px] leading-[1.2] font-bold tracking-[-0.01em] text-balance">{title}</h2>
         <div className="mt-1 text-sm text-unison-text-secondary">{artist}</div>
-        <div className="mt-3 flex flex-wrap gap-1.5">{chips}</div>
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {aiGenerated ? <AiTag className="inline-flex h-6 items-center px-2" /> : null}
+          {chips}
+        </div>
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
           <a href={youTubeMusicUrl(videoId)} target="_blank" rel="noreferrer" className={buttonClass("primary", "sm")}>
             <YouTubeMusicIcon aria-hidden className="size-4" />

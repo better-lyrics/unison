@@ -1,3 +1,4 @@
+import { AiTag } from "@/components/SongTag"
 import { SongThumbnail } from "@/components/SongThumbnail"
 import { UserAvatar } from "@/components/UserAvatar"
 import { VariantBadge } from "@/components/VariantBadge"
@@ -16,7 +17,9 @@ import { languageName } from "@/lib/language"
 
 const SOON_SEC = 12 * 3600
 
-interface TriageRowProps<T extends Bookmarkable & { videoId: string; song: string; artist: string }> {
+type TriageSong = Bookmarkable & { videoId: string; song: string; artist: string; aiGenerated?: boolean }
+
+interface TriageRowProps<T extends TriageSong> {
   triage: Triage<T>
   itemKey: string
   item: T
@@ -27,7 +30,7 @@ interface TriageRowProps<T extends Bookmarkable & { videoId: string; song: strin
   bookmarkable?: boolean
 }
 
-export function TriageRow<T extends Bookmarkable & { videoId: string; song: string; artist: string }>({
+export function TriageRow<T extends TriageSong>({
   triage,
   itemKey,
   item,
@@ -56,7 +59,10 @@ export function TriageRow<T extends Bookmarkable & { videoId: string; song: stri
       >
         <SongThumbnail videoId={item.videoId} song={item.song} artist={item.artist} className="size-11" />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm leading-tight font-medium">{title}</div>
+          <div className="flex min-w-0 items-center gap-2 text-sm leading-tight font-medium">
+            <span className="min-w-0 truncate">{title}</span>
+            {item.aiGenerated ? <AiTag /> : null}
+          </div>
           <div className="mt-px truncate text-xs leading-tight text-unison-text-secondary">{sub}</div>
           <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-unison-text-muted">{meta}</div>
         </div>

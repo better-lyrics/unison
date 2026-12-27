@@ -71,6 +71,7 @@ export interface EditItem {
   videoId: string
   song: string
   artist: string
+  aiGenerated?: boolean
   format: LyricsFormat
   pendingReason: PendingReason
   jevProbability: number | null
@@ -103,6 +104,7 @@ export interface MetadataItem {
   lyricsId: number
   song: string
   artist: string
+  aiGenerated?: boolean
   proposed: SongMetadata
   before: SongMetadata
   proposer: CouncilPerson | null
@@ -149,6 +151,7 @@ export interface CouncilFlag {
   videoId: string
   song: string
   artist: string
+  aiGenerated?: boolean
   submitter: CouncilPerson | null
   openedAt: number
   reports: FlagReport[]

@@ -1,7 +1,7 @@
 import { CodeBlock, CodeLangProvider, type CodeTab, CodeTabs } from "@/components/CodeBlock"
 import { COMPOSER_URL } from "@/lib/composer"
-import type { ReactNode } from "react"
-import { Link } from "react-router-dom"
+import { type ReactNode, useEffect } from "react"
+import { Link, useLocation } from "react-router-dom"
 
 const BASE_URL = "https://unison.betterlyrics.org"
 
@@ -186,6 +186,11 @@ function Code({ children }: { children: ReactNode }) {
 }
 
 export function DocsPage() {
+  const location = useLocation()
+  useEffect(() => {
+    if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
+  }, [location])
+
   return (
     <CodeLangProvider>
       <div className="max-w-2xl space-y-10">

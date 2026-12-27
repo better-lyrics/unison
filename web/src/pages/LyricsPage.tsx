@@ -187,6 +187,7 @@ export function LyricsPage() {
     videoId: variant.videoId,
     song: variant.song,
     artist: variant.artist,
+    aiGenerated: variant.aiGenerated,
   }
   const actionsFor = (suggestion: NonNullable<typeof waiting>, shownContent: SuggestionContent) =>
     previewActions(viewer, { submitterKeyId: variant?.submitter?.keyId ?? null, suggestion, content: shownContent })

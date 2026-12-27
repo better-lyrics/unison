@@ -45,6 +45,7 @@ export function MetadataDetail({ item, needed, now, meKeyId, onApprove, onReject
         videoId={item.videoId}
         title={item.song}
         artist={item.artist}
+        aiGenerated={item.aiGenerated}
         chips={
           <Chip>
             {item.approvers.length} of {needed} approvals

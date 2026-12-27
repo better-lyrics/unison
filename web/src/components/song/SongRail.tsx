@@ -63,6 +63,23 @@ function RailPerson({ person }: RailPersonProps) {
   )
 }
 
+function AiGeneratedNote() {
+  return (
+    <div className="mt-[18px] rounded-xl bg-white/[0.06] px-3.5 py-3">
+      <p className="text-[13px] font-bold text-unison-text">AI-generated song</p>
+      <p className="mt-[3px] text-[12.5px] leading-normal text-pretty text-(--ink-2)">
+        You can still vote on it, but it doesn't earn reputation, XP or badges.{" "}
+        <Link
+          to="/docs#ai-generated-songs"
+          className="whitespace-nowrap font-semibold text-unison-text underline decoration-white/30 underline-offset-3"
+        >
+          Why?
+        </Link>
+      </p>
+    </div>
+  )
+}
+
 function Stats({ variant, versions }: { variant: VariantFull; versions: number }) {
   const seal = variant.marks?.find((mark) => mark.type === "seal")
   const revision = variant.revision
@@ -82,6 +99,7 @@ function Stats({ variant, versions }: { variant: VariantFull; versions: number }
         <Stat tip={VOTES_TIP} label="Votes" value={formatCompact(variant.voteCount)} />
         <Stat label={versions === 1 ? "Version" : "Versions"} value={versions} />
       </div>
+      {variant.aiGenerated ? <AiGeneratedNote /> : null}
       {seal || variant.isrc || revision ? (
         <div className="mt-[18px] flex flex-col gap-2.5 pt-3.5 text-[13px] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
           {seal ? (

@@ -1,4 +1,5 @@
 import { Kbd } from "@/components/Kbd"
+import { AiTag } from "@/components/SongTag"
 import { SongThumbnail } from "@/components/SongThumbnail"
 import { Bone, skeletonKeys } from "@/components/skeleton"
 import { cn } from "@/lib/cn"
@@ -39,7 +40,10 @@ export function SearchDropdown({ status, results, activeIndex, getRowProps }: Se
             >
               <SongThumbnail videoId={hit.videoId} song={hit.song} artist={hit.artist} className="size-10" />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium text-unison-text">{hit.song}</p>
+                <p className="flex min-w-0 items-center gap-2 text-sm font-medium text-unison-text">
+                  <span className="min-w-0 truncate">{hit.song}</span>
+                  {hit.aiGenerated ? <AiTag /> : null}
+                </p>
                 <p className="truncate text-xs text-unison-text-secondary">{hit.artist}</p>
               </div>
             </div>

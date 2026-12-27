@@ -84,6 +84,7 @@ export interface UserSubmission {
   videoId: string
   song: string
   artist: string
+  aiGenerated?: boolean
   album?: string
   duration: number
   format: "ttml" | "lrc" | "plain"
@@ -109,6 +110,7 @@ export interface LyricsSearchHit {
   videoId: string
   song: string
   artist: string
+  aiGenerated?: boolean
   album?: string
   isrc?: string
   duration: number
@@ -179,6 +181,7 @@ export interface VariantSummary {
   videoId: string
   song: string
   artist: string
+  aiGenerated?: boolean
   album?: string
   isrc?: string
   format: LyricsFormat

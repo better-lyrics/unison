@@ -1,4 +1,5 @@
 import { type DiffMode, DiffView } from "@/components/DiffView"
+import { AiTag } from "@/components/SongTag"
 import { SongThumbnail } from "@/components/SongThumbnail"
 import { UserAvatar } from "@/components/UserAvatar"
 import { ActionBar, type ActionLayout, ConfirmStep, StepAnchor } from "@/components/council/ActionBar"
@@ -205,7 +206,12 @@ export function SuggestionChangesDialog({
               className="size-[88px] rounded-xl outline outline-1 -outline-offset-1 outline-white/10"
             />
             <div className="min-w-0">
-              <h2 className="text-2xl leading-[1.2] font-bold tracking-[-0.01em] text-balance">{item.song}</h2>
+              <div className="flex min-w-0 items-start gap-2">
+                <h2 className="min-w-0 text-2xl leading-[1.2] font-bold tracking-[-0.01em] text-balance wrap-anywhere">
+                  {item.song}
+                </h2>
+                {item.aiGenerated ? <AiTag className="mt-[5px]" /> : null}
+              </div>
               <p className="mt-1 text-sm text-unison-text-secondary">{item.artist}</p>
               {previewPath ? (
                 <Link

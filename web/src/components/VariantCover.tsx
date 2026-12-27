@@ -1,3 +1,4 @@
+import { AiTag } from "@/components/SongTag"
 import { useArtworkCover, youtubeThumbnailFallbackUrl, youtubeThumbnailUrl } from "@/lib/artwork"
 import type { VariantFull } from "@/lib/types"
 import { IconPlayerPlayFilled } from "@tabler/icons-react"
@@ -5,8 +6,9 @@ import { IconPlayerPlayFilled } from "@tabler/icons-react"
 function TrackHeading({ variant }: { variant: VariantFull }) {
   return (
     <div>
-      <div className="truncate text-[20px] font-bold leading-tight tracking-[-0.01em] text-unison-text">
-        {variant.song}
+      <div className="flex min-w-0 items-center gap-2 text-[20px] font-bold leading-tight tracking-[-0.01em] text-unison-text">
+        <span className="min-w-0 truncate">{variant.song}</span>
+        {variant.aiGenerated ? <AiTag /> : null}
       </div>
       <div className="mt-0.5 flex min-w-0 items-baseline text-[13px]">
         <span className="min-w-0 flex-[0_1_auto] truncate text-unison-text-secondary">{variant.artist}</span>

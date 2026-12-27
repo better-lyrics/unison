@@ -1,4 +1,5 @@
 import { Kbd, KeySteps } from "@/components/Kbd"
+import { AiTag } from "@/components/SongTag"
 import { SongThumbnail } from "@/components/SongThumbnail"
 import { useCouncilEdits, useCouncilMembers, useCouncilQueue } from "@/hooks/useCouncilData"
 import { cn } from "@/lib/cn"
@@ -13,6 +14,7 @@ interface Command {
   group: string
   label: string
   icon: ReactNode
+  aiGenerated?: boolean
   end?: ReactNode
   to: string
 }
@@ -53,6 +55,7 @@ function useCommands(): Command[] {
       group: "Items",
       label: `${e.song} · ${e.artist}`,
       icon: <SongThumbnail videoId={e.videoId} song={e.song} artist={e.artist} className="size-6 rounded" />,
+      aiGenerated: e.aiGenerated,
       end: <span className="text-xs text-unison-text-muted">Edit</span>,
       to: `/council/edits?item=${e.revisionId}`,
     })),
@@ -171,7 +174,8 @@ function MenuBody({ inputRef, onClose }: { inputRef: React.RefObject<HTMLInputEl
                   )}
                 >
                   {command.icon}
-                  <span className="truncate">{command.label}</span>
+                  <span className="min-w-0 truncate">{command.label}</span>
+                  {command.aiGenerated ? <AiTag /> : null}
                   {command.end ? <span className="ml-auto flex shrink-0 gap-0.5">{command.end}</span> : null}
                   {i === current && !command.end ? (
                     <IconArrowRight aria-hidden className="ml-auto size-3.5 opacity-60" stroke={1.5} />

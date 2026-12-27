@@ -232,6 +232,11 @@ export function SongHero({ variant, versions, art, player, lyricsTools }: SongHe
           <Tooltip label={CONFIDENCE_TIP}>
             <span className={TAG_PILL}>{`${titleCase(variant.confidence)} confidence`}</span>
           </Tooltip>
+          {variant.aiGenerated ? (
+            <Tooltip label="Labelled as made with AI.">
+              <span className={TAG_PILL}>AI-generated</span>
+            </Tooltip>
+          ) : null}
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2 [text-shadow:none] max-sm:col-span-2 max-sm:mt-3">
           <motion.button
