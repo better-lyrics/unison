@@ -26,6 +26,7 @@ import { backfillVideoLinks } from "@/jobs/backfill-video-links"
 import { backfillXp } from "@/jobs/backfill-xp"
 import { checkSoleConfirmers } from "@/jobs/board-credit"
 import { cleanupFulfilledRequests } from "@/jobs/cleanup-fulfilled-requests"
+import { checkAiSongs } from "@/jobs/check-ai-songs"
 import { runDumpJob } from "@/jobs/dump"
 import { evictContestedPrimaries } from "@/jobs/evict-primary-caches"
 import { pruneNotifications, queueOwnerReminders } from "@/jobs/notifications"
@@ -269,6 +270,21 @@ const app = new Elysia({ adapter: node() })
 					}
 				} catch (err) {
 					cronLog.error("fresh upload release failed", { error: (err as Error).message })
+				}
+			},
+		})
+	)
+	.use(
+		cron({
+			name: "ai-songs",
+			pattern: config.aiSongs.schedule,
+			timezone: "UTC",
+			async run() {
+				try {
+					const result = await checkAiSongs(env)
+					if (result.checked > 0) cronLog.info("song label check complete", result)
+				} catch (err) {
+					cronLog.error("song label check failed", { error: (err as Error).message })
 				}
 			},
 		})

@@ -663,6 +663,21 @@ export async function invalidateCacheForSubmitter(
 	)
 }
 
+export async function invalidateCacheForHomeVideos(env: Env, videoIds: string[]): Promise<void> {
+	const linked = await env.DB.prepare(
+		`SELECT DISTINCT link.video_id
+		FROM lyrics_video_ids link
+		JOIN lyrics l ON l.id = link.lyrics_id
+		WHERE l.video_id = ANY(?::text[]) AND l.deleted_at IS NULL`
+	)
+		.bind(videoIds)
+		.all<{ video_id: string }>()
+	await invalidateCacheForVideos(env, [
+		...new Set([...videoIds, ...linked.results.map((r) => r.video_id)]),
+	])
+	await evictFeedCaches(env)
+}
+
 export async function invalidateCacheForEditor(
 	env: Env,
 	keyId: string,
