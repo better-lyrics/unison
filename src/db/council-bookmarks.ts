@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { aiSong } from "@/db/ai-songs"
 import { isCommittee } from "@/db/committee"
 import { type CouncilSource, recordCouncilEvent } from "@/db/council-events"
 import { type CouncilPerson, type PersonDecor, toCouncilPerson } from "@/db/council-person"
@@ -64,9 +65,11 @@ interface BookmarkRow {
 	created_at: number | string
 }
 
+const SEALABLE_LYRIC = `${UNDECIDED_LYRIC_JOINED} AND NOT ${aiSong("l.video_id")}`
+
 const HELD_ITEM = `EXISTS (SELECT 1 FROM committee_members c WHERE c.user_id = b.user_id)
 	AND CASE WHEN b.item_type = 'seal'
-		THEN EXISTS (SELECT 1 FROM lyrics l WHERE l.id = b.item_id AND ${UNDECIDED_LYRIC_JOINED})
+		THEN EXISTS (SELECT 1 FROM lyrics l WHERE l.id = b.item_id AND ${SEALABLE_LYRIC})
 		ELSE EXISTS (SELECT 1 FROM lyric_revisions r JOIN lyrics l ON l.id = r.lyrics_id
 			WHERE r.id = b.item_id AND r.status = 'pending' AND NOT ${bannedSuggestionSql("r", "l")})
 	END`
@@ -139,9 +142,7 @@ async function itemLyricsId(
 	const row =
 		itemType === "seal"
 			? await db
-					.prepare(
-						`SELECT l.id AS lyrics_id FROM lyrics l WHERE l.id = ? AND ${UNDECIDED_LYRIC_JOINED}`
-					)
+					.prepare(`SELECT l.id AS lyrics_id FROM lyrics l WHERE l.id = ? AND ${SEALABLE_LYRIC}`)
 					.bind(itemId)
 					.first<{ lyrics_id: number | string }>()
 			: await db

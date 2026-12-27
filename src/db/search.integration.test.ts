@@ -262,6 +262,12 @@ describeIntegration("searchByQuery (integration)", () => {
 					voteCount: 0,
 				},
 				{
+					videoId: "spkDays0004",
+					song: "Speakerphone Mornings",
+					artist: "Paper Lantern",
+					text: "nothing shared at all",
+				},
+				{
 					videoId: "quietHarb03",
 					song: "Quiet Harbor",
 					artist: "Marlow",
@@ -277,6 +283,10 @@ describeIntegration("searchByQuery (integration)", () => {
 			const place = (song: string) => byTitle.findIndex((r) => r.id === ids.get(song))
 			expect(place("Speakerphone Nights (Live)")).toBeGreaterThanOrEqual(0)
 			expect(place("Speakerphone Nights")).toBeGreaterThan(place("Speakerphone Nights (Live)"))
+			expect(byTitle[place("Speakerphone Mornings")].match_score).toBeGreaterThanOrEqual(
+				config.search.strongMatch
+			)
+			expect(place("Speakerphone Mornings")).toBeGreaterThan(place("Speakerphone Nights"))
 			expect(place("Quiet Harbor")).toBeGreaterThan(place("Speakerphone Nights"))
 
 			const byVideoId = await searchByQuery(db.env, "izrUfSWD4lA", 20)

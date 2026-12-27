@@ -1,5 +1,6 @@
 import { CodeBlock, CodeLangProvider, type CodeTab, CodeTabs } from "@/components/CodeBlock"
 import { COMPOSER_URL } from "@/lib/composer"
+import { scrollToStart } from "@/lib/scroll"
 import { type ReactNode, useEffect } from "react"
 import { Link, useLocation } from "react-router-dom"
 
@@ -188,7 +189,7 @@ function Code({ children }: { children: ReactNode }) {
 export function DocsPage() {
   const location = useLocation()
   useEffect(() => {
-    if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView()
+    if (location.hash) scrollToStart(document.getElementById(location.hash.slice(1)))
   }, [location])
 
   return (
