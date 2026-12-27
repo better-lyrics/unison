@@ -82,6 +82,16 @@ The [dump](#database-dump) license requires the Unison credit. The submitter cre
 
 Every lyric on Unison was submitted by someone in the community, for free. Seeing their name next to their work is how they get thanked, and it helps bring in the next contributor. The link matters as much as the name: a listener who spots a wrong line follows it to the song page to vote, report or submit a fix, so the lyrics in your app get better over time.
 
+## AI-generated songs
+
+Unison is for human creativity. We don't want AI replacing the people who make music. It's useful as a tool, and we use it that way on Unison's code. But if AI wrote and performed a song, we won't reward or promote it.
+
+You can still submit lyrics for those songs and vote, but you won't earn any reputation, XP, badges, seals or leaderboard credit. They stay off the home page, and the API marks them as AI-generated. If an artist only used AI to clean up a recording or master a track, the song counts like any other.
+
+We go by YouTube's "Made with AI" label. It misses songs, and sometimes it's wrong. If it's on a song you made yourself, [let us know](https://discord.gg/UsHE3d5fWF) and we'll fix it.
+
+Further reading: [Bandcamp](https://blog.bandcamp.com/2026/01/13/keeping-bandcamp-human/), [TIDAL](https://tidal.com/magazine/article/our-defense-of-human-creativity-begins/1-99824) and [Deezer](https://www.deezer.com/explore/en-us/features/ai-labelling/) on AI-generated music.
+
 ## Endpoints
 
 | Method | Path | What it does | Signed |
@@ -227,6 +237,8 @@ The `q` parameter searches across video ID, ISRC, metadata (song/artist/album vi
 - `high`: the same as `medium`, and the upvotes come from both harsh and generous raters.
 
 `editors` lists the people whose suggested edits to the lyric went live, newest first, up to 10. Each entry has `keyId`, `displayName` and `avatarUrl`. The field is left out when nobody else has edited the lyric.
+
+`aiGenerated: true` means YouTube labels the song as made with AI. If the field is missing, we don't know of a label, so don't show the song as human-made.
 
 ### Submitting
 
@@ -439,6 +451,10 @@ Council members review lyrics that have a positive score and aren't hidden, star
 ### How do I earn XP?
 
 You earn XP when something you did holds up: one of your lyrics reaches medium confidence, your vote agrees with where the community lands, or you fill someone's request. Submitting or voting alone earns nothing.
+
+### Why didn't I get credit for a song?
+
+It may be marked as AI-generated. Those songs don't earn reputation, XP or badges. See [AI-generated songs](#ai-generated-songs). If the mark is wrong, [let us know](https://discord.gg/UsHE3d5fWF).
 
 ### Is there a rate limit?
 

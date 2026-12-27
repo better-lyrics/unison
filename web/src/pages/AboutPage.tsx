@@ -37,6 +37,14 @@ export function AboutPage() {
       </section>
 
       <section className="space-y-3">
+        <h2 className="text-lg font-semibold text-unison-text">AI-generated songs</h2>
+        <p className="text-sm leading-relaxed text-unison-text-secondary">
+          Unison is for human creativity, and we don't want AI replacing the people who make music. You can add lyrics
+          to AI-generated songs, but they don't earn reputation, XP, badges or a spot on the leaderboard.
+        </p>
+      </section>
+
+      <section className="space-y-3">
         <h2 className="text-lg font-semibold text-unison-text">How to contribute</h2>
         <p className="text-sm leading-relaxed text-unison-text-secondary">
           Install Better Lyrics. With a YT Music song open, the player footer has the buttons you need. Click "Request

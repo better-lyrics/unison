@@ -309,12 +309,73 @@ export function DocsPage() {
           </p>
         </section>
 
+        <section id="ai-generated-songs" className="scroll-mt-8 space-y-3">
+          <h2 className="text-lg font-semibold text-unison-text">AI-generated songs</h2>
+          <p className="text-sm leading-relaxed text-unison-text-secondary">
+            Unison is for human creativity. We don't want AI replacing the people who make music. It's useful as a tool,
+            and we use it that way on Unison's code. But if AI wrote and performed a song, we won't reward or promote
+            it.
+          </p>
+          <p className="text-sm leading-relaxed text-unison-text-secondary">
+            You can still submit lyrics for those songs and vote, but you won't earn any reputation, XP, badges, seals
+            or leaderboard credit. They stay off the home page, and the API marks them as AI-generated. If an artist
+            only used AI to clean up a recording or master a track, the song counts like any other.
+          </p>
+          <p className="text-sm leading-relaxed text-unison-text-secondary">
+            We go by YouTube's "Made with AI" label. It misses songs, and sometimes it's wrong. If it's on a song you
+            made yourself,{" "}
+            <a
+              href="https://discord.gg/UsHE3d5fWF"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-unison-text transition-colors hover:text-unison-text-secondary"
+            >
+              let us know
+            </a>{" "}
+            and we'll fix it.
+          </p>
+          <p className="text-sm leading-relaxed text-unison-text-secondary">
+            Further reading:{" "}
+            <a
+              href="https://blog.bandcamp.com/2026/01/13/keeping-bandcamp-human/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-unison-text transition-colors hover:text-unison-text-secondary"
+            >
+              Bandcamp
+            </a>
+            ,{" "}
+            <a
+              href="https://tidal.com/magazine/article/our-defense-of-human-creativity-begins/1-99824"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-unison-text transition-colors hover:text-unison-text-secondary"
+            >
+              TIDAL
+            </a>{" "}
+            and{" "}
+            <a
+              href="https://www.deezer.com/explore/en-us/features/ai-labelling/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-unison-text transition-colors hover:text-unison-text-secondary"
+            >
+              Deezer
+            </a>{" "}
+            on AI-generated music.
+          </p>
+        </section>
+
         <section className="space-y-3">
           <h2 className="text-lg font-semibold text-unison-text">Fetch by video</h2>
           <p className="text-sm leading-relaxed text-unison-text-secondary">
             <Code>GET /lyrics?v=&lt;videoId&gt;</Code> returns the single best version for that video. The fields you
             need to render are <Code>lyrics</Code>, <Code>format</Code>, and <Code>syncType</Code>;{" "}
             <Code>confidence</Code> tells you how much the community has vetted it. A miss returns <Code>404</Code>.
+          </p>
+          <p className="text-sm leading-relaxed text-unison-text-secondary">
+            <Code>aiGenerated: true</Code> means YouTube labels the song as made with AI. If the field is missing, we
+            don't know of a label, so don't show the song as human-made.
           </p>
           <CodeTabs tabs={fetchTabs(VIDEO_URL)} />
           <CodeBlock code={VIDEO_RESPONSE} language="json" label="JSON response" />

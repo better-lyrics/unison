@@ -136,6 +136,8 @@ Every concept has one owner. Some of them, so you know the pattern:
 - Supporter badge: memberships written only by `src/db/supporters.ts`, standing derived on read by
   `SUPPORTER_STANDING_JOIN` in `src/db/supporter-standing.ts` (never stored in `badge_awards`),
   webhook parsing in `src/utils/bmc-webhook.ts`, the only BMC API caller is `src/infra/bmc.ts`.
+- Labelled songs: `src/db/ai-songs.ts` (`aiSong`, `uncreditedSince`), checked by
+  `src/jobs/check-ai-songs.ts`. Requests never call YouTube.
 - Lyric content and revisions: `src/db/lyric-revisions.ts`, `src/services/lyric-revisions.ts`.
   Suggested edits: `src/utils/lyric-patch.ts`.
 - TTML checks: `src/utils/validation.ts`, repairs in `src/utils/ttml-repair.ts`. Video ids:
