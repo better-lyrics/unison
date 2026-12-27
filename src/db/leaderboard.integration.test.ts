@@ -316,12 +316,13 @@ describeIntegration("curator leaderboard (integration)", () => {
 		})
 	})
 
-	it("credits an AI song only if it was submitted before the cutoff", async () => {
+	it("counts a new AI song as a submission but gives it no positive credit", async () => {
 		const { creditFrom } = config.aiSongs
 		const { id: curator, keyId } = await seedUser()
 		const songs = [
 			{ videoId: "eQJ9IWoclhk", score: 1, at: creditFrom - 60, ai: true },
 			{ videoId: "izrUfSWD4lA", score: 2, at: creditFrom, ai: true },
+			{ videoId: "9iot-A3dHqg", score: -1, at: creditFrom, ai: true },
 			{ videoId: "Ei8UnOPJX7w", score: 4, at: creditFrom, ai: false },
 		]
 		for (const song of songs) {
@@ -343,8 +344,8 @@ describeIntegration("curator leaderboard (integration)", () => {
 
 		expect(row).toMatchObject({
 			keyId,
-			score: 5,
-			submissionCount: 2,
+			score: 4,
+			submissionCount: 4,
 			fulfilledCount: 2,
 			fulfilledDemand: 5,
 		})

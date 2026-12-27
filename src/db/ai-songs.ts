@@ -20,16 +20,18 @@ export async function recordLabel(
 	videoId: string,
 	labelled: boolean | null
 ): Promise<boolean> {
+	const { recheckSec, recheckUnansweredSec } = config.aiSongs
+	const recheckEarlierSec = labelled === null ? recheckSec - recheckUnansweredSec : 0
 	const row = await env.DB.prepare(
 		`WITH before AS (SELECT ${MARKED} AS marked FROM song_ai_labels WHERE video_id = ?)
 		INSERT INTO song_ai_labels (video_id, labelled, checked_at)
-		VALUES (?, COALESCE(?::BOOLEAN, FALSE), ${NOW_EPOCH})
+		VALUES (?, COALESCE(?::BOOLEAN, FALSE), ${NOW_EPOCH} - ?)
 		ON CONFLICT (video_id) DO UPDATE SET
 			labelled = COALESCE(?::BOOLEAN, song_ai_labels.labelled),
 			checked_at = EXCLUDED.checked_at
 		RETURNING ${MARKED} <> COALESCE((SELECT marked FROM before), FALSE) AS changed`
 	)
-		.bind(videoId, videoId, labelled, labelled)
+		.bind(videoId, videoId, labelled, recheckEarlierSec, labelled)
 		.first<{ changed: boolean }>()
 	return row?.changed ?? false
 }

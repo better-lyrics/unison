@@ -65,6 +65,7 @@ const defaults = {
 		runBudgetMs: 240_000,
 		delayMs: 1000,
 		recheckSec: 30 * 86400,
+		recheckUnansweredSec: 86400,
 		breaker: {
 			threshold: 5,
 			baseOpenMs: 15 * 60_000,

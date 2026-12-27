@@ -21,8 +21,10 @@ export const CURATOR_LEADERBOARD_CACHE_KEY = "leaderboard:users"
 
 const curatorBoardCacheKey = (limit: number) => `${CURATOR_LEADERBOARD_CACHE_KEY}:board:${limit}`
 
-const CREDITED_SCORE_EXPR =
-	"CASE WHEN loyal_only THEN LEAST(effective_score, 0) ELSE effective_score END"
+const CREDITED_SCORE_EXPR = `CASE
+	WHEN loyal_only OR ${uncreditedSince("video_id", "created_at")} THEN LEAST(effective_score, 0)
+	ELSE effective_score
+END`
 
 const TIERED_CURATORS_CACHE_KEY = `${CURATOR_LEADERBOARD_CACHE_KEY}:tiered`
 
@@ -312,7 +314,6 @@ async function queryCuratorBoard(env: Env, limit: number): Promise<CuratorLeader
 		     WHERE deleted_at IS NULL
 		       AND submitter_id IS NOT NULL
 		       AND NOT ${AUTO_HIDE_PREDICATE}
-		       AND NOT ${uncreditedSince("video_id", "created_at")}
 		     GROUP BY submitter_id
 		   ) credited
 		 ) agg

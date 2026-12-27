@@ -77,6 +77,16 @@ describeIntegration("song labels (integration)", () => {
 		expect((await stored("izrUfSWD4lA")).marked).toBe(true)
 	})
 
+	it("asks again after a day when YouTube gave no answer", async () => {
+		await addLyric("izrUfSWD4lA")
+		await recordLabel(db.env, "izrUfSWD4lA", null)
+		expect(await videosToCheck(db.env, 10)).toEqual([])
+		await db.pool.query("UPDATE song_ai_labels SET checked_at = checked_at - $1::INTEGER", [
+			DAY + 60,
+		])
+		expect(await videosToCheck(db.env, 10)).toEqual(["izrUfSWD4lA"])
+	})
+
 	it("checks new videos first, then stale ones, and skips recent ones", async () => {
 		for (const id of ["staleVideo1", "newVideo001", "freshVideo1"]) await addLyric(id)
 		await checkedAgo("staleVideo1", 40 * DAY)
