@@ -1,5 +1,6 @@
 import { config } from "@/config"
 import {
+	FEED_SORTS,
 	type FeedFilters,
 	buildFilterFragments,
 	buildOrderByClause,
@@ -28,17 +29,19 @@ const FEED_COLUMNS = `
 const GLOBAL_FEED_PREFIX = "feed:global:"
 const SEALED_FEED_PREFIX = "feed:sealed:"
 
-export async function evictFeedCaches(env: Env): Promise<number> {
-	let cleared = 0
-	for (const prefix of [GLOBAL_FEED_PREFIX, SEALED_FEED_PREFIX]) {
-		const keys = await env.CACHE.keys(`${prefix}*`)
-		for (const key of keys) await env.CACHE.delete(key)
-		cleared += keys.length
-	}
-	return cleared
+const FEED_CACHE_KEYS = Array.from({ length: config.feed.maxLimit }, (_, i) => i + 1).flatMap(
+	(limit) =>
+		FEED_SORTS.flatMap((sort) =>
+			[false, true].flatMap((sealed) => globalFeedCacheKey(limit, { sort, sealed }) ?? [])
+		)
+)
+
+export async function evictFeedCaches(env: Env): Promise<void> {
+	await Promise.all(FEED_CACHE_KEYS.map((key) => env.CACHE.delete(key)))
 }
 
 function globalFeedCacheKey(limit: number, filters: FeedFilters): string | null {
+	if (!Number.isInteger(limit) || limit < 1 || limit > config.feed.maxLimit) return null
 	if (!hasAnyFilter(filters)) return `${GLOBAL_FEED_PREFIX}${limit}`
 	const { sealed, sort, sortDir, ...rest } = filters
 	if (sortDir === "asc" || Object.values(rest).some((value) => value !== undefined)) return null

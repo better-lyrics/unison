@@ -190,8 +190,7 @@ describe("backfillSyncType", () => {
 
 		await backfillSyncType(env)
 
-		expect(cache.keysCalls.filter((p) => p === "feed:global:*")).toHaveLength(1)
-		expect(cache.deleteCalls).toContain("feed:global:20")
+		expect(cache.deleteCalls.filter((k) => k === "feed:global:20")).toHaveLength(1)
 		expect(cache.deleteCalls).toContain("feed:global:50")
 		expect(cache.deleteCalls).not.toContain("unrelated")
 	})
