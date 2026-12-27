@@ -1,6 +1,8 @@
+import { config } from "@/config"
 import type { Env } from "@/types"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { evictFeedCaches, getGlobalFeed, getMySubmissions, getPersonalizedFeed } from "./feed"
+import { FEED_SORTS } from "./feed-filters"
 import { OWNER_HIDE_PREDICATE } from "./predicates"
 
 // -- Mocks -----------------------------------------------------------------
@@ -56,7 +58,7 @@ function createMockDB(queue: unknown[] = []): MockDB {
 interface MockCache {
 	get(key: string): Promise<string | null>
 	put(key?: string, value?: string, opts?: unknown): Promise<void>
-	delete(key: string): Promise<void>
+	delete(...keys: string[]): Promise<void>
 }
 
 function createMockCache(): MockCache {
@@ -636,62 +638,43 @@ describe("feed queries filter deleted rows", () => {
 })
 
 describe("evictFeedCaches", () => {
-	function keyedCache(keys: string[]) {
+	function storeCache(keys: string[] = []) {
 		const store = new Set(keys)
-		const deleted: string[] = []
-		return {
-			deleted,
-			store,
-			cache: {
-				async get() {
-					return null
-				},
-				async put() {},
-				async delete(key: string) {
-					deleted.push(key)
-					store.delete(key)
-				},
-				async keys(pattern: string) {
-					const prefix = pattern.replace(/\*$/, "")
-					return [...store].filter((k) => k.startsWith(prefix))
-				},
+		const cache: MockCache = {
+			async get() {
+				return null
+			},
+			async put(key) {
+				if (key) store.add(key)
+			},
+			async delete(...keys) {
+				for (const key of keys) store.delete(key)
 			},
 		}
+		return { store, cache }
 	}
 
-	it("deletes every global and sealed feed page", async () => {
-		const { cache, deleted } = keyedCache([
-			"feed:global:20",
-			"feed:sealed:default:12",
-			"feed:sealed:top-rated:24",
-		])
-		await evictFeedCaches(createEnv(createMockDB(), cache as unknown as MockCache))
-		expect(deleted.sort()).toEqual([
-			"feed:global:20",
-			"feed:sealed:default:12",
-			"feed:sealed:top-rated:24",
-		])
+	it("regression: clears every page the global feed caches without scanning Redis", async () => {
+		const { store, cache } = storeCache()
+		const env = createEnv(createMockDB(), cache)
+		for (const limit of [1, config.feed.maxLimit, config.feed.maxLimit + 1])
+			for (const sealed of [undefined, true])
+				for (const sort of FEED_SORTS)
+					await getGlobalFeed(env, limit, 0, undefined, { sort, sealed })
+		expect(store.size).toBe(2 * 2 * FEED_SORTS.length)
+
+		await evictFeedCaches(env)
+		expect([...store]).toEqual([])
 	})
 
 	it("leaves every other key alone", async () => {
-		const { cache, store } = keyedCache([
+		const { store, cache } = storeCache([
 			"v:abc",
 			"feed:mine:1",
 			"leaderboard:songs",
 			"feed:global:20",
 		])
-		await evictFeedCaches(createEnv(createMockDB(), cache as unknown as MockCache))
+		await evictFeedCaches(createEnv(createMockDB(), cache))
 		expect([...store].sort()).toEqual(["feed:mine:1", "leaderboard:songs", "v:abc"])
-	})
-
-	it("returns how many keys it cleared", async () => {
-		const { cache } = keyedCache(["feed:global:20", "feed:sealed:default:12", "v:abc"])
-		expect(await evictFeedCaches(createEnv(createMockDB(), cache as unknown as MockCache))).toBe(2)
-	})
-
-	it("is a no-op on an empty cache", async () => {
-		const { cache, deleted } = keyedCache([])
-		await evictFeedCaches(createEnv(createMockDB(), cache as unknown as MockCache))
-		expect(deleted).toEqual([])
 	})
 })

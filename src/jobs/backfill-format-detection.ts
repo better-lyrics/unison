@@ -95,12 +95,11 @@ export async function backfillFormatDetection(
 	}
 
 	if (changed > 0) {
-		const feedKeysCleared = await evictFeedCaches(env)
+		await evictFeedCaches(env)
 		log.info("format backfill complete", {
 			scanned,
 			changed,
 			byTransition: Object.fromEntries(byTransition),
-			feedKeysCleared,
 		})
 	} else {
 		log.info("format backfill complete", { scanned, changed })

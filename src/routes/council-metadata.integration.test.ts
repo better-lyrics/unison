@@ -182,7 +182,7 @@ describeIntegration("council metadata routes (integration)", () => {
 		it("passes at the quorum, rewrites the song and evicts its caches", async () => {
 			db.cache.store.set(`v:${VIDEO}`, "{}")
 			db.cache.store.set("feed:global:20", "[]")
-			db.cache.store.set("feed:sealed:recent:20", "[]")
+			db.cache.store.set("feed:sealed:recently-sealed:20", "[]")
 			const id = await propose()
 			expect((await vote(id, "ola", { approve: true })).json.data.status).toBe("open")
 			expect(db.cache.store.has(`v:${VIDEO}`)).toBe(true)

@@ -41,23 +41,16 @@ function makeMockDB(scripted: Array<unknown[] | unknown>) {
 function makeMockCache(initial: Record<string, string> = {}) {
 	const store = new Map(Object.entries(initial))
 	const deleteCalls: string[] = []
-	const keysCalls: string[] = []
 	return {
 		store,
 		deleteCalls,
-		keysCalls,
 		async get(key: string) {
 			return store.get(key) ?? null
 		},
 		async put() {},
-		async delete(key: string) {
-			deleteCalls.push(key)
-			store.delete(key)
-		},
-		async keys(pattern: string) {
-			keysCalls.push(pattern)
-			const re = new RegExp(`^${pattern.replace(/\*/g, ".*")}$`)
-			return [...store.keys()].filter((k) => re.test(k))
+		async delete(...keys: string[]) {
+			deleteCalls.push(...keys)
+			for (const key of keys) store.delete(key)
 		},
 		async setNX() {
 			return true
@@ -239,8 +232,7 @@ describe("backfillFormatDetection", () => {
 
 		await backfillFormatDetection(env)
 
-		expect(cache.keysCalls.filter((p) => p === "feed:global:*")).toHaveLength(1)
-		expect(cache.deleteCalls).toContain("feed:global:20")
+		expect(cache.deleteCalls.filter((k) => k === "feed:global:20")).toHaveLength(1)
 		expect(cache.deleteCalls).toContain("feed:global:50")
 		expect(cache.deleteCalls).not.toContain("unrelated")
 	})

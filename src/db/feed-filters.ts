@@ -1,6 +1,13 @@
 import { AUTO_HIDE_PREDICATE } from "@/db/predicates"
 
-export type FeedSort = "default" | "newest" | "top-rated" | "most-voted" | "recently-sealed"
+export const FEED_SORTS = [
+	"default",
+	"newest",
+	"top-rated",
+	"most-voted",
+	"recently-sealed",
+] as const
+export type FeedSort = (typeof FEED_SORTS)[number]
 export type FeedSortDir = "desc" | "asc"
 export type FeedSyncType = "richsync" | "linesync" | "plain"
 export type FeedFormat = "lrc" | "ttml" | "plain"
@@ -16,13 +23,7 @@ export interface FeedFilters {
 	sealed?: boolean
 }
 
-const SORT_VALUES = new Set<FeedSort>([
-	"default",
-	"newest",
-	"top-rated",
-	"most-voted",
-	"recently-sealed",
-])
+const SORT_VALUES = new Set<FeedSort>(FEED_SORTS)
 const SORT_DIR_VALUES = new Set<FeedSortDir>(["desc", "asc"])
 const SYNC_TYPE_VALUES = new Set<FeedSyncType>(["richsync", "linesync", "plain"])
 const FORMAT_VALUES = new Set<FeedFormat>(["lrc", "ttml", "plain"])

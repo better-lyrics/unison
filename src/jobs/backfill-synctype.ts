@@ -81,12 +81,11 @@ export async function backfillSyncType(env: Env): Promise<{ scanned: number; cha
 	}
 
 	if (changed > 0) {
-		const feedKeysCleared = await evictFeedCaches(env)
+		await evictFeedCaches(env)
 		log.info("sync_type backfill complete", {
 			scanned,
 			changed,
 			byTransition: Object.fromEntries(byTransition),
-			feedKeysCleared,
 		})
 	} else {
 		log.info("sync_type backfill complete", { scanned, changed })
