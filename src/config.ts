@@ -57,6 +57,20 @@ const defaults = {
 			multiplier: 4,
 		},
 	},
+	aiSongs: {
+		timeoutMs: 10_000,
+		schedule: "*/5 * * * *",
+		perRun: 60,
+		runBudgetMs: 240_000,
+		delayMs: 1000,
+		recheckSec: 30 * 86400,
+		breaker: {
+			threshold: 5,
+			baseOpenMs: 15 * 60_000,
+			maxOpenMs: 4 * 3600_000,
+			multiplier: 2,
+		},
+	},
 	submission: {
 		maxVariantsPerUserPerVideo: 3,
 	},
