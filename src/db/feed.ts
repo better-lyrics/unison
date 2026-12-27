@@ -37,7 +37,7 @@ const FEED_CACHE_KEYS = Array.from({ length: config.feed.maxLimit }, (_, i) => i
 )
 
 export async function evictFeedCaches(env: Env): Promise<void> {
-	await Promise.all(FEED_CACHE_KEYS.map((key) => env.CACHE.delete(key)))
+	await env.CACHE.delete(...FEED_CACHE_KEYS)
 }
 
 function globalFeedCacheKey(limit: number, filters: FeedFilters): string | null {

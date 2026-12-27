@@ -31,17 +31,13 @@ export function makeMemoryCache() {
 		async put(key: string, value: string) {
 			store.set(key, value)
 		},
-		async delete(key: string) {
-			store.delete(key)
+		async delete(...keys: string[]) {
+			for (const key of keys) store.delete(key)
 		},
 		async getDel(key: string) {
 			const value = store.get(key) ?? null
 			store.delete(key)
 			return value
-		},
-		async keys(pattern: string) {
-			const prefix = pattern.replace(/\*$/, "")
-			return [...store.keys()].filter((key) => key.startsWith(prefix))
 		},
 		async setNX(key: string, value: string) {
 			if (store.has(key)) return false

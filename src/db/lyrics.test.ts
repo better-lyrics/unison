@@ -86,11 +86,9 @@ interface MockCache {
 	getCalls: string[]
 	putCalls: { key: string; value: string }[]
 	deleteCalls: string[]
-	keysCalls: string[]
 	get(key: string): Promise<string | null>
 	put(key: string, value: string, opts?: { expirationTtl?: number }): Promise<void>
-	delete(key: string): Promise<void>
-	keys(pattern: string): Promise<string[]>
+	delete(...keys: string[]): Promise<void>
 }
 
 function createMockCache(initial: Record<string, string> = {}): MockCache {
@@ -98,14 +96,12 @@ function createMockCache(initial: Record<string, string> = {}): MockCache {
 	const getCalls: string[] = []
 	const putCalls: { key: string; value: string }[] = []
 	const deleteCalls: string[] = []
-	const keysCalls: string[] = []
 
 	return {
 		store,
 		getCalls,
 		putCalls,
 		deleteCalls,
-		keysCalls,
 		async get(key: string) {
 			getCalls.push(key)
 			return store.get(key) ?? null
@@ -114,14 +110,9 @@ function createMockCache(initial: Record<string, string> = {}): MockCache {
 			putCalls.push({ key, value })
 			store.set(key, value)
 		},
-		async delete(key: string) {
-			deleteCalls.push(key)
-			store.delete(key)
-		},
-		async keys(pattern: string) {
-			keysCalls.push(pattern)
-			const re = new RegExp(`^${pattern.replace(/\*/g, ".*")}$`)
-			return [...store.keys()].filter((k) => re.test(k))
+		async delete(...keys: string[]) {
+			deleteCalls.push(...keys)
+			for (const key of keys) store.delete(key)
 		},
 	}
 }

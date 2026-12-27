@@ -58,7 +58,7 @@ function createMockDB(queue: unknown[] = []): MockDB {
 interface MockCache {
 	get(key: string): Promise<string | null>
 	put(key?: string, value?: string, opts?: unknown): Promise<void>
-	delete(key: string): Promise<void>
+	delete(...keys: string[]): Promise<void>
 }
 
 function createMockCache(): MockCache {
@@ -647,8 +647,8 @@ describe("evictFeedCaches", () => {
 			async put(key) {
 				if (key) store.add(key)
 			},
-			async delete(key) {
-				store.delete(key)
+			async delete(...keys) {
+				for (const key of keys) store.delete(key)
 			},
 		}
 		return { store, cache }

@@ -50,11 +50,15 @@ export class KVCompat {
 		}
 	}
 
-	async delete(key: string): Promise<void> {
+	async delete(...keys: string[]): Promise<void> {
 		try {
-			await this.redis.del(key)
+			await this.redis.del(...keys)
 		} catch (err) {
-			log.warn("cache delete failed", { key, error: (err as Error).message })
+			log.warn("cache delete failed", {
+				key: keys[0],
+				count: keys.length,
+				error: (err as Error).message,
+			})
 		}
 	}
 
@@ -64,22 +68,6 @@ export class KVCompat {
 		} catch (err) {
 			log.warn("cache getDel failed", { key, error: (err as Error).message })
 			return null
-		}
-	}
-
-	async keys(pattern: string): Promise<string[]> {
-		try {
-			const found: string[] = []
-			let cursor = "0"
-			do {
-				const [next, batch] = await this.redis.scan(cursor, "MATCH", pattern, "COUNT", 100)
-				found.push(...batch)
-				cursor = next
-			} while (cursor !== "0")
-			return found
-		} catch (err) {
-			log.warn("cache keys failed", { pattern, error: (err as Error).message })
-			return []
 		}
 	}
 
