@@ -60,3 +60,28 @@ export async function videosToCheck(env: Env, limit: number): Promise<string[]> 
 		.all<{ video_id: string }>()
 	return results.map((r) => r.video_id)
 }
+
+export interface AiSongRow {
+	videoId: string
+	song: string | null
+	artist: string | null
+	labelled: boolean
+	override: boolean | null
+	lyrics: number
+}
+
+export async function listAiSongs(env: Env): Promise<AiSongRow[]> {
+	const { results } = await env.DB.prepare(
+		`SELECT s.video_id AS "videoId", s.labelled, s.override,
+			COALESCE(MIN(l.song), MIN(rs.song)) AS song,
+			COALESCE(MIN(l.artist), MIN(rs.artist)) AS artist,
+			COUNT(l.id)::INTEGER AS lyrics
+		FROM song_ai_labels s
+		LEFT JOIN lyrics l ON l.video_id = s.video_id AND l.deleted_at IS NULL
+		LEFT JOIN requested_songs rs ON rs.video_id = s.video_id
+		WHERE s.labelled OR s.override IS NOT NULL
+		GROUP BY s.video_id
+		ORDER BY artist, song, s.video_id`
+	).all<AiSongRow>()
+	return results
+}

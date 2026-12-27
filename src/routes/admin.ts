@@ -11,12 +11,13 @@ import {
 	restoreFromSnapshot,
 	runMigration,
 } from "@/db/account-migration"
+import { listAiSongs, setOverride } from "@/db/ai-songs"
 import { setBanned } from "@/db/bans"
 import { revokeBoostByAdmin } from "@/db/boost"
 import { addCommittee, listCommittee, removeCommittee, setCouncilAdmin } from "@/db/committee"
 import { getByKeyId } from "@/db/discordLinks"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
-import { invalidateCacheForAccount } from "@/db/lyrics"
+import { invalidateCacheForAccount, invalidateCacheForHomeVideos } from "@/db/lyrics"
 import { linkSupporter, listSupporters, unlinkSupporter } from "@/db/supporters"
 import { type AccountSearchRow, getUserById, getUserByKeyId, searchAccounts } from "@/db/users"
 import { Logger } from "@/infra/logger"
@@ -25,6 +26,7 @@ import type { Env } from "@/types"
 import { isAuthorizedAdmin } from "@/utils/admin-auth"
 import { ErrorCode, buildError } from "@/utils/errors"
 import { shortKeyId } from "@/utils/short-key-id"
+import { VIDEO_ID_HINT, isVideoId } from "@/utils/video-id"
 import { Elysia, NotFoundError, t } from "elysia"
 
 const log = new Logger("admin")
@@ -284,6 +286,28 @@ export const adminRoutes = (env: Env) =>
 				return status(200, { success: true, data: { keyId: params.keyId, banned: false } })
 			},
 			{ params: paramsKeyId }
+		)
+		.get("/ai-songs", async ({ env, status }) =>
+			status(200, { success: true, data: await listAiSongs(env) })
+		)
+		.put(
+			"/ai-songs/:videoId",
+			async ({ env, params, body, status }) => {
+				if (!isVideoId(params.videoId)) {
+					return status(400, buildError(ErrorCode.INVALID_PAYLOAD, { hint: VIDEO_ID_HINT }))
+				}
+				await setOverride(env, params.videoId, body.aiGenerated)
+				await invalidateCacheForHomeVideos(env, [params.videoId])
+				log.info("song label corrected", { videoId: params.videoId, aiGenerated: body.aiGenerated })
+				return status(200, {
+					success: true,
+					data: { videoId: params.videoId, aiGenerated: body.aiGenerated },
+				})
+			},
+			{
+				params: t.Object({ videoId: t.String() }),
+				body: t.Object({ aiGenerated: t.Union([t.Boolean(), t.Null()]) }),
+			}
 		)
 		.get("/committee", async ({ env, status }) => {
 			const rows = await listCommittee(env)

@@ -1,5 +1,9 @@
 import { recordLabel, setOverride, videosToCheck } from "@/db/ai-songs"
-import { type IntegrationDb, describeIntegration, openIntegrationDb } from "@/test/integration-harness"
+import {
+	type IntegrationDb,
+	describeIntegration,
+	openIntegrationDb,
+} from "@/test/integration-harness"
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
 
 const DAY = 86400
