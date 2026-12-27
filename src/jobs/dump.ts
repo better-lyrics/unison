@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import pg from "pg"
 import { config } from "@/config"
+import { aiSong } from "@/db/ai-songs"
 import {
 	BANNED_SUBMITTER_PREDICATE,
 	BANNED_SUBMITTER_PREDICATE_JOINED,
@@ -103,6 +104,7 @@ export async function materializeDumpSchema(env: Env): Promise<void> {
 				.prepare(
 					`CREATE TABLE public_dump.lyrics AS SELECT ${LYRICS_KEEP_COLUMNS},
 					(SELECT u.key_id FROM public.users u WHERE u.id = lyrics.submitter_id) AS submitter_key_id,
+					${aiSong("video_id")} AS ai_generated,
 					? || video_id || ? || id AS url
 				FROM public.lyrics
 				WHERE NOT ${BANNED_SUBMITTER_PREDICATE} AND NOT ${FRESH_SUBMITTER_PREDICATE}`

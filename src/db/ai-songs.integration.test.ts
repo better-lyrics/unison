@@ -1,9 +1,23 @@
 import { recordLabel, setOverride, videosToCheck } from "@/db/ai-songs"
+import { getMySubmissions } from "@/db/feed"
+import {
+	findByIsrc,
+	findBySongArtist,
+	findServedByVideoId,
+	findVariantsByVideoId,
+	getLyricsById,
+	searchByQuery,
+	searchBySongArtist,
+} from "@/db/lyrics"
+import { getSubmissionsByUser } from "@/db/profile"
 import {
 	type IntegrationDb,
 	describeIntegration,
 	openIntegrationDb,
+	seedLyric,
+	seedUser,
 } from "@/test/integration-harness"
+import { readRevisionFixture } from "@/test/lyric-fixtures"
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
 
 const DAY = 86400
@@ -68,5 +82,35 @@ describeIntegration("song labels (integration)", () => {
 		await checkedAgo("staleVideo1", 40 * DAY)
 		await checkedAgo("freshVideo1", DAY)
 		expect(await videosToCheck(db.env, 10)).toEqual(["newVideo001", "staleVideo1"])
+	})
+
+	it("marks an AI song on every way to read a lyric", async () => {
+		await db.pool.query("TRUNCATE users CASCADE")
+		db.cache.store.clear()
+		const keyId = "a".repeat(64)
+		const submitter = await seedUser(db, keyId)
+		const id = await seedLyric(db, submitter, {
+			lyrics: readRevisionFixture("amazing-grace.lrc"),
+			format: "lrc",
+			videoId: "izrUfSWD4lA",
+		})
+		await db.pool.query("UPDATE lyrics SET isrc = 'GBUM71029604' WHERE id = $1", [id])
+		await recordLabel(db.env, "izrUfSWD4lA", true)
+
+		const byVideo = () => findServedByVideoId(db.env, "izrUfSWD4lA")
+		const rows = [
+			(await byVideo())?.row,
+			(await byVideo())?.row,
+			await findByIsrc(db.env, "GBUM71029604"),
+			await findBySongArtist(db.env, "Amazing Grace", "Traditional"),
+			await getLyricsById(db.env, id),
+			...(await findVariantsByVideoId(db.env, "izrUfSWD4lA", 5)),
+			...(await searchBySongArtist(db.env, "Amazing Grace", "Traditional")),
+			...(await searchByQuery(db.env, "amazing grace", 5)),
+			...(await getMySubmissions(db.env, submitter, 5)),
+		]
+		expect(rows.map((row) => row?.ai_generated)).toEqual(Array(9).fill(true))
+		const [tile] = await getSubmissionsByUser(db.env, keyId, 5, null)
+		expect(tile.aiGenerated).toBe(true)
 	})
 })

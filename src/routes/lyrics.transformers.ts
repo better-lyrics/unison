@@ -1,3 +1,4 @@
+import { aiFlag } from "@/db/ai-songs"
 import { editorsOf } from "@/routes/marks"
 import type {
 	Confidence,
@@ -58,6 +59,7 @@ export interface LyricsRowForResponse {
 	held_until?: number | null
 	created_at?: number
 	editor_ids?: number[] | null
+	ai_generated?: boolean
 }
 
 export function toResponse(
@@ -85,6 +87,7 @@ export function toResponse(
 		confidence: row.confidence,
 		hidden: row.hidden ?? false,
 		...(row.held_until == null ? {} : { heldUntil: Number(row.held_until) }),
+		...aiFlag(row.ai_generated),
 		submitter: buildSubmitter(row, submitterActor),
 		...(editors.length ? { editors } : {}),
 		fulfilled: fulfilled ?? undefined,
@@ -114,6 +117,7 @@ export function toSearchResponse(
 		voteCount: row.vote_count,
 		confidence: row.confidence,
 		matchScore: row.match_score,
+		...aiFlag(row.ai_generated),
 		submitter: buildSubmitter(row, submitterActor),
 		marks: marks && marks.length > 0 ? marks : undefined,
 	}

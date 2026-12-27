@@ -57,6 +57,7 @@ const LYRICS_WITH_SUBMITTER = `
 		u.nickname AS submitter_nickname,
 		${OWNER_HIDE_PREDICATE_JOINED} AS hidden,
 		${heldUntil("l.", "u")} AS held_until,
+		${aiSong("l.video_id")} AS ai_generated,
 		(SELECT array_agg(e.author_id ORDER BY e.last_at DESC, e.author_id)
 			FROM (${editorsSql("l")} ORDER BY last_at DESC, author_id LIMIT ${config.revisions.editorCreditLimit}) e
 		) AS editor_ids

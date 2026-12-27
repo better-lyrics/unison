@@ -13,6 +13,7 @@ type LyricIdentity = Pick<
 	| "format"
 	| "lyrics"
 	| "heldUntil"
+	| "aiGenerated"
 > & {
 	submitter?: { keyId: string; displayName: string }
 	editors?: { keyId: string; displayName: string }[]
@@ -26,6 +27,7 @@ export function lyricEtag(lyric: LyricIdentity): string {
 	const credit: unknown[] = [lyric.submitter?.keyId, lyric.submitter?.displayName]
 	if (lyric.editors?.length) credit.push(lyric.editors.map((e) => [e.keyId, e.displayName]))
 	if (lyric.heldUntil !== undefined) credit.push(lyric.heldUntil)
+	if (lyric.aiGenerated) credit.push("ai")
 	const hash = createHash("sha1")
 		.update(
 			JSON.stringify([

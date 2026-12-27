@@ -110,6 +110,7 @@ export interface LyricsRow {
 	hidden?: boolean
 	held_until?: number | null
 	editor_ids?: number[] | null
+	ai_generated?: boolean
 }
 
 export interface BadgeRef {
@@ -181,6 +182,7 @@ export interface LyricsResponse {
 	confidence: Confidence
 	hidden: boolean
 	heldUntil?: number
+	aiGenerated?: boolean
 	submitter?: SubmitterInfo
 	editors?: RevisionEditor[]
 	fulfilled?: LyricsFulfillmentBadge | null
@@ -221,6 +223,7 @@ export interface LyricsSearchResult {
 	committee_approved_by?: number | null
 	match_score: number
 	tier: number
+	ai_generated?: boolean
 }
 
 export interface FeedItem {
@@ -244,6 +247,7 @@ export interface FeedItem {
 	committee_approved_by?: number | null
 	hidden?: boolean
 	held_until?: number | null
+	ai_generated?: boolean
 }
 
 export interface VoteRequest {
@@ -393,6 +397,7 @@ export interface PendingRevisionCard {
 	videoId: string
 	song: string
 	artist: string
+	aiGenerated?: boolean
 	format: LyricsFormat
 	pendingReason: PendingReason
 	jevProbability: number | null
@@ -449,5 +454,6 @@ export interface SuggestionInboxItem {
 	videoId: string
 	song: string
 	artist: string
+	aiGenerated?: boolean
 	suggestion: RevisionSuggestion
 }

@@ -152,6 +152,7 @@ describe("materializeDumpSchema", () => {
 			"created_at",
 			"updated_at",
 			"deleted_at",
+			"ai_generated",
 		]
 		for (const col of expected) {
 			expect(sql).toMatch(new RegExp(`\\b${col}\\b`))

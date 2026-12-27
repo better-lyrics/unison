@@ -11,6 +11,9 @@ export const aiSong = (videoIdColumn: string) =>
 export const uncreditedSince = (videoIdColumn: string, at: string) =>
 	`(${at} >= ${config.aiSongs.creditFrom} AND ${aiSong(videoIdColumn)})`
 
+export const aiFlag = (marked: boolean | undefined): { aiGenerated?: true } =>
+	marked ? { aiGenerated: true } : {}
+
 /** A null label means YouTube gave no answer, so the stored one stays. Returns whether the mark flipped. */
 export async function recordLabel(
 	env: Env,
@@ -61,6 +64,13 @@ export async function videosToCheck(env: Env, limit: number): Promise<string[]> 
 	)
 		.bind(config.aiSongs.recheckSec, limit)
 		.all<{ video_id: string }>()
+	return results.map((r) => r.video_id)
+}
+
+export async function markedVideos(env: Env): Promise<string[]> {
+	const { results } = await env.DB.prepare(
+		`SELECT video_id FROM song_ai_labels WHERE ${MARKED} ORDER BY video_id`
+	).all<{ video_id: string }>()
 	return results.map((r) => r.video_id)
 }
 

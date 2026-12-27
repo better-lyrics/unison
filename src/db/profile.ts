@@ -1,3 +1,4 @@
+import { aiFlag, aiSong } from "@/db/ai-songs"
 import { OWNER_HIDE_PREDICATE_JOINED, heldBySubmitter, heldUntil } from "@/db/predicates"
 import type { Confidence, Env, LyricsFormat } from "@/types"
 
@@ -17,6 +18,7 @@ export interface SubmissionRow {
 	createdAt: number
 	hidden: boolean
 	heldUntil?: number
+	aiGenerated?: boolean
 }
 
 interface RawSubmissionRow {
@@ -35,6 +37,7 @@ interface RawSubmissionRow {
 	created_at: number
 	hidden: boolean
 	held_until: number | null
+	ai_generated: boolean
 }
 
 export async function getLastVoteAt(env: Env, keyId: string): Promise<number | null> {
@@ -122,7 +125,8 @@ export async function getSubmissionsByUser(
 		`SELECT l.id, l.video_id, l.song, l.artist, l.album, l.duration,
 		        l.format, l.sync_type, l.language, l.effective_score,
 		        l.vote_count, l.confidence, l.created_at,
-		        ${OWNER_HIDE_PREDICATE_JOINED} AS hidden, ${heldUntil("l.", "u")} AS held_until
+		        ${OWNER_HIDE_PREDICATE_JOINED} AS hidden, ${heldUntil("l.", "u")} AS held_until,
+		        ${aiSong("l.video_id")} AS ai_generated
 		 FROM lyrics l
 		 JOIN users u ON u.id = l.submitter_id
 		 WHERE ${where}
@@ -148,6 +152,7 @@ export async function getSubmissionsByUser(
 		createdAt: Number(r.created_at),
 		hidden: Boolean(r.hidden),
 		...(viewerIsOwner && r.held_until != null ? { heldUntil: Number(r.held_until) } : {}),
+		...aiFlag(r.ai_generated),
 	}))
 }
 

@@ -144,7 +144,8 @@ export async function getMySubmissions(
 	const orderBy = buildOrderByClause(filters, "created_at DESC, id DESC")
 
 	const sql = `
-		SELECT ${FEED_COLUMNS}, ${OWNER_HIDE_PREDICATE} AS hidden, ${heldUntilOf("lyrics.")} AS held_until
+		SELECT ${FEED_COLUMNS}, ${OWNER_HIDE_PREDICATE} AS hidden, ${heldUntilOf("lyrics.")} AS held_until,
+			${aiSong("video_id")} AS ai_generated
 		FROM lyrics
 		WHERE ${conditions.join(" AND ")}
 		ORDER BY ${orderBy}

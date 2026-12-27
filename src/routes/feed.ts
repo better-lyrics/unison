@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { aiFlag } from "@/db/ai-songs"
 import { getGlobalFeed, getPersonalizedFeed } from "@/db/feed"
 import { parseFeedFilters } from "@/db/feed-filters"
 import { userIdByKeyId } from "@/db/users"
@@ -27,6 +28,7 @@ export function toFeedResponse(row: FeedItem, marks?: Mark[], submitter?: MarkAc
 		createdAt: row.created_at,
 		hidden: row.hidden ?? false,
 		...(row.held_until == null ? {} : { heldUntil: Number(row.held_until) }),
+		...aiFlag(row.ai_generated),
 		marks: marks && marks.length > 0 ? marks : undefined,
 		submitter: submitter ?? undefined,
 	}

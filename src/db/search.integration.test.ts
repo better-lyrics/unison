@@ -172,14 +172,12 @@ describeIntegration("searchByQuery (integration)", () => {
 
 	afterAll(async () => {
 		await db.pool.query("DELETE FROM lyrics_video_ids")
-		await db.pool.query("DELETE FROM song_ai_labels")
 		await wipeRevisionData(db)
 		await db.pool.end()
 	})
 
 	beforeEach(async () => {
 		await db.pool.query("DELETE FROM lyrics_video_ids")
-		await db.pool.query("DELETE FROM song_ai_labels")
 		await wipeRevisionData(db)
 		submitter = await seedUser(db, "searcher")
 		ids.clear()

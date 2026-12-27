@@ -160,7 +160,8 @@ It's a `pg_dump -Fc` against Postgres 18, scoped to a `public_dump` schema
 with `lyrics`, `lyric_editors`, `contributors`, `requested_songs`, and
 `lyrics_requests`. It leaves out accounts, requester ids, individual votes and
 reports. Each lyric keeps its score, vote totals, submitter key id and Unison
-link. `lyric_editors` lists the people whose suggested edits went live on each
+link. `ai_generated` is true when the song is marked as AI-generated.
+`lyric_editors` lists the people whose suggested edits went live on each
 lyric. `contributors` has the display name and profile link of every submitter
 and editor.
 
