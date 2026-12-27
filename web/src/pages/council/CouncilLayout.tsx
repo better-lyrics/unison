@@ -10,7 +10,7 @@ import { Outlet, useNavigate } from "react-router-dom"
 import type { CouncilContext } from "./context"
 
 const SHELL =
-  "-my-8 grid council:min-h-[calc(100dvh-var(--app-header-h))] council:grid-cols-[232px_minmax(0,1fr)] council:gap-x-14"
+  "-my-8 grid grid-cols-1 council:min-h-[calc(100dvh-var(--app-header-h))] council:grid-cols-[232px_minmax(0,1fr)] council:gap-x-14"
 const CONTENT = "min-w-0 pb-30 council:pt-8"
 
 export function CouncilLayout() {

@@ -139,7 +139,7 @@ export function ActionBar(props: ActionBarProps) {
           </button>
           <button type="submit" disabled={busy} className={buttonClass(reject.submitVariant ?? "danger", "sm")}>
             {reject.submitLabel}
-            {shortcuts ? <Kbd keys={["Mod", "Enter"]} /> : null}
+            {shortcuts ? <Kbd keys={["Mod", "Enter"]} className="max-sm:hidden" /> : null}
           </button>
         </div>
       </form>
@@ -174,7 +174,7 @@ export function ActionBar(props: ActionBarProps) {
       >
         <PrimaryIcon aria-hidden className="size-3.5" stroke={1.75} />
         {primary.unavailable ?? primary.label}
-        {primary.unavailable || !shortcuts ? null : <Kbd keys={[primary.shortcut]} className="text-unison-bg/60" />}
+        {primary.unavailable || !shortcuts ? null : <Kbd keys={[primary.shortcut]} className="text-unison-bg/60 max-sm:hidden" />}
       </button>
     )
     const rejectButton = (
@@ -192,7 +192,7 @@ export function ActionBar(props: ActionBarProps) {
       >
         <IconX aria-hidden className="size-3.5" stroke={1.75} />
         {reject.label ?? "Reject"}
-        {shortcuts ? <Kbd keys={["R"]} /> : null}
+        {shortcuts ? <Kbd keys={["R"]} className="max-sm:hidden" /> : null}
       </button>
     )
     const anchorFor = (owner: Mode) =>
@@ -381,7 +381,7 @@ export function ConfirmStep({
         >
           <ConfirmIcon aria-hidden className="size-3.5" stroke={1.75} />
           {label}
-          {shortcut ? <Kbd keys={["Enter"]} className="text-unison-bg/60" /> : null}
+          {shortcut ? <Kbd keys={["Enter"]} className="text-unison-bg/60 max-sm:hidden" /> : null}
         </button>
       </div>
     </div>
@@ -404,7 +404,7 @@ function BookmarkButton({ state, pending, onClick }: { state: BookmarkState; pen
     <button type="button" disabled={pending || capped} onClick={onClick} className={buttonClass("ghost", "sm")}>
       <Icon aria-hidden className="size-3.5" stroke={1.75} />
       {mine ? "Release" : capped ? `${state.cap} of ${state.cap} bookmarks used` : "Bookmark"}
-      {capped ? null : <Kbd keys={["B"]} />}
+      {capped ? null : <Kbd keys={["B"]} className="max-sm:hidden" />}
     </button>
   )
 }
