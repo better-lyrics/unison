@@ -352,7 +352,7 @@ describe("LyricsPage", () => {
     fetchVariants.mockResolvedValue({ variants: [makeSummary({ id: 1 })] })
     fetchVariant.mockResolvedValue({ variant: makeFull({ id: 1, hidden: true }) })
     renderAt(["/song/v1"])
-    await waitFor(() => expect(screen.getByText(/auto-hidden/i)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/hidden from listeners/i)).toBeTruthy())
   })
 
   it("renders VoteControls with the selected variant's score and userVote", async () => {

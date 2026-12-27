@@ -276,7 +276,7 @@ export function SongHero({ variant, versions, art, player, lyricsTools }: SongHe
         <SuggestionWaitingLine variant={variant} />
         {variant.hidden ? (
           <p className="mt-4 text-[13px] font-medium text-unison-warn max-sm:col-span-2">
-            This variant has been auto-hidden by community downvotes.
+            This version is hidden from listeners.
           </p>
         ) : null}
       </div>
