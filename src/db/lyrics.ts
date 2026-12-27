@@ -868,7 +868,7 @@ export async function searchByQuery(
 
 	const ranked = `
 		SELECT * FROM (${sql}) AS deduped
-		ORDER BY (bucket > 0 AND ai_generated), bucket ASC, ROUND(match_score::NUMERIC, 1) DESC, ${RANKING_EXPR} DESC, id ASC
+		ORDER BY bucket ASC, (bucket > 0 AND ai_generated), ROUND(match_score::NUMERIC, 1) DESC, ${RANKING_EXPR} DESC, id ASC
 		LIMIT ?
 	`
 

@@ -245,13 +245,27 @@ describeIntegration("searchByQuery (integration)", () => {
 			for (const f of [...popular, ...extra]) ids.set(f.song, await insertFixture(f))
 		}
 
-		it("ranks an AI song below weaker human matches, unless its video id was searched", async () => {
+		it("ranks an AI song last among equal matches, unless its video id was searched", async () => {
 			await insertAll([
 				{
 					videoId: "izrUfSWD4lA",
 					song: "Speakerphone Nights",
 					artist: "Velvet Circuit",
 					text: "humming down the speakerphone line",
+				},
+				{
+					videoId: "spkNights02",
+					song: "Speakerphone Nights (Live)",
+					artist: "Harbor Lane",
+					text: "nothing in common here",
+					effectiveScore: 0,
+					voteCount: 0,
+				},
+				{
+					videoId: "quietHarb03",
+					song: "Quiet Harbor",
+					artist: "Marlow",
+					text: "speakerphone nights again",
 				},
 			])
 			const aiSong = ids.get("Speakerphone Nights")
@@ -260,8 +274,10 @@ describeIntegration("searchByQuery (integration)", () => {
 			)
 
 			const byTitle = await searchByQuery(db.env, "speakerphone nights", 20)
-			expect(byTitle.map((r) => r.id)).toContain(ids.get("Speakerphone"))
-			expect(byTitle.at(-1)?.id).toBe(aiSong)
+			const place = (song: string) => byTitle.findIndex((r) => r.id === ids.get(song))
+			expect(place("Speakerphone Nights (Live)")).toBeGreaterThanOrEqual(0)
+			expect(place("Speakerphone Nights")).toBeGreaterThan(place("Speakerphone Nights (Live)"))
+			expect(place("Quiet Harbor")).toBeGreaterThan(place("Speakerphone Nights"))
 
 			const byVideoId = await searchByQuery(db.env, "izrUfSWD4lA", 20)
 			expect(byVideoId[0].id).toBe(aiSong)
