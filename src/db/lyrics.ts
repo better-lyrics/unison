@@ -544,7 +544,14 @@ export async function searchBySongArtist(
 	limit = 20
 ): Promise<LyricsRow[]> {
 	const ids = (
-		await songArtistMatches(env, song, artist, duration, album, `${RANKING_EXPR_JOINED} DESC`)
+		await songArtistMatches(
+			env,
+			song,
+			artist,
+			duration,
+			album,
+			`${aiSong("l.video_id")}, ${RANKING_EXPR_JOINED} DESC`
+		)
 	).slice(0, limit)
 	if (ids.length === 0) return []
 

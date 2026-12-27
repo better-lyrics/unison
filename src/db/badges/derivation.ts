@@ -237,7 +237,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	"first-submission": async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM lyrics WHERE submitter_id = ? AND deleted_at IS NULL",
+			`SELECT COUNT(*) AS n FROM lyrics WHERE ${CREDITED_LYRIC}`,
 			userId
 		)
 		return { earned: count > 0 }

@@ -30,7 +30,8 @@ export async function checkAiSongs(env: Env): Promise<AiSongCheck> {
 			let label: boolean | null
 			try {
 				label = await videoAiLabel(videoId)
-				circuit.recordSuccess()
+				if (label === null) circuit.recordFailure()
+				else circuit.recordSuccess()
 			} catch (err) {
 				circuit.recordFailure()
 				log.warn("label check failed", { videoId, error: (err as Error).message })
