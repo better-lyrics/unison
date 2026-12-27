@@ -1,4 +1,6 @@
 import { config } from "@/config"
+import { uncreditedSince } from "@/db/ai-songs"
+import { NOW_EPOCH } from "@/db/predicates"
 import { confirmedEarlyVotesSql } from "@/db/standing"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
@@ -13,10 +15,21 @@ export interface ContributionEvent {
 	refId: number
 }
 
+const earnedOnAiSong = () => `(
+	SELECT 1 FROM lyrics l
+	WHERE e.delta > 0 AND ${uncreditedSince("l.video_id", NOW_EPOCH)}
+		AND l.id = CASE e.ref_type
+			WHEN 'lyric' THEN e.ref_id
+			WHEN 'fulfillment' THEN (SELECT f.lyrics_id FROM request_fulfillments f WHERE f.id = e.ref_id)
+		END
+)`
+
 export async function addEvent(env: Env, event: ContributionEvent): Promise<boolean> {
 	const row = await env.DB.prepare(
 		`INSERT INTO contribution_events (user_id, delta, kind, ref_type, ref_id)
-		 VALUES (?, ?, ?, ?, ?)
+		 SELECT * FROM (VALUES (?::INTEGER, ?::INTEGER, ?::TEXT, ?::TEXT, ?::INTEGER))
+			AS e (user_id, delta, kind, ref_type, ref_id)
+		 WHERE NOT EXISTS ${earnedOnAiSong()}
 		 ON CONFLICT (user_id, kind, ref_type, ref_id) DO NOTHING
 		 RETURNING id`
 	)

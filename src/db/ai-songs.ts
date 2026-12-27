@@ -8,6 +8,9 @@ const MARKED = "COALESCE(override, labelled)"
 export const aiSong = (videoIdColumn: string) =>
 	`(${videoIdColumn} IN (SELECT video_id FROM song_ai_labels WHERE ${MARKED}))`
 
+export const uncreditedSince = (videoIdColumn: string, at: string) =>
+	`(${at} >= ${config.aiSongs.creditFrom} AND ${aiSong(videoIdColumn)})`
+
 /** A null label means YouTube gave no answer, so the stored one stays. Returns whether the mark flipped. */
 export async function recordLabel(
 	env: Env,

@@ -4,8 +4,15 @@ import { D1Compat } from "@/infra/database"
 import { wipeCouncilTables } from "@/test/integration-harness"
 import type { Env } from "@/types"
 import pg from "pg"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
-import { addEvent, awardConfidenceXp, awardFirstForSongXp, getXp } from "./contribution-events"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import {
+	addEvent,
+	awardConfidenceXp,
+	awardFirstForSongXp,
+	awardPenaltyXp,
+	awardRequestFilledXp,
+	getXp,
+} from "./contribution-events"
 
 const { Pool } = pg
 
@@ -41,6 +48,7 @@ describeIntegration("contribution events (integration)", () => {
 		await pool.query("DELETE FROM contribution_events")
 		await pool.query("DELETE FROM votes")
 		await pool.query("DELETE FROM reports")
+		await pool.query("DELETE FROM request_fulfillments")
 		await pool.query("DELETE FROM lyrics")
 		await wipeCouncilTables(pool)
 		await pool.query("DELETE FROM users")
@@ -246,6 +254,37 @@ describeIntegration("contribution events (integration)", () => {
 			expect(await kindCount(userId, "reached-medium")).toBe(1)
 			expect(await kindCount(userId, "reached-high")).toBe(1)
 			expect(await getXp(env, userId)).toBe(40)
+		})
+	})
+
+	describe("AI songs", () => {
+		const { creditFrom } = config.aiSongs
+		const startAt = (at: number) => Object.assign(config.aiSongs, { creditFrom: at })
+		afterEach(async () => {
+			startAt(creditFrom)
+			await pool.query("DELETE FROM song_ai_labels")
+		})
+
+		it("gives no XP for any lyric reward, but still takes the penalty", async () => {
+			startAt(0)
+			const userId = await seedUser("key-ai")
+			const lyricsId = await insertLyric(userId, "izrUfSWD4lA")
+			await pool.query(
+				"INSERT INTO song_ai_labels (video_id, labelled) VALUES ('izrUfSWD4lA', TRUE)"
+			)
+			const fulfilled = await one<{ id: string }>(
+				`INSERT INTO request_fulfillments (video_id, lyrics_id, submitter_id, demand_snapshot, request_count_snapshot)
+				 VALUES ('izrUfSWD4lA', $1, $2, 1, 1) RETURNING id`,
+				[lyricsId, userId]
+			)
+
+			await awardConfidenceXp(env, userId, lyricsId, "high")
+			await awardFirstForSongXp(env, userId, lyricsId, "izrUfSWD4lA", "high")
+			await awardRequestFilledXp(env, userId, Number(fulfilled.id))
+			expect(await getXp(env, userId)).toBe(0)
+
+			await awardPenaltyXp(env, userId, lyricsId)
+			expect(await getXp(env, userId)).toBe(config.gamification.xp.weights.penalized)
 		})
 	})
 
