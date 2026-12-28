@@ -109,10 +109,7 @@ export function createEnv(): Env {
 	const pool = getPool(databaseUrl)
 	const redis = getRedis(redisUrl)
 	const unlimited = readFlag("RATE_LIMITS_DISABLED")
-	const limiter = ({
-		maxRequests,
-		windowSeconds,
-	}: { maxRequests: number; windowSeconds: number }) =>
+	const limiter = ({ maxRequests, windowSeconds }: { maxRequests: number; windowSeconds: number }) =>
 		new RedisRateLimiter(redis, unlimited ? Number.MAX_SAFE_INTEGER : maxRequests, windowSeconds)
 
 	return {
