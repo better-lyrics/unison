@@ -56,6 +56,7 @@ describeIntegration("boost store (integration)", () => {
 		await pool.query("DELETE FROM votes")
 		await pool.query("DELETE FROM reports")
 		await pool.query("DELETE FROM lyrics")
+		await pool.query("DELETE FROM song_ai_labels")
 		await wipeCouncilTables(pool)
 		await pool.query("DELETE FROM users")
 		await pool.query("DELETE FROM public_keys")
@@ -184,6 +185,22 @@ describeIntegration("boost store (integration)", () => {
 			}
 			const result = await createBoost(env, booster, ids[3], "web")
 			expect(result).toEqual({ ok: false, reason: "over_quota" })
+		})
+
+		it("ai_generated when the song is labelled, without using the quota", async () => {
+			const booster = await newUser()
+			await addToCommittee(booster)
+			const lyricsId = await insertLyric(await newUser(), "izrUfSWD4lA")
+			await pool.query(
+				"INSERT INTO song_ai_labels (video_id, labelled) VALUES ('izrUfSWD4lA', TRUE)"
+			)
+
+			expect(await createBoost(env, booster, lyricsId, "web")).toEqual({
+				ok: false,
+				reason: "ai_generated",
+			})
+			expect(await activeBoostRow(lyricsId)).toBeUndefined()
+			expect((await getQuota(env, booster)).used).toBe(0)
 		})
 
 		it("rejected when the lyric has an active council rejection", async () => {

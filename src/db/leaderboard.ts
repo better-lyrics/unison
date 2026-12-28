@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { aiSong, uncreditedSince } from "@/db/ai-songs"
 import { AVATAR_COLUMNS, AVATAR_JOINS, type AvatarRow, avatarUrlForRow } from "@/db/avatar-join"
 import { getBadgeSummaries } from "@/db/badge-summary"
 import { cappedCredit, joinedAfterCredit, unconfirmedCredit } from "@/db/board-credit"
@@ -20,8 +21,10 @@ export const CURATOR_LEADERBOARD_CACHE_KEY = "leaderboard:users"
 
 const curatorBoardCacheKey = (limit: number) => `${CURATOR_LEADERBOARD_CACHE_KEY}:board:${limit}`
 
-const CREDITED_SCORE_EXPR =
-	"CASE WHEN loyal_only THEN LEAST(effective_score, 0) ELSE effective_score END"
+const CREDITED_SCORE_EXPR = `CASE
+	WHEN loyal_only OR ${uncreditedSince("video_id", "created_at")} THEN LEAST(effective_score, 0)
+	ELSE effective_score
+END`
 
 const TIERED_CURATORS_CACHE_KEY = `${CURATOR_LEADERBOARD_CACHE_KEY}:tiered`
 
@@ -91,6 +94,7 @@ async function queryMostWanted(env: Env, limit: number): Promise<MostWantedRow[]
 		 JOIN requested_songs rs ON rs.video_id = lr.video_id
 		 WHERE lr.created_at > ?
 		   AND ${noServableSyncedVariantServes("lr.video_id")}
+		   AND NOT ${aiSong("lr.video_id")}
 		 GROUP BY rs.video_id, rs.song, rs.artist, rs.thumbnail_url
 		 ORDER BY demand DESC, rs.video_id ASC
 		 LIMIT ?`
@@ -124,6 +128,7 @@ export async function getMostWantedPage(
 	 JOIN requested_songs rs ON rs.video_id = lr.video_id
 	 WHERE lr.created_at > ?
 	   AND ${noServableSyncedVariantServes("lr.video_id")}
+	   AND NOT ${aiSong("lr.video_id")}
 	 GROUP BY rs.video_id, rs.song, rs.artist, rs.thumbnail_url
 	 ${havingClause}
 	 ORDER BY demand DESC, rs.video_id ASC
@@ -169,6 +174,7 @@ async function queryNeedsFixing(env: Env, limit: number): Promise<NeedsFixingRow
 		   WHERE sync_type IN ('linesync', 'richsync')
 		     AND deleted_at IS NULL
 		     AND NOT ${AUTO_HIDE_PREDICATE}
+		     AND NOT ${aiSong("video_id")}
 		   ORDER BY video_id, ${RANKING_EXPR} DESC
 		 )
 		 SELECT ts.video_id, ts.song, ts.artist, rs.thumbnail_url,
@@ -319,6 +325,7 @@ async function queryCuratorBoard(env: Env, limit: number): Promise<CuratorLeader
 		   FROM request_fulfillments f
 		   JOIN lyrics l ON l.id = f.lyrics_id
 		   WHERE l.deleted_at IS NULL AND NOT ${AUTO_HIDE_PREDICATE_JOINED}
+		     AND NOT ${uncreditedSince("l.video_id", "f.fulfilled_at")}
 		   GROUP BY f.submitter_id
 		 ) ff ON ff.submitter_id = u.id
 		 ${AVATAR_JOINS}

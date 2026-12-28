@@ -22,6 +22,7 @@ const BOOST_ERROR: Record<
 	lyric_not_found: { status: 404, code: ErrorCode.NOT_FOUND },
 	self: { status: 400, code: ErrorCode.BOOST_SELF },
 	target_committee: { status: 400, code: ErrorCode.BOOST_TARGET_COMMITTEE },
+	ai_generated: { status: 409, code: ErrorCode.BOOST_AI_GENERATED },
 	over_quota: { status: 429, code: ErrorCode.BOOST_QUOTA_EXCEEDED },
 	already_boosted: { status: 409, code: ErrorCode.BOOST_ALREADY_ACTIVE },
 	rejected: { status: 409, code: ErrorCode.SEAL_BLOCKED_BY_REJECTION },

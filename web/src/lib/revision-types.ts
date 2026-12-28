@@ -95,5 +95,6 @@ export interface SuggestionInboxItem {
   videoId: string
   song: string
   artist: string
+  aiGenerated?: boolean
   suggestion: RevisionSuggestion
 }

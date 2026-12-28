@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { aiSong } from "@/db/ai-songs"
 import {
 	FEED_SORTS,
 	type FeedFilters,
@@ -77,6 +78,7 @@ export async function getGlobalFeed(
 		`NOT ${BANNED_SUBMITTER_PREDICATE}`,
 		`NOT ${FRESH_SUBMITTER_PREDICATE}`,
 		`NOT ${REPORT_HIDE_PREDICATE}`,
+		`NOT ${aiSong("video_id")}`,
 	]
 	const params: (number | string)[] = []
 
@@ -142,7 +144,8 @@ export async function getMySubmissions(
 	const orderBy = buildOrderByClause(filters, "created_at DESC, id DESC")
 
 	const sql = `
-		SELECT ${FEED_COLUMNS}, ${OWNER_HIDE_PREDICATE} AS hidden, ${heldUntilOf("lyrics.")} AS held_until
+		SELECT ${FEED_COLUMNS}, ${OWNER_HIDE_PREDICATE} AS hidden, ${heldUntilOf("lyrics.")} AS held_until,
+			${aiSong("video_id")} AS ai_generated
 		FROM lyrics
 		WHERE ${conditions.join(" AND ")}
 		ORDER BY ${orderBy}
@@ -199,6 +202,7 @@ export async function getPersonalizedFeed(
 		`NOT ${BANNED_SUBMITTER_PREDICATE}`,
 		`NOT ${FRESH_SUBMITTER_PREDICATE}`,
 		`NOT ${REPORT_HIDE_PREDICATE}`,
+		`NOT ${aiSong("video_id")}`,
 		...fragments.conditions,
 	]
 

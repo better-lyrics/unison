@@ -165,6 +165,7 @@ export async function wipeRevisionData(db: IntegrationDb): Promise<void> {
 	await db.pool.query("DELETE FROM votes")
 	await db.pool.query("DELETE FROM reports")
 	await db.pool.query("DELETE FROM lyrics")
+	await db.pool.query("DELETE FROM song_ai_labels")
 	await db.pool.query(
 		"UPDATE users SET vote_strike_id = NULL, ban_cohort_id = NULL WHERE vote_strike_id IS NOT NULL OR ban_cohort_id IS NOT NULL"
 	)

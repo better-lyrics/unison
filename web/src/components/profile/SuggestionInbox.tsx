@@ -1,4 +1,5 @@
 import { EmptyState } from "@/components/EmptyState"
+import { AiTag } from "@/components/SongTag"
 import { SongThumbnail } from "@/components/SongThumbnail"
 import { SectionHeading } from "@/components/profile/SectionHeading"
 import {
@@ -119,7 +120,10 @@ function InboxRow({
       >
         <SongThumbnail videoId={item.videoId} song={item.song} artist={item.artist} className="size-11 rounded-md" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm leading-tight font-medium">{item.song}</span>
+          <span className="flex min-w-0 items-center gap-2 text-sm leading-tight font-medium">
+            <span className="min-w-0 truncate">{item.song}</span>
+            {item.aiGenerated ? <AiTag /> : null}
+          </span>
           <span className="mt-px flex min-w-0 items-center gap-1.5 text-xs leading-tight text-unison-text-secondary">
             <span className="truncate">{`${item.artist} · suggested by`}</span>
             <SuggestionAuthor suggestion={suggestion} className="size-4" />

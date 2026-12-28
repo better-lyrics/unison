@@ -117,6 +117,32 @@ describeIntegration("derived reputation (integration)", () => {
 		expect(await reputationOf(voter)).toBeCloseTo(config.reputation.default)
 	})
 
+	it("counts a vote on an AI song only if it was cast before the cutoff", async () => {
+		const submitter = await user()
+		const lyric = await consensusLyric(submitter, 0.9)
+		await db.pool.query(
+			"INSERT INTO song_ai_labels (video_id, labelled) SELECT video_id, TRUE FROM lyrics WHERE id = $1",
+			[lyric]
+		)
+		const early = await user()
+		const late = await user()
+		await vote(lyric, early, 1)
+		await vote(lyric, late, 1)
+		const castAt = (userId: number, at: number) =>
+			db.pool.query("UPDATE votes SET first_cast_at = $2 WHERE user_id = $1", [userId, at])
+		await castAt(early, config.aiSongs.creditFrom - 60)
+		await castAt(late, config.aiSongs.creditFrom)
+		await db.pool.query(
+			"UPDATE votes SET first_cast_at = $3 WHERE lyrics_id = $1 AND user_id <> ALL($2::int[])",
+			[lyric, [early, late], config.aiSongs.creditFrom + 60]
+		)
+
+		await updateReputations(db.env)
+
+		expect(await reputationOf(early)).toBeCloseTo(1.1)
+		expect(await reputationOf(late)).toBeCloseTo(config.reputation.default)
+	})
+
 	it("scoped run only touches the given users", async () => {
 		const submitter = await user()
 		const lyric = await consensusLyric(submitter, 0.9)

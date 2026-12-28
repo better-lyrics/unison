@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { aiFlag, aiSong } from "@/db/ai-songs"
 import { AVATAR_COLUMNS, AVATAR_JOINS, type AvatarRow, avatarUrlForRow } from "@/db/avatar-join"
 import {
 	bannedSuggestionSql,
@@ -126,6 +127,7 @@ export interface PendingRevisionRow {
 	suggestion: boolean
 	ownerless: boolean
 	author_note: string | null
+	ai_generated: boolean
 }
 
 export async function loadLyricState(
@@ -843,7 +845,8 @@ export async function listPendingRevisionRows(
 				live.rev_no AS live_rev_no, live.lyrics AS live_lyrics, live.format AS live_format,
 				live.language AS live_language, live.isrc AS live_isrc,
 				u.key_id AS author_key_id, u.nickname AS author_nickname,
-				${patchSql("r", "l")} AS suggestion, ${ownerlessSql("l")} AS ownerless, r.author_note
+				${patchSql("r", "l")} AS suggestion, ${ownerlessSql("l")} AS ownerless, r.author_note,
+				${aiSong("l.video_id")} AS ai_generated
 			FROM lyric_revisions r
 			JOIN lyrics l ON l.id = r.lyrics_id AND l.deleted_at IS NULL
 			JOIN lyric_revisions live ON live.id = l.current_revision_id
@@ -863,6 +866,7 @@ interface SuggestionInboxRow extends SuggestionColumns {
 	video_id: string
 	song: string
 	artist: string
+	ai_generated: boolean
 }
 
 export async function listSuggestionsForOwner(
@@ -872,7 +876,8 @@ export async function listSuggestionsForOwner(
 ): Promise<SuggestionInboxItem[]> {
 	const { results } = await db
 		.prepare(
-			`SELECT l.id AS lyrics_id, l.video_id, l.song, l.artist, ${SUGGESTION_COLUMNS}
+			`SELECT l.id AS lyrics_id, l.video_id, l.song, l.artist,
+				${aiSong("l.video_id")} AS ai_generated, ${SUGGESTION_COLUMNS}
 			FROM lyrics l
 			JOIN ${suggestionJoin("NULL")}
 			WHERE l.submitter_id = ? AND l.deleted_at IS NULL
@@ -890,6 +895,7 @@ export async function listSuggestionsForOwner(
 						videoId: row.video_id,
 						song: row.song,
 						artist: row.artist,
+						...aiFlag(row.ai_generated),
 						suggestion,
 					},
 				]

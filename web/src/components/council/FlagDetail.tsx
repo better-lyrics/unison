@@ -55,6 +55,7 @@ export function FlagDetail({ item, needed, now, meKeyId, onRemove, onKeep, busy 
         videoId={item.videoId}
         title={item.song}
         artist={item.artist}
+        aiGenerated={item.aiGenerated}
         chips={
           <Chip>
             Remove {item.removers.length} of {needed}

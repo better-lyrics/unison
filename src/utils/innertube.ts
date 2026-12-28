@@ -65,6 +65,28 @@ export async function videoArtwork(videoId: string): Promise<string | null> {
 	return null
 }
 
+const DESCRIPTION_ITEMS =
+	"engagementPanels.engagementPanelSectionListRenderer.content.structuredDescriptionContentRenderer.items"
+const AI_LABEL_MASK = `${DESCRIPTION_ITEMS}.howThisWasMadeSectionViewModel,${DESCRIPTION_ITEMS}.itemSectionRenderer`
+const AI_LABEL_LINK = "support.google.com/youtube/answer/15447836"
+
+// Matches the help link because the label text is translated and YouTube serves two layouts.
+export function readAiLabel(body: string): boolean | null {
+	if (!body.includes('"items"')) return null
+	return body.includes(AI_LABEL_LINK)
+}
+
+export async function videoAiLabel(videoId: string): Promise<boolean | null> {
+	const yt = await getInnertube()
+	const res = await yt.session.http.fetch("/next", {
+		method: "POST",
+		headers: { "content-type": "application/json", "x-goog-fieldmask": AI_LABEL_MASK },
+		body: JSON.stringify({ videoId }),
+		signal: AbortSignal.timeout(config.aiSongs.timeoutMs),
+	})
+	return readAiLabel(await res.text())
+}
+
 async function playerDurationSeconds(yt: Innertube, videoId: string): Promise<number | null> {
 	const info = await yt.getBasicInfo(videoId, { client: BASIC_INFO_CLIENT })
 	const duration = validSeconds(info.basic_info?.duration)

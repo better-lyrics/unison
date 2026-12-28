@@ -76,6 +76,7 @@ export function EditDetail(props: EditDetailProps) {
         videoId={item.videoId}
         title={item.song}
         artist={item.artist}
+        aiGenerated={item.aiGenerated}
         songLink={
           item.suggestion
             ? { href: suggestionPreviewPath(item, item.revisionId), label: "Preview on song page" }

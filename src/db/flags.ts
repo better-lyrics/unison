@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { aiFlag, aiSong } from "@/db/ai-songs"
 import { isCommittee } from "@/db/committee"
 import { type CouncilEventKind, type CouncilSource, recordCouncilEvent } from "@/db/council-events"
 import { invalidateCacheForLyric, softDeleteLyrics } from "@/db/lyrics"
@@ -91,6 +92,7 @@ export interface OpenFlag {
 	videoId: string
 	song: string
 	artist: string
+	aiGenerated?: boolean
 	submitterId: number | null
 	openedAt: number
 	reports: FlagReport[]
@@ -308,6 +310,7 @@ interface FlagRow {
 	video_id: string
 	song: string
 	artist: string
+	ai_generated: boolean
 	submitter_id: number | null
 	opened_at: number
 	status: CaseStatus
@@ -327,7 +330,7 @@ async function listFlags(
 ): Promise<RecentFlag[]> {
 	const rows = await env.DB.prepare(
 		`SELECT c.id, c.source, c.lyrics_id, l.video_id, l.song, l.artist, l.submitter_id,
-				c.opened_at, c.status, c.decided_at,
+				${aiSong("l.video_id")} AS ai_generated, c.opened_at, c.status, c.decided_at,
 				CASE WHEN c.source = 'votes' THEN json_build_object(
 					'up', l.upvotes, 'down', (
 						SELECT COUNT(*) FROM votes v JOIN users u ON u.id = v.user_id
@@ -386,6 +389,7 @@ async function listFlags(
 		videoId: r.video_id,
 		song: r.song,
 		artist: r.artist,
+		...aiFlag(r.ai_generated),
 		submitterId: r.submitter_id === null ? null : Number(r.submitter_id),
 		openedAt: Number(r.opened_at),
 		status: r.status,

@@ -1,6 +1,14 @@
-import { Elysia, t } from "elysia"
+import { aiFlag } from "@/db/ai-songs"
 import { findBySongArtist, findByVideoId } from "@/db/lyrics"
-import type { Env } from "@/types"
+import type { Env, LyricsRow } from "@/types"
+import { Elysia, t } from "elysia"
+
+const toCompat = (row: LyricsRow) => ({
+	lyrics: row.lyrics,
+	format: row.format,
+	isrc: row.isrc || undefined,
+	...aiFlag(row.ai_generated),
+})
 
 export const compatRoutes = (env: Env) =>
 	new Elysia().decorate("env", env).get(
@@ -12,7 +20,7 @@ export const compatRoutes = (env: Env) =>
 				if (!result) {
 					return status(404, { error: "Not found" })
 				}
-				return { lyrics: result.lyrics, format: result.format, isrc: result.isrc || undefined }
+				return toCompat(result)
 			}
 
 			// Try song/artist (legacy support)
@@ -24,7 +32,7 @@ export const compatRoutes = (env: Env) =>
 				if (!result) {
 					return status(404, { error: "Not found" })
 				}
-				return { lyrics: result.lyrics, format: result.format, isrc: result.isrc || undefined }
+				return toCompat(result)
 			}
 
 			return status(400, { error: "Missing parameters" })

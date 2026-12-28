@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { COMMUNITY_KEY_ID } from "@/config"
+import { COMMUNITY_KEY_ID, config } from "@/config"
 import { D1Compat } from "@/infra/database"
 import { wipeCouncilTables } from "@/test/integration-harness"
 import type { Confidence, Env } from "@/types"
@@ -61,6 +61,7 @@ describeIntegration("badge derivation (integration)", () => {
 		await pool.query("DELETE FROM votes")
 		await pool.query("DELETE FROM reports")
 		await pool.query("DELETE FROM lyrics")
+		await pool.query("DELETE FROM song_ai_labels")
 		await pool.query("DELETE FROM discord_links")
 		await wipeCouncilTables(pool)
 		await pool.query("DELETE FROM users")
@@ -662,6 +663,35 @@ describeIntegration("badge derivation (integration)", () => {
 				["b".repeat(64)]
 			)
 			expect(await run("early-adopter", late.id)).toEqual({ earned: false })
+		})
+	})
+
+	describe("AI songs", () => {
+		it("counts lyrics and votes on an AI song only from before the cutoff", async () => {
+			const { creditFrom } = config.aiSongs
+			const userId = await seedUser()
+			const author = await seedUser()
+			const label = (videoId: string) =>
+				pool.query("INSERT INTO song_ai_labels (video_id, labelled) VALUES ($1, TRUE)", [videoId])
+			for (const [videoId, at] of [
+				["eQJ9IWoclhk", creditFrom - 60],
+				["izrUfSWD4lA", creditFrom],
+			] as const) {
+				const own = await insertLyric({ submitterId: userId, videoId, confidence: "high" })
+				await pool.query("UPDATE lyrics SET created_at = $2 WHERE id = $1", [own, at])
+				await label(videoId)
+			}
+			for (const [videoId, at] of [
+				["aiEarlyVote", creditFrom - 60],
+				["aiLateVoted", creditFrom],
+			] as const) {
+				const winner = await insertLyric({ submitterId: author, videoId, effectiveScore: 0.95 })
+				await seedVote(winner, userId, 1, at)
+				await label(videoId)
+			}
+
+			expect((await run("verified-contributor", userId)).progress?.current).toBe(1)
+			expect((await run("tastemaker", userId)).progress?.current).toBe(1)
 		})
 	})
 

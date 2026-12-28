@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { aiFlag, aiSong } from "@/db/ai-songs"
 import type { SongMetadata } from "@/db/approved-metadata"
 import { isCommittee } from "@/db/committee"
 import { recordCouncilEvent } from "@/db/council-events"
@@ -13,6 +14,7 @@ export interface OpenProposal {
 	id: number
 	videoId: string
 	lyricsId: number
+	aiGenerated?: boolean
 	proposerId: number
 	proposed: SongMetadata
 	before: SongMetadata
@@ -187,14 +189,16 @@ export async function listOpenProposals(env: Env): Promise<OpenProposal[]> {
 	const rows = await env.DB.prepare(
 		`SELECT p.id, p.video_id, p.lyrics_id, p.proposer_id, p.song, p.artist, p.album,
 				p.before_song, p.before_artist, p.before_album, p.created_at,
+				${aiSong("l.video_id")} AS ai_generated,
 				COALESCE(
 					ARRAY_AGG(v.voter_id ORDER BY v.created_at, v.voter_id) FILTER (WHERE v.approve),
 					'{}'
 				) AS approver_ids
 			FROM metadata_proposals p
+			LEFT JOIN lyrics l ON l.id = p.lyrics_id
 			LEFT JOIN metadata_votes v ON v.proposal_id = p.id
 			WHERE p.status = 'open'
-			GROUP BY p.id
+			GROUP BY p.id, l.id
 			ORDER BY p.created_at ASC, p.id ASC`
 	).all<{
 		id: number
@@ -208,12 +212,14 @@ export async function listOpenProposals(env: Env): Promise<OpenProposal[]> {
 		before_artist: string
 		before_album: string | null
 		created_at: number
+		ai_generated: boolean
 		approver_ids: number[]
 	}>()
 	return rows.results.map((r) => ({
 		id: Number(r.id),
 		videoId: r.video_id,
 		lyricsId: Number(r.lyrics_id),
+		...aiFlag(r.ai_generated),
 		proposerId: Number(r.proposer_id),
 		proposed: { song: r.song, artist: r.artist, album: r.album },
 		before: { song: r.before_song, artist: r.before_artist, album: r.before_album },

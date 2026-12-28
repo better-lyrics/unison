@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { uncreditedSince } from "@/db/ai-songs"
 import { defaultFeaturedKeys, parseStoredFeatured } from "@/db/badge-summary"
 import { BADGES } from "@/db/badges/definitions"
 import { DERIVATIONS } from "@/db/badges/derivation"
@@ -98,12 +99,15 @@ export async function evaluateAndAward(env: Env, userId: number): Promise<Awarde
 	return awarded
 }
 
+const EXPERT_LYRIC = `deleted_at IS NULL AND confidence IN ('medium','high')
+	AND NOT ${uncreditedSince("video_id", "created_at")}`
+
 async function computeTopExpertise(env: Env, userId: number): Promise<ExpertiseEntry[]> {
 	const entries: ExpertiseEntry[] = []
 
 	const topArtist = await env.DB.prepare(
 		`SELECT artist, COUNT(*) AS n FROM lyrics
-		 WHERE submitter_id = ? AND deleted_at IS NULL AND confidence IN ('medium','high')
+		 WHERE submitter_id = ? AND ${EXPERT_LYRIC}
 		 GROUP BY artist ORDER BY n DESC, artist ASC LIMIT 1`
 	)
 		.bind(userId)
@@ -113,7 +117,7 @@ async function computeTopExpertise(env: Env, userId: number): Promise<ExpertiseE
 		const rankRow = await env.DB.prepare(
 			`SELECT COUNT(*) + 1 AS rank FROM (
 			   SELECT submitter_id, COUNT(*) AS n FROM lyrics
-			   WHERE artist = ? AND deleted_at IS NULL AND confidence IN ('medium','high')
+			   WHERE artist = ? AND ${EXPERT_LYRIC}
 			     AND submitter_id IS NOT NULL
 			   GROUP BY submitter_id
 			 ) t WHERE t.n > ?`
@@ -125,7 +129,7 @@ async function computeTopExpertise(env: Env, userId: number): Promise<ExpertiseE
 
 	const topLanguage = await env.DB.prepare(
 		`SELECT language, COUNT(*) AS n FROM lyrics
-		 WHERE submitter_id = ? AND deleted_at IS NULL AND confidence IN ('medium','high')
+		 WHERE submitter_id = ? AND ${EXPERT_LYRIC}
 		   AND language IS NOT NULL
 		 GROUP BY language ORDER BY n DESC, language ASC LIMIT 1`
 	)
@@ -136,7 +140,7 @@ async function computeTopExpertise(env: Env, userId: number): Promise<ExpertiseE
 		const rankRow = await env.DB.prepare(
 			`SELECT COUNT(*) + 1 AS rank FROM (
 			   SELECT submitter_id, COUNT(*) AS n FROM lyrics
-			   WHERE language = ? AND deleted_at IS NULL AND confidence IN ('medium','high')
+			   WHERE language = ? AND ${EXPERT_LYRIC}
 			     AND submitter_id IS NOT NULL
 			   GROUP BY submitter_id
 			 ) t WHERE t.n > ?`

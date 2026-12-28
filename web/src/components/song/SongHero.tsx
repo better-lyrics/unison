@@ -199,7 +199,7 @@ export function SongHero({ variant, versions, art, player, lyricsTools }: SongHe
             tabIndex={-1}
             title={variant.song}
             className={cn(
-              "-mr-[0.08em] -mb-[0.08em] line-clamp-2 pr-[0.08em] pb-[0.08em] font-black leading-[1.08] tracking-[-0.035em] text-balance [text-box:trim-start_cap_alphabetic]",
+              "-mt-[0.3em] -mr-[0.08em] -mb-[0.08em] line-clamp-2 pt-[0.3em] pr-[0.08em] pb-[0.08em] font-black leading-[1.08] tracking-[-0.035em] text-balance [text-box:trim-start_cap_alphabetic]",
               artClippedTextShadowClass,
             )}
           >
@@ -232,6 +232,11 @@ export function SongHero({ variant, versions, art, player, lyricsTools }: SongHe
           <Tooltip label={CONFIDENCE_TIP}>
             <span className={TAG_PILL}>{`${titleCase(variant.confidence)} confidence`}</span>
           </Tooltip>
+          {variant.aiGenerated ? (
+            <Tooltip label="Labelled as made with AI.">
+              <span className={TAG_PILL}>AI-generated</span>
+            </Tooltip>
+          ) : null}
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2 [text-shadow:none] max-sm:col-span-2 max-sm:mt-3">
           <motion.button

@@ -1,8 +1,10 @@
 import { config } from "@/config"
+import { aiSong } from "@/db/ai-songs"
 import { approvedMetadata } from "@/db/approved-metadata"
 import { awardPenaltyXp } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
 import { recordFulfillment } from "@/db/fulfillments"
+import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import {
 	AUTO_HIDE_PREDICATE,
 	AUTO_HIDE_WITH_SUBMITTER,
@@ -56,6 +58,7 @@ const LYRICS_WITH_SUBMITTER = `
 		u.nickname AS submitter_nickname,
 		${OWNER_HIDE_PREDICATE_JOINED} AS hidden,
 		${heldUntil("l.", "u")} AS held_until,
+		${aiSong("l.video_id")} AS ai_generated,
 		(SELECT array_agg(e.author_id ORDER BY e.last_at DESC, e.author_id)
 			FROM (${editorsSql("l")} ORDER BY last_at DESC, author_id LIMIT ${config.revisions.editorCreditLimit}) e
 		) AS editor_ids
@@ -549,7 +552,14 @@ export async function searchBySongArtist(
 	limit = 20
 ): Promise<LyricsRow[]> {
 	const ids = (
-		await songArtistMatches(env, song, artist, duration, album, `${RANKING_EXPR_JOINED} DESC`)
+		await songArtistMatches(
+			env,
+			song,
+			artist,
+			duration,
+			album,
+			`${aiSong("l.video_id")}, ${RANKING_EXPR_JOINED} DESC`
+		)
 	).slice(0, limit)
 	if (ids.length === 0) return []
 
@@ -668,6 +678,22 @@ export async function invalidateCacheForSubmitter(
 		rows.results.map((r) => r.video_id),
 		sink
 	)
+}
+
+export async function invalidateCacheForSongLabel(env: Env, videoIds: string[]): Promise<void> {
+	const linked = await env.DB.prepare(
+		`SELECT DISTINCT link.video_id
+		FROM lyrics_video_ids link
+		JOIN lyrics l ON l.id = link.lyrics_id
+		WHERE l.video_id = ANY(?::text[]) AND l.deleted_at IS NULL`
+	)
+		.bind(videoIds)
+		.all<{ video_id: string }>()
+	await invalidateCacheForVideos(env, [
+		...new Set([...videoIds, ...linked.results.map((r) => r.video_id)]),
+	])
+	await evictFeedCaches(env)
+	await invalidateCuratorLeaderboardCache(env)
 }
 
 export async function invalidateCacheForEditor(
@@ -818,7 +844,7 @@ export async function searchByQuery(
 
 	// Buckets: 0 identifier, 1 strong metadata, 2 lyrics text, 3 weak metadata. RANKING_EXPR only breaks relevance ties.
 	const sql = `
-		SELECT DISTINCT ON (id) * FROM (
+		SELECT DISTINCT ON (id) *, ${aiSong("video_id")} AS ai_generated FROM (
 			SELECT ${SEARCH_COLUMNS},
 				1.0::DOUBLE PRECISION AS match_score,
 				1 AS tier,
@@ -858,7 +884,7 @@ export async function searchByQuery(
 
 	const ranked = `
 		SELECT * FROM (${sql}) AS deduped
-		ORDER BY bucket ASC, ROUND(match_score::NUMERIC, 1) DESC, ${RANKING_EXPR} DESC, id ASC
+		ORDER BY bucket ASC, ROUND(match_score::NUMERIC, 1) DESC, (bucket > 0 AND ai_generated), ${RANKING_EXPR} DESC, id ASC
 		LIMIT ?
 	`
 

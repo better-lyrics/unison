@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { uncreditedSince } from "@/db/ai-songs"
 import {
 	COUNTED_VOTER_PREDICATE,
 	COUNTED_VOTE_PREDICATE,
@@ -49,6 +50,7 @@ export const confirmedEarlyVotesSql = ({
 	FROM (${rankedVotes(`v.lyrics_id IN (SELECT id FROM lyrics WHERE ${HAS_VERDICT("")}) AND ${lyricScope}`)}) r
 	JOIN lyrics vl ON vl.id = r.lyrics_id
 	WHERE r.early_rank <= ${earlyVoters} AND ${HAS_VERDICT("vl.")}
+		AND NOT ${uncreditedSince("vl.video_id", "r.counted_from")}
 		${forStanding ? sealCutoff() : ""}
 		AND (vl.committee_approved_at IS NOT NULL OR (
 			SELECT COUNT(*) FROM votes v
@@ -68,6 +70,7 @@ const earnedSql = () => `WITH early AS (${confirmedEarlyVotesSql({
 		JOIN lyrics vl ON vl.id = v.lyrics_id
 		WHERE v.is_self_vote = 0 AND v.created_at > v.first_cast_at AND ${HAS_VERDICT("vl.")}
 			AND ${COUNTED_VOTER_PREDICATE} AND NOT ${RIVAL_DOWNVOTE_EXPR}
+			AND NOT ${uncreditedSince("vl.video_id", "v.created_at")}
 	),
 	points AS (
 		SELECT user_id, submitter_id, CASE WHEN vote = verdict THEN 1 ELSE -1 END AS point,

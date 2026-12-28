@@ -1,10 +1,15 @@
 import { config } from "@/config"
+import { uncreditedSince } from "@/db/ai-songs"
+import { creditedEventSql } from "@/db/contribution-events"
 import { getFulfillmentStatsBySubmitter } from "@/db/fulfillments"
 import { COUNTED_VOTER_PREDICATE, VOTE_COUNTS_NOW, countedFrom } from "@/db/predicates"
 import { getSupporterStanding } from "@/db/supporter-standing"
 import type { Env } from "@/types"
 import { isLinkBlacklisted } from "@/utils/blacklist"
 import { BADGES } from "./definitions"
+
+const CREDITED_LYRIC = `submitter_id = ? AND deleted_at IS NULL
+	AND NOT ${uncreditedSince("video_id", "created_at")}`
 
 export interface BadgeProgress {
 	current: number
@@ -58,7 +63,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	"verified-contributor": async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM lyrics WHERE submitter_id = ? AND deleted_at IS NULL AND confidence IN ('medium','high')",
+			`SELECT COUNT(*) AS n FROM lyrics WHERE ${CREDITED_LYRIC} AND confidence IN ('medium','high')`,
 			userId
 		)
 		return tiered(count, thresholdsFor("verified-contributor"))
@@ -67,7 +72,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	polyglot: async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(DISTINCT language) AS n FROM lyrics WHERE submitter_id = ? AND deleted_at IS NULL AND confidence IN ('medium','high') AND language IS NOT NULL",
+			`SELECT COUNT(DISTINCT language) AS n FROM lyrics WHERE ${CREDITED_LYRIC} AND confidence IN ('medium','high') AND language IS NOT NULL`,
 			userId
 		)
 		return tiered(count, thresholdsFor("polyglot"))
@@ -76,7 +81,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	prolific: async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(DISTINCT video_id) AS n FROM lyrics WHERE submitter_id = ? AND deleted_at IS NULL AND reputation_penalized = FALSE",
+			`SELECT COUNT(DISTINCT video_id) AS n FROM lyrics WHERE ${CREDITED_LYRIC} AND reputation_penalized = FALSE`,
 			userId
 		)
 		return tiered(count, thresholdsFor("prolific"))
@@ -85,7 +90,8 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	firefighter: async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM request_fulfillments WHERE submitter_id = ? AND demand_snapshot >= ?",
+			`SELECT COUNT(*) AS n FROM request_fulfillments WHERE submitter_id = ? AND demand_snapshot >= ?
+			   AND NOT ${uncreditedSince("video_id", "fulfilled_at")}`,
 			userId,
 			config.gamification.badges.firefighterMinDemand
 		)
@@ -95,7 +101,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	"karaoke-master": async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM lyrics WHERE submitter_id = ? AND deleted_at IS NULL AND confidence IN ('medium','high') AND sync_type = 'richsync'",
+			`SELECT COUNT(*) AS n FROM lyrics WHERE ${CREDITED_LYRIC} AND confidence IN ('medium','high') AND sync_type = 'richsync'`,
 			userId
 		)
 		return tiered(count, thresholdsFor("karaoke-master"))
@@ -104,7 +110,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	"line-dancer": async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM lyrics WHERE submitter_id = ? AND deleted_at IS NULL AND confidence IN ('medium','high') AND sync_type = 'linesync'",
+			`SELECT COUNT(*) AS n FROM lyrics WHERE ${CREDITED_LYRIC} AND confidence IN ('medium','high') AND sync_type = 'linesync'`,
 			userId
 		)
 		return tiered(count, thresholdsFor("line-dancer"))
@@ -116,7 +122,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 		const count = await scalar(
 			env,
 			`SELECT COUNT(DISTINCT language) AS n FROM lyrics
-			 WHERE submitter_id = ? AND deleted_at IS NULL AND confidence IN ('medium','high')
+			 WHERE ${CREDITED_LYRIC} AND confidence IN ('medium','high')
 			   AND language IS NOT NULL AND language NOT IN (${placeholders})`,
 			userId,
 			...common
@@ -133,6 +139,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 			 JOIN users u ON u.id = v.user_id
 			 WHERE v.user_id = ? AND v.vote = 1 AND v.is_self_vote = 0 AND ${VOTE_COUNTS_NOW}
 			   AND ${COUNTED_VOTER_PREDICATE}
+			   AND NOT ${uncreditedSince("l.video_id", countedFrom("v"))}
 			   AND l.deleted_at IS NULL AND l.effective_score >= ?
 			   AND (SELECT COUNT(*) FROM votes v2 JOIN users u ON u.id = v2.user_id
 				WHERE v2.lyrics_id = v.lyrics_id AND ${COUNTED_VOTER_PREDICATE}
@@ -159,7 +166,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	"fan-favorite": async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM lyrics WHERE submitter_id = ? AND deleted_at IS NULL AND (upvotes - downvotes) >= ?",
+			`SELECT COUNT(*) AS n FROM lyrics WHERE ${CREDITED_LYRIC} AND (upvotes - downvotes) >= ?`,
 			userId,
 			config.gamification.badges.fanFavoriteMinNet
 		)
@@ -169,7 +176,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	flawless: async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM lyrics WHERE submitter_id = ? AND deleted_at IS NULL AND downvotes = 0 AND upvotes >= ?",
+			`SELECT COUNT(*) AS n FROM lyrics WHERE ${CREDITED_LYRIC} AND downvotes = 0 AND upvotes >= ?`,
 			userId,
 			config.gamification.badges.flawlessMinVotes
 		)
@@ -179,7 +186,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	perfectionist: async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM lyrics WHERE submitter_id = ? AND deleted_at IS NULL AND diversity_bonus = 1 AND effective_score >= ?",
+			`SELECT COUNT(*) AS n FROM lyrics WHERE ${CREDITED_LYRIC} AND diversity_bonus = 1 AND effective_score >= ?`,
 			userId,
 			config.gamification.badges.perfectionistMinScore
 		)
@@ -199,7 +206,8 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	"sharp-ear": async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM contribution_events WHERE user_id = ? AND kind = 'consensus-vote'",
+			`SELECT COUNT(*) AS n FROM contribution_events
+			 WHERE user_id = ? AND kind = 'consensus-vote' AND ${creditedEventSql()}`,
 			userId
 		)
 		return tiered(count, thresholdsFor("sharp-ear"))
@@ -208,7 +216,8 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	trailblazer: async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM contribution_events WHERE user_id = ? AND kind = 'first-for-song'",
+			`SELECT COUNT(*) AS n FROM contribution_events
+			 WHERE user_id = ? AND kind = 'first-for-song' AND ${creditedEventSql()}`,
 			userId
 		)
 		return tiered(count, thresholdsFor("trailblazer"))
@@ -222,7 +231,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	"most-loved": async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM lyrics WHERE submitter_id = ? AND deleted_at IS NULL AND effective_score >= 0.9 AND vote_count >= 25",
+			`SELECT COUNT(*) AS n FROM lyrics WHERE ${CREDITED_LYRIC} AND effective_score >= 0.9 AND vote_count >= 25`,
 			userId
 		)
 		return { earned: count > 0 }
@@ -231,7 +240,7 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	"first-submission": async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM lyrics WHERE submitter_id = ? AND deleted_at IS NULL",
+			`SELECT COUNT(*) AS n FROM lyrics WHERE ${CREDITED_LYRIC}`,
 			userId
 		)
 		return { earned: count > 0 }

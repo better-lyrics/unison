@@ -2,6 +2,7 @@ import { cn } from "@/lib/cn"
 import { Link } from "react-router-dom"
 import { Bone, skeletonKeys } from "@/components/skeleton"
 import { SongThumbnail } from "@/components/SongThumbnail"
+import { AiTag } from "@/components/SongTag"
 import { RANK_ROW, RankCell, RankNumber } from "@/components/MedalRank"
 import { formatDuration } from "@/lib/format"
 import type { LyricsSearchHit } from "@/lib/types"
@@ -20,13 +21,16 @@ export function SearchResultRow({ entry, rank }: SearchResultRowProps) {
     <li>
       <Link
         to={`/song/${entry.videoId}?variantId=${entry.id}`}
-        aria-label={`Open lyrics for ${entry.song} by ${entry.artist}`}
+        aria-label={`Open lyrics for ${entry.song} by ${entry.artist}${entry.aiGenerated ? ", AI-generated" : ""}`}
         className={cn(RANK_ROW, "bg-white/[0.02] transition-colors hover:bg-unison-bg-hover")}
       >
         <RankNumber rank={rank} />
         <SongThumbnail videoId={entry.videoId} song={entry.song} artist={entry.artist} className="size-12" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-unison-text">{entry.song}</p>
+          <p className="flex min-w-0 items-center gap-2 text-sm font-medium text-unison-text">
+            <span className="min-w-0 truncate">{entry.song}</span>
+            {entry.aiGenerated ? <AiTag /> : null}
+          </p>
           <p className="truncate text-xs text-unison-text-secondary">{entry.artist}</p>
           {subline.length > 0 ? <p className="truncate text-[11px] text-unison-text-muted">{subline}</p> : null}
           {matchScore !== null ? (

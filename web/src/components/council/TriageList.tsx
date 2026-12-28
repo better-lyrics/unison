@@ -126,7 +126,7 @@ export function TriageList<T extends Bookmarkable>({
 
 export function TriageShell({ list, detail }: { list: ReactNode; detail: ReactNode }) {
   return (
-    <div className="grid items-start gap-10 triage:grid-cols-[minmax(360px,460px)_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 items-start gap-10 triage:grid-cols-[minmax(360px,460px)_minmax(0,1fr)]">
       {list}
       <div className="min-w-0">{detail}</div>
     </div>

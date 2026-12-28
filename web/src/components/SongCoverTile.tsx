@@ -2,6 +2,7 @@ import { Link } from "react-router-dom"
 import { useSongArtPreview } from "@/components/PageArt"
 import { Bone, skeletonKeys } from "@/components/skeleton"
 import { SongThumbnail } from "@/components/SongThumbnail"
+import { AiTag, HiddenTag } from "@/components/SongTag"
 import { SyncTag } from "@/components/SyncTag"
 import { CARD_LINK_OVERLAY, SubmitterLine } from "@/components/SubmitterLine"
 import { cn } from "@/lib/cn"
@@ -21,6 +22,7 @@ export interface CoverTileSong {
   createdAt: number
   voteCount?: number
   hidden?: boolean
+  aiGenerated?: boolean
   submitter?: MarkActor
 }
 
@@ -30,7 +32,7 @@ export function SongCoverTile({ song: s }: { song: CoverTileSong }) {
     <li className="relative flex min-w-0 flex-col gap-2.5 rounded-xl">
       <Link
         to={`/song/${s.videoId}`}
-        aria-label={`${s.song} by ${s.artist}`}
+        aria-label={`${s.song} by ${s.artist}${s.aiGenerated ? ", AI-generated" : ""}`}
         {...preview}
         className={CARD_LINK_OVERLAY}
       />
@@ -42,14 +44,11 @@ export function SongCoverTile({ song: s }: { song: CoverTileSong }) {
       />
       <div className="min-w-0">
         <p className="flex min-w-0 items-center gap-2 text-sm font-bold">
-          <span title={s.song} className={cn("truncate", OVERHANG)}>
+          <span title={s.song} className={cn("min-w-0 truncate", OVERHANG)}>
             {s.song}
           </span>
-          {s.hidden ? (
-            <span className="shrink-0 rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-(--ink-2) [text-shadow:none]">
-              hidden
-            </span>
-          ) : null}
+          {s.aiGenerated ? <AiTag /> : null}
+          {s.hidden ? <HiddenTag /> : null}
         </p>
         <p title={s.artist} className={cn("mt-0.5 truncate text-xs text-(--ink-3)", OVERHANG)}>
           {s.artist}

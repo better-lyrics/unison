@@ -47,6 +47,11 @@ describe("lyricEtag", () => {
 		expect(lyricEtag({ ...lyric, heldUntil: undefined })).toBe(lyricEtag(lyric))
 		expect(lyricEtag({ ...lyric, heldUntil: 1_800_000_000 })).not.toBe(lyricEtag(lyric))
 	})
+
+	it("changes only for an AI song", () => {
+		expect(lyricEtag({ ...lyric, aiGenerated: undefined })).toBe(lyricEtag(lyric))
+		expect(lyricEtag({ ...lyric, aiGenerated: true })).not.toBe(lyricEtag(lyric))
+	})
 })
 
 describe("matchesEtag", () => {

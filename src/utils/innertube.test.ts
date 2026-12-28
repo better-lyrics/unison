@@ -290,3 +290,35 @@ describe("searchSongs", () => {
 		})
 	})
 })
+
+describe("readAiLabel", () => {
+	const page = (...items: unknown[]) =>
+		JSON.stringify({
+			engagementPanels: [
+				{
+					engagementPanelSectionListRenderer: {
+						content: { structuredDescriptionContentRenderer: { items: [{}, ...items] } },
+					},
+				},
+			],
+		})
+	const link = (answer: string) => ({
+		urlEndpoint: { url: `//support.google.com/youtube/answer/${answer}?hl=en` },
+	})
+
+	it("finds the label in both layouts YouTube serves", async () => {
+		const { readAiLabel } = await import("./innertube")
+		expect(readAiLabel(page({ howThisWasMadeSectionViewModel: link("15447836") }))).toBe(true)
+		expect(readAiLabel(page({ itemSectionRenderer: { contents: [link("15447836")] } }))).toBe(true)
+	})
+
+	it("does not count an auto-dubbed video", async () => {
+		const { readAiLabel } = await import("./innertube")
+		expect(readAiLabel(page({ howThisWasMadeSectionViewModel: link("15569972") }))).toBe(false)
+	})
+
+	it("gives no answer for a video YouTube does not know", async () => {
+		const { readAiLabel } = await import("./innertube")
+		expect(readAiLabel('{"engagementPanels":[{"engagementPanelSectionListRenderer":{}}]}')).toBeNull()
+	})
+})

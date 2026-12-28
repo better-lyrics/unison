@@ -245,6 +245,54 @@ describeIntegration("searchByQuery (integration)", () => {
 			for (const f of [...popular, ...extra]) ids.set(f.song, await insertFixture(f))
 		}
 
+		it("ranks an AI song last among equal matches, unless its video id was searched", async () => {
+			await insertAll([
+				{
+					videoId: "izrUfSWD4lA",
+					song: "Speakerphone Nights",
+					artist: "Velvet Circuit",
+					text: "humming down the speakerphone line",
+				},
+				{
+					videoId: "spkNights02",
+					song: "Speakerphone Nights (Live)",
+					artist: "Harbor Lane",
+					text: "nothing in common here",
+					effectiveScore: 0,
+					voteCount: 0,
+				},
+				{
+					videoId: "spkDays0004",
+					song: "Speakerphone Mornings",
+					artist: "Paper Lantern",
+					text: "nothing shared at all",
+				},
+				{
+					videoId: "quietHarb03",
+					song: "Quiet Harbor",
+					artist: "Marlow",
+					text: "speakerphone nights again",
+				},
+			])
+			const aiSong = ids.get("Speakerphone Nights")
+			await db.pool.query(
+				"INSERT INTO song_ai_labels (video_id, labelled) VALUES ('izrUfSWD4lA', TRUE)"
+			)
+
+			const byTitle = await searchByQuery(db.env, "speakerphone nights", 20)
+			const place = (song: string) => byTitle.findIndex((r) => r.id === ids.get(song))
+			expect(place("Speakerphone Nights (Live)")).toBeGreaterThanOrEqual(0)
+			expect(place("Speakerphone Nights")).toBeGreaterThan(place("Speakerphone Nights (Live)"))
+			expect(byTitle[place("Speakerphone Mornings")].match_score).toBeGreaterThanOrEqual(
+				config.search.strongMatch
+			)
+			expect(place("Speakerphone Mornings")).toBeGreaterThan(place("Speakerphone Nights"))
+			expect(place("Quiet Harbor")).toBeGreaterThan(place("Speakerphone Nights"))
+
+			const byVideoId = await searchByQuery(db.env, "izrUfSWD4lA", 20)
+			expect(byVideoId[0].id).toBe(aiSong)
+		})
+
 		it("regression: an exact title and artist match outranks popular partial matches", async () => {
 			await insertAll([
 				{

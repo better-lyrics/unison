@@ -1,6 +1,7 @@
 import { type DiffMode, DiffView } from "@/components/DiffView"
 import { Kbd } from "@/components/Kbd"
 import { NoteField } from "@/components/NoteField"
+import { AiTag } from "@/components/SongTag"
 import { SongThumbnail } from "@/components/SongThumbnail"
 import { Tooltip } from "@/components/Tooltip"
 import { CouncilOverlay } from "@/components/council/CouncilOverlay"
@@ -455,7 +456,12 @@ function SongMini({ variant }: { variant: VariantFull }) {
         className="size-11 rounded-md"
       />
       <div className="min-w-0 flex-1 pt-0.5">
-        <p className="line-clamp-2 text-sm leading-snug font-semibold text-pretty">{variant.song}</p>
+        <div className="flex min-w-0 items-start gap-2">
+          <p className="line-clamp-2 min-w-0 text-sm leading-snug font-semibold text-pretty wrap-anywhere">
+            {variant.song}
+          </p>
+          {variant.aiGenerated ? <AiTag /> : null}
+        </div>
         <p className="mt-0.5 truncate text-xs text-unison-text-secondary">
           {variant.submitter ? `${variant.artist} · synced by ${variant.submitter.displayName}` : variant.artist}
         </p>

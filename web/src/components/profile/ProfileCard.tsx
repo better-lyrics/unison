@@ -177,7 +177,7 @@ export function ProfileCard({ keyId, rank, gamification, catalogue, art, onChang
             title={rank.displayName}
             className={cn(
               NAME_SIZE[nameSize(rank.displayName)],
-              "mt-3.5 -mr-[0.08em] -mb-[0.08em] line-clamp-2 pr-[0.08em] pb-[0.08em] font-black leading-[1.08] tracking-[-0.035em] text-balance [overflow-wrap:anywhere]",
+              "mt-[calc(14px-0.2em)] -mr-[0.08em] -mb-[0.08em] line-clamp-2 pt-[0.2em] pr-[0.08em] pb-[0.08em] font-black leading-[1.08] tracking-[-0.035em] text-balance [overflow-wrap:anywhere]",
             )}
           >
             {rank.displayName}

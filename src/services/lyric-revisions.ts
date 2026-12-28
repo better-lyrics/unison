@@ -1,4 +1,5 @@
 import { config } from "@/config"
+import { aiFlag } from "@/db/ai-songs"
 import { isBanned } from "@/db/bans"
 import { isCommittee } from "@/db/committee"
 import { releaseBookmarksForItem } from "@/db/council-bookmarks"
@@ -962,6 +963,7 @@ function pendingSummary(row: PendingRow): PendingRevisionSummary {
 		videoId: row.video_id,
 		song: row.song,
 		artist: row.artist,
+		...aiFlag(row.ai_generated),
 		format: row.format,
 		pendingReason: row.pending_reason,
 		jevProbability: row.jev_probability,

@@ -66,6 +66,7 @@ export const ErrorCode = {
 	NOT_COMMITTEE: "NOT_COMMITTEE",
 	BOOST_SELF: "BOOST_SELF",
 	BOOST_TARGET_COMMITTEE: "BOOST_TARGET_COMMITTEE",
+	BOOST_AI_GENERATED: "BOOST_AI_GENERATED",
 	BOOST_QUOTA_EXCEEDED: "BOOST_QUOTA_EXCEEDED",
 	BOOST_ALREADY_ACTIVE: "BOOST_ALREADY_ACTIVE",
 	BOOST_NOT_OWNER: "BOOST_NOT_OWNER",
@@ -342,6 +343,10 @@ const TEMPLATES: Record<ErrorCode, Template> = {
 	BOOST_TARGET_COMMITTEE: {
 		error: "Cannot boost a council submission",
 		hint: "This lyric was submitted by a council member, so it can't be boosted.",
+	},
+	BOOST_AI_GENERATED: {
+		error: "Song is AI-generated",
+		hint: "This song is marked as AI-generated, so it can't be sealed.",
 	},
 	BOOST_QUOTA_EXCEEDED: {
 		error: "Boost quota reached",

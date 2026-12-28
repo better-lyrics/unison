@@ -498,6 +498,16 @@ ALTER TABLE song_artwork ADD COLUMN IF NOT EXISTS served_at BIGINT;
 CREATE INDEX IF NOT EXISTS idx_song_artwork_fallback_served
     ON song_artwork (served_at NULLS FIRST) WHERE fallback_url IS NOT NULL;
 
+-- YouTube's "Made with AI" label per video. A set override wins over the label.
+CREATE TABLE IF NOT EXISTS song_ai_labels (
+    video_id TEXT PRIMARY KEY,
+    labelled BOOLEAN NOT NULL DEFAULT FALSE,
+    override BOOLEAN,
+    checked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_song_ai_labels_marked
+    ON song_ai_labels (video_id) WHERE COALESCE(override, labelled);
+
 CREATE TABLE IF NOT EXISTS avatar_presets (
     id TEXT PRIMARY KEY,
     label TEXT NOT NULL,

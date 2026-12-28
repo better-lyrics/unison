@@ -63,6 +63,7 @@ export function VoteCaseDetail({ item, needed, now, meKeyId, onHide, onKeep, bus
         videoId={item.videoId}
         title={item.song}
         artist={item.artist}
+        aiGenerated={item.aiGenerated}
         chips={
           <Chip>
             Hide {item.removers.length} of {needed}
