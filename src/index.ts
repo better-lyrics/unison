@@ -15,11 +15,8 @@ import { backfillAvatarPresets } from "@/jobs/backfill-avatar-presets"
 import { backfillBadges } from "@/jobs/backfill-badges"
 import { backfillConfidence } from "@/jobs/backfill-confidence"
 import { backfillCouncilEvents } from "@/jobs/backfill-council-events"
-import { backfillFormatDetection } from "@/jobs/backfill-format-detection"
 import { backfillLanguage } from "@/jobs/backfill-language"
-import { backfillNorms } from "@/jobs/backfill-norms"
 import { backfillRevisions } from "@/jobs/backfill-revisions"
-import { backfillSyncType } from "@/jobs/backfill-synctype"
 import { backfillTextSearch } from "@/jobs/backfill-text-search"
 import { backfillVideoIds } from "@/jobs/backfill-video-ids"
 import { backfillVideoLinks } from "@/jobs/backfill-video-links"
@@ -505,18 +502,6 @@ setInterval(() => {
 	)
 }, config.avatar.catalogueRefreshMs).unref()
 
-backfillSyncType(env)
-	.then(({ scanned, changed }) => {
-		if (changed > 0) log.info("sync_type backfill complete", { scanned, changed })
-	})
-	.catch((err) => log.error("sync_type backfill failed", { error: (err as Error).message }))
-
-backfillFormatDetection(env)
-	.then(({ scanned, changed }) => {
-		if (changed > 0) log.info("format backfill complete", { scanned, changed })
-	})
-	.catch((err) => log.error("format backfill failed", { error: (err as Error).message }))
-
 backfillLanguage(env)
 	.then(({ scanned, updated }) => {
 		if (scanned > 0) log.info("language backfill complete", { scanned, updated })
@@ -539,12 +524,6 @@ backfillConfidence(env)
 		if (awarded > 0) log.info("badge backfill complete", { evaluated, awarded })
 	})
 	.catch((err) => log.error("badge backfill failed", { error: (err as Error).message }))
-
-backfillNorms(env)
-	.then(({ scanned, updated }) => {
-		if (updated > 0) log.info("norms backfill complete", { scanned, updated })
-	})
-	.catch((err) => log.error("norms backfill failed", { error: (err as Error).message }))
 
 cleanupFulfilledRequests(env)
 	.then(({ deleted }) => {

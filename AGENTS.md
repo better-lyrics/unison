@@ -139,6 +139,8 @@ Every concept has one owner. Some of them, so you know the pattern:
   daily by `evictLapsedSupporters` in `src/jobs/supporter-lapses.ts`.
 - Lyric content and revisions: `src/db/lyric-revisions.ts`, `src/services/lyric-revisions.ts`.
   Suggested edits: `src/utils/lyric-patch.ts`.
+- After changing format, sync type or name normalisation rules, run `pnpm backfill:detection` once;
+  it never runs on boot.
 - TTML checks: `src/utils/validation.ts`, repairs in `src/utils/ttml-repair.ts`. Video ids:
   `src/utils/video-id.ts`. ISRCs: `src/utils/isrc.ts`.
 - Album art: `src/services/artwork.ts`. Avatars: `src/utils/avatar-url.ts`, joined only through
