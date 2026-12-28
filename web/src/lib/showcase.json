@@ -32,6 +32,16 @@
     ]
   },
   {
+    "name": "Aurora Lyrics",
+    "description": "Word by word Lyrics for YouTube Music.",
+    "url": "https://aurora-lyrics.com/",
+    "icon": "/showcase/aurora-lyrics-279e9dca.png",
+    "iconFillsTile": true,
+    "platforms": [
+      "Windows"
+    ]
+  },
+  {
     "name": "Axiotune",
     "description": "A free web-based aesthetic music streaming website with syllablus lyrics.",
     "url": "https://axiotune.onrender.com/",

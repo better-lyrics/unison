@@ -32,7 +32,7 @@ function epochFromNumber(n: number): number | null {
 	return boundedSeconds(n >= 1e12 ? n / 1000 : n)
 }
 
-export function toEpoch(value: unknown): number | null {
+function toEpoch(value: unknown): number | null {
 	if (typeof value === "number") return epochFromNumber(value)
 	if (typeof value !== "string") return null
 	const s = value.trim()
