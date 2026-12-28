@@ -395,7 +395,24 @@ export async function getTieredCurators(env: Env): Promise<CuratorLeaderboardRow
 	return tiered
 }
 
-export async function getCuratorTierMap(env: Env): Promise<Map<string, TierName | null>> {
+type TierMap = Map<string, TierName | null>
+
+const recentTierMaps = new WeakMap<Env["CACHE"], { expiresAt: number; map: Promise<TierMap> }>()
+
+/** Every lyric response reads this map, so each process parses it once per `tierMapMemoMs`. */
+export function getCuratorTierMap(env: Env): Promise<TierMap> {
+	const recent = recentTierMaps.get(env.CACHE)
+	if (recent && recent.expiresAt > Date.now()) return recent.map
+	const map = loadCuratorTierMap(env)
+	recentTierMaps.set(env.CACHE, {
+		expiresAt: Date.now() + config.requests.leaderboard.tierMapMemoMs,
+		map,
+	})
+	map.catch(() => recentTierMaps.delete(env.CACHE))
+	return map
+}
+
+async function loadCuratorTierMap(env: Env): Promise<TierMap> {
 	const cached = await env.CACHE.get("curator:tier-map")
 	if (cached) {
 		try {

@@ -11,6 +11,8 @@ export const describeIntegration = process.env.RUN_INTEGRATION === "1" ? describ
 
 export const BOT_SECRET = "integration-bot-secret"
 
+Object.assign(config.requests.leaderboard, { tierMapMemoMs: 0 })
+
 export function scoreEveryCountedVote(): void {
 	const from = config.standing.scoredVotesFrom
 	beforeAll(() => {

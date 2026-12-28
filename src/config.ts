@@ -192,6 +192,7 @@ const defaults = {
 			cacheTtl: 300,
 			topN: 200,
 			rankScanLimit: 5000,
+			tierMapMemoMs: 30_000,
 		},
 	},
 

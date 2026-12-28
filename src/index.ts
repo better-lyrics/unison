@@ -9,6 +9,7 @@ import { closePool } from "@/infra/database"
 import { createEnv } from "@/infra/env"
 import { httpCompression } from "@/infra/http-compression"
 import { Logger, flushLogs } from "@/infra/logger"
+import { claimBootJobs, sharedCron } from "@/infra/run-once"
 import { startWatchdog } from "@/infra/watchdog"
 import { backfillArtwork } from "@/jobs/backfill-artwork"
 import { backfillAvatarPresets } from "@/jobs/backfill-avatar-presets"
@@ -67,7 +68,6 @@ import { backfillArtworkFallbacks, evictArtworkFallbacks } from "@/services/artw
 import { sharePage } from "@/share-meta"
 import { htmlDocument, loadSpa, serveSpa } from "@/spa"
 import { cors } from "@elysiajs/cors"
-import { cron } from "@elysiajs/cron"
 import { node } from "@elysiajs/node"
 import { Elysia, NotFoundError } from "elysia"
 
@@ -100,7 +100,7 @@ const app = new Elysia({ adapter: node() })
 		}
 	})
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "score-updater",
 			pattern: "0 */6 * * *",
 			async run() {
@@ -114,7 +114,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "vote-cohorts",
 			pattern: config.voteIntegrity.cohort.schedule,
 			timezone: "UTC",
@@ -128,7 +128,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "vote-cliques",
 			pattern: config.voteIntegrity.clique.schedule,
 			timezone: "UTC",
@@ -143,7 +143,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "dump",
 			pattern: "15 15 * * *",
 			timezone: "UTC",
@@ -161,7 +161,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "artwork-fallback-eviction",
 			pattern: config.artwork.fallback.evictSchedule,
 			timezone: "UTC",
@@ -176,7 +176,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "threshold-audit",
 			pattern: config.thresholdAudit.schedule,
 			timezone: "UTC",
@@ -193,7 +193,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "owner-reminders",
 			pattern: "5 * * * *",
 			timezone: "UTC",
@@ -208,7 +208,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "notification-prune",
 			pattern: "40 3 * * *",
 			timezone: "UTC",
@@ -223,7 +223,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "board-credit-check",
 			pattern: "10 4 * * *",
 			timezone: "UTC",
@@ -239,7 +239,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "matured-votes",
 			pattern: "20 * * * *",
 			timezone: "UTC",
@@ -254,7 +254,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "fresh-upload-release",
 			pattern: RELEASE_CRON,
 			timezone: "UTC",
@@ -271,7 +271,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "vote-budget-prune",
 			pattern: "50 3 * * *",
 			timezone: "UTC",
@@ -286,7 +286,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "key-origin-prune",
 			pattern: "55 3 * * *",
 			timezone: "UTC",
@@ -301,7 +301,7 @@ const app = new Elysia({ adapter: node() })
 		})
 	)
 	.use(
-		cron({
+		sharedCron(env, {
 			name: "supporter-lapses",
 			pattern: config.supporters.lapseSchedule,
 			timezone: "UTC",
@@ -418,82 +418,127 @@ log.info("spa serving", {
 	assetsDirExists: existsSync(resolve(SPA.dist, "assets")),
 })
 
-backfillTextSearch(env)
-	.then(({ updated }) => {
-		if (updated > 0) log.info("text search backfill complete", { updated })
-	})
-	.catch((err) => log.error("text search backfill failed", { error: (err as Error).message }))
+function runBootJobs(): void {
+	backfillTextSearch(env)
+		.then(({ updated }) => {
+			if (updated > 0) log.info("text search backfill complete", { updated })
+		})
+		.catch((err) => log.error("text search backfill failed", { error: (err as Error).message }))
 
-backfillCouncilEvents(env)
-	.then((inserted) => {
-		if (inserted > 0) log.info("council log backfill complete", { inserted })
-	})
-	.catch((err) => log.error("council log backfill failed", { error: (err as Error).message }))
+	backfillCouncilEvents(env)
+		.then((inserted) => {
+			if (inserted > 0) log.info("council log backfill complete", { inserted })
+		})
+		.catch((err) => log.error("council log backfill failed", { error: (err as Error).message }))
 
-backfillRevisions(env)
-	.then(({ created, failed }) => {
-		if (created + failed > 0) log.info("revision backfill complete", { created, failed })
-	})
-	.catch((err) => log.error("revision backfill failed", { error: (err as Error).message }))
+	backfillRevisions(env)
+		.then(({ created, failed }) => {
+			if (created + failed > 0) log.info("revision backfill complete", { created, failed })
+		})
+		.catch((err) => log.error("revision backfill failed", { error: (err as Error).message }))
 
-backfillVideoLinks(env)
-	.then(({ linked }) => {
-		if (linked > 0) log.info("video links backfill complete", { linked })
-	})
-	.catch((err) => log.error("video links backfill failed", { error: (err as Error).message }))
-	.then(() => backfillVideoIds(env))
-	.then(({ repaired, deleted }) => {
-		if (repaired + deleted > 0) log.info("video id backfill complete", { repaired, deleted })
-	})
-	.catch((err) => log.error("video id backfill failed", { error: (err as Error).message }))
+	backfillVideoLinks(env)
+		.then(({ linked }) => {
+			if (linked > 0) log.info("video links backfill complete", { linked })
+		})
+		.catch((err) => log.error("video links backfill failed", { error: (err as Error).message }))
+		.then(() => backfillVideoIds(env))
+		.then(({ repaired, deleted }) => {
+			if (repaired + deleted > 0) log.info("video id backfill complete", { repaired, deleted })
+		})
+		.catch((err) => log.error("video id backfill failed", { error: (err as Error).message }))
 
-backfillArtwork(env)
-	.then(({ seeded }) => {
-		if (seeded > 0) log.info("artwork backfill complete", { seeded })
-	})
-	.catch((err) => log.error("artwork backfill failed", { error: (err as Error).message }))
+	backfillArtwork(env)
+		.then(({ seeded }) => {
+			if (seeded > 0) log.info("artwork backfill complete", { seeded })
+		})
+		.catch((err) => log.error("artwork backfill failed", { error: (err as Error).message }))
 
-backfillArtworkFallbacks(env)
-	.then(({ copied }) => {
-		if (copied > 0) log.info("artwork fallback backfill complete", { copied })
-	})
-	.catch((err) => log.error("artwork fallback backfill failed", { error: (err as Error).message }))
-
-prepareStanding(env)
-	.then(() => evictContestedPrimaries(env))
-	.then((evicted) => {
-		if (evicted !== null) log.info("primary lookup caches evicted", { videos: evicted })
-	})
-	.catch((err) => log.error("standing refresh failed", { error: (err as Error).message }))
-
-settleBans(env)
-	.then((settled) => {
-		if (settled > 0) log.info("ban settlement backfill complete", { settled })
-	})
-	.catch((err) => log.error("ban settlement backfill failed", { error: (err as Error).message }))
-
-backfillVoteIntegrity(env)
-	.then((result) => {
-		if (result && result.strikes > 0) log.info("vote integrity backfill complete", result)
-	})
-	.catch((err) => log.error("vote integrity backfill failed", { error: (err as Error).message }))
-
-backfillRivalStrikes(env)
-	.then((strikes) => {
-		if (strikes) log.info("rival strike backfill complete", { strikes })
-	})
-	.catch((err) => log.error("rival strike backfill failed", { error: (err as Error).message }))
-
-backfillAvatarPresets(env)
-	.then(({ seeded }) => {
-		if (seeded > 0) log.info("avatar preset backfill complete", { seeded })
-	})
-	.catch((err) => log.error("avatar preset backfill failed", { error: (err as Error).message }))
-	.finally(() =>
-		refreshCatalogue(env).catch((err) =>
-			log.error("avatar catalogue load failed", { error: (err as Error).message })
+	backfillArtworkFallbacks(env)
+		.then(({ copied }) => {
+			if (copied > 0) log.info("artwork fallback backfill complete", { copied })
+		})
+		.catch((err) =>
+			log.error("artwork fallback backfill failed", { error: (err as Error).message })
 		)
-	)
+
+	prepareStanding(env)
+		.then(() => evictContestedPrimaries(env))
+		.then((evicted) => {
+			if (evicted !== null) log.info("primary lookup caches evicted", { videos: evicted })
+		})
+		.catch((err) => log.error("standing refresh failed", { error: (err as Error).message }))
+
+	settleBans(env)
+		.then((settled) => {
+			if (settled > 0) log.info("ban settlement backfill complete", { settled })
+		})
+		.catch((err) => log.error("ban settlement backfill failed", { error: (err as Error).message }))
+
+	backfillVoteIntegrity(env)
+		.then((result) => {
+			if (result && result.strikes > 0) log.info("vote integrity backfill complete", result)
+		})
+		.catch((err) => log.error("vote integrity backfill failed", { error: (err as Error).message }))
+
+	backfillRivalStrikes(env)
+		.then((strikes) => {
+			if (strikes) log.info("rival strike backfill complete", { strikes })
+		})
+		.catch((err) => log.error("rival strike backfill failed", { error: (err as Error).message }))
+
+	backfillAvatarPresets(env)
+		.then(({ seeded }) => {
+			if (seeded > 0) log.info("avatar preset backfill complete", { seeded })
+		})
+		.catch((err) => log.error("avatar preset backfill failed", { error: (err as Error).message }))
+		.finally(() =>
+			refreshCatalogue(env).catch((err) =>
+				log.error("avatar catalogue load failed", { error: (err as Error).message })
+			)
+		)
+
+	backfillLanguage(env)
+		.then(({ scanned, updated }) => {
+			if (scanned > 0) log.info("language backfill complete", { scanned, updated })
+		})
+		.catch((err) => log.error("language backfill failed", { error: (err as Error).message }))
+
+	backfillConfidence(env)
+		.then(({ updated }) => {
+			if (updated > 0) log.info("confidence backfill complete", { updated })
+		})
+		.catch((err) => log.error("confidence backfill failed", { error: (err as Error).message }))
+		.then(() => backfillXp(env))
+		.then(({ lyrics, fulfillments, firsts }) => {
+			if (lyrics + fulfillments + firsts > 0)
+				log.info("xp backfill complete", { lyrics, fulfillments, firsts })
+		})
+		.catch((err) => log.error("xp backfill failed", { error: (err as Error).message }))
+		.then(() => backfillBadges(env))
+		.then(({ evaluated, awarded }) => {
+			if (awarded > 0) log.info("badge backfill complete", { evaluated, awarded })
+		})
+		.catch((err) => log.error("badge backfill failed", { error: (err as Error).message }))
+
+	cleanupFulfilledRequests(env)
+		.then(({ deleted }) => {
+			if (deleted > 0) log.info("cleanup fulfilled requests complete", { deleted })
+		})
+		.catch((err) =>
+			log.error("cleanup fulfilled requests failed", { error: (err as Error).message })
+		)
+
+	resyncVoteCounts(env)
+		.then(({ repaired }) => {
+			if (repaired > 0) log.info("vote count resync complete", { repaired })
+		})
+		.catch((err) => log.error("vote count resync failed", { error: (err as Error).message }))
+}
+
+refreshCatalogue(env).catch((err) =>
+	log.error("avatar catalogue load failed", { error: (err as Error).message })
+)
 
 // A publish only refreshes the replica that served it, so every replica polls for the others.
 setInterval(() => {
@@ -502,40 +547,10 @@ setInterval(() => {
 	)
 }, config.avatar.catalogueRefreshMs).unref()
 
-backfillLanguage(env)
-	.then(({ scanned, updated }) => {
-		if (scanned > 0) log.info("language backfill complete", { scanned, updated })
-	})
-	.catch((err) => log.error("language backfill failed", { error: (err as Error).message }))
-
-backfillConfidence(env)
-	.then(({ updated }) => {
-		if (updated > 0) log.info("confidence backfill complete", { updated })
-	})
-	.catch((err) => log.error("confidence backfill failed", { error: (err as Error).message }))
-	.then(() => backfillXp(env))
-	.then(({ lyrics, fulfillments, firsts }) => {
-		if (lyrics + fulfillments + firsts > 0)
-			log.info("xp backfill complete", { lyrics, fulfillments, firsts })
-	})
-	.catch((err) => log.error("xp backfill failed", { error: (err as Error).message }))
-	.then(() => backfillBadges(env))
-	.then(({ evaluated, awarded }) => {
-		if (awarded > 0) log.info("badge backfill complete", { evaluated, awarded })
-	})
-	.catch((err) => log.error("badge backfill failed", { error: (err as Error).message }))
-
-cleanupFulfilledRequests(env)
-	.then(({ deleted }) => {
-		if (deleted > 0) log.info("cleanup fulfilled requests complete", { deleted })
-	})
-	.catch((err) => log.error("cleanup fulfilled requests failed", { error: (err as Error).message }))
-
-resyncVoteCounts(env)
-	.then(({ repaired }) => {
-		if (repaired > 0) log.info("vote count resync complete", { repaired })
-	})
-	.catch((err) => log.error("vote count resync failed", { error: (err as Error).message }))
+claimBootJobs(env).then((claimed) => {
+	if (claimed) runBootJobs()
+	else log.info("boot jobs already claimed for this deployment")
+})
 
 process.on("unhandledRejection", (reason) => {
 	const err = reason instanceof Error ? reason : new Error(String(reason))
