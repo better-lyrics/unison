@@ -317,6 +317,25 @@ describe("findByVideoId", () => {
 		expect(result).not.toBeNull()
 	})
 
+	it("regression: keeps a healthy cache entry when the submitter query fails", async () => {
+		const cached = { ...baseRow, submitter_id: 9, submitter_key_id: "k9" }
+		const cache = createMockCache({ "v:vid123": JSON.stringify(cached) })
+		const db = createMockDB([])
+		const failing = {
+			...db,
+			prepare: () => ({
+				bind: () => ({
+					first: () => Promise.reject(new Error("timeout exceeded when trying to connect")),
+				}),
+			}),
+		} as unknown as typeof db
+		const env = createEnv(failing, cache)
+
+		await expect(findByVideoId(env, "vid123")).rejects.toThrow("timeout exceeded")
+
+		expect(cache.deleteCalls).toEqual([])
+	})
+
 	it("caches the joined row on miss so subsequent calls have submitter info", async () => {
 		const joinedRow = {
 			...baseRow,

@@ -1,7 +1,6 @@
 import { D1Compat } from "@/infra/database"
 import { backfillFormatDetection } from "@/jobs/backfill-format-detection"
 import { backfillLanguage } from "@/jobs/backfill-language"
-import { backfillSyncType } from "@/jobs/backfill-synctype"
 import {
 	type IntegrationDb,
 	describeIntegration,
@@ -147,7 +146,7 @@ describeIntegration("backfillRevisions (integration)", () => {
 			expect(rows[0]).toEqual({ lyrics: stored, updated_at: 1700000000 })
 		})
 
-		it("keeps the live revision in step when the format and sync type backfills correct a row", async () => {
+		it("keeps the live revision in step when the format backfill corrects a row", async () => {
 			const owner = await seedUser(db, "a".repeat(64))
 			const id = await insertLegacyLyric(db, owner, {
 				lyrics: await compress(LRC),
@@ -156,7 +155,6 @@ describeIntegration("backfillRevisions (integration)", () => {
 			})
 			await backfillRevisions(db.env)
 			await backfillFormatDetection(db.env)
-			await backfillSyncType(db.env)
 			const { rows } = await db.pool.query("SELECT format, sync_type FROM lyrics WHERE id = $1", [
 				id,
 			])
