@@ -53,9 +53,9 @@ describe("KVCompat resilience", () => {
 		await expect(kv.delete("k")).resolves.toBeUndefined()
 	})
 
-	it("claim returns false when redis throws, so no two replicas can both win", async () => {
+	it("claim returns null when redis throws, so nobody wins an unconfirmed claim", async () => {
 		const kv = new KVCompat(broken("set") as never)
-		expect(await kv.claim("k", 60)).toBe(false)
+		expect(await kv.claim("k", 60)).toBeNull()
 	})
 
 	it("setNX returns true (fail-open) when redis throws", async () => {

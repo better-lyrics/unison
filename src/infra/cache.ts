@@ -77,14 +77,17 @@ export class KVCompat {
 		return (await this.trySetNX(key, value, ttlSeconds)) ?? true
 	}
 
-	/** Fail-closed: only a caller that Redis confirms as first gets true. */
-	async claim(key: string, ttlSeconds: number): Promise<boolean> {
-		return (await this.trySetNX(key, "1", ttlSeconds)) ?? false
+	/** True for the first caller, false for later ones, null when Redis cannot confirm either. */
+	async claim(key: string, ttlSeconds?: number): Promise<boolean | null> {
+		return this.trySetNX(key, "1", ttlSeconds)
 	}
 
-	private async trySetNX(key: string, value: string, ttlSeconds: number): Promise<boolean | null> {
+	private async trySetNX(key: string, value: string, ttlSeconds?: number): Promise<boolean | null> {
 		try {
-			return (await this.redis.set(key, value, "EX", ttlSeconds, "NX")) === "OK"
+			const result = ttlSeconds
+				? await this.redis.set(key, value, "EX", ttlSeconds, "NX")
+				: await this.redis.set(key, value, "NX")
+			return result === "OK"
 		} catch (err) {
 			log.warn("cache set if absent failed", { key, error: (err as Error).message })
 			return null

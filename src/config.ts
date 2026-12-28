@@ -351,7 +351,7 @@ const defaults = {
 
 	replicas: {
 		cronClaimSec: 3600,
-		bootClaimSec: 90 * 86400, // outlives any deployment, so its restarts never repeat boot jobs
+		bootClaimRetryMs: 30_000,
 	},
 
 	supporters: {

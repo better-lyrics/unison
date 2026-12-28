@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises"
 import { config } from "@/config"
 import type { Env } from "@/types"
 import { cron } from "@elysiajs/cron"
@@ -20,8 +21,16 @@ export function sharedCron<Name extends string>(
 	})
 }
 
-/** True for one replica per deployment, so a crash restart does not repeat the boot jobs. */
+/**
+ * True for one replica per deployment, so a crash restart does not repeat the boot jobs. The claim
+ * never expires, and waits for Redis when it cannot be confirmed.
+ */
 export async function claimBootJobs(env: Env): Promise<boolean> {
 	const deployment = process.env.RAILWAY_DEPLOYMENT_ID
-	return !deployment || env.CACHE.claim(`boot-jobs:${deployment}`, config.replicas.bootClaimSec)
+	if (!deployment) return true
+	while (true) {
+		const claimed = await env.CACHE.claim(`boot-jobs:${deployment}`)
+		if (claimed !== null) return claimed
+		await sleep(config.replicas.bootClaimRetryMs)
+	}
 }
