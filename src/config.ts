@@ -192,6 +192,7 @@ const defaults = {
 			cacheTtl: 300,
 			topN: 200,
 			rankScanLimit: 5000,
+			tierMapMemoMs: 30_000,
 		},
 	},
 
@@ -346,6 +347,11 @@ const defaults = {
 		primarySlot: {
 			minStandingUpvotes: 1,
 		},
+	},
+
+	replicas: {
+		cronClaimSec: 3600,
+		bootClaimRetryMs: 30_000,
 	},
 
 	supporters: {
