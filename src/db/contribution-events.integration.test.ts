@@ -12,6 +12,7 @@ import {
 	awardPenaltyXp,
 	awardRequestFilledXp,
 	getXp,
+	getXpForUsers,
 } from "./contribution-events"
 
 const { Pool } = pg
@@ -285,6 +286,24 @@ describeIntegration("contribution events (integration)", () => {
 
 			await awardPenaltyXp(env, userId, lyricsId)
 			expect(await getXp(env, userId)).toBe(config.gamification.xp.weights.penalized)
+		})
+
+		it("regression: a label found after the reward takes the XP, and a correction returns it", async () => {
+			startAt(0)
+			const userId = await seedUser("key-late-label")
+			const lyricsId = await insertLyric(userId, "izrUfSWD4lA")
+			await awardConfidenceXp(env, userId, lyricsId, "high")
+			const earned = await getXp(env, userId)
+			expect(earned).toBeGreaterThan(0)
+
+			await pool.query(
+				"INSERT INTO song_ai_labels (video_id, labelled) VALUES ('izrUfSWD4lA', TRUE)"
+			)
+			expect(await getXp(env, userId)).toBe(0)
+			expect((await getXpForUsers(env, [userId])).get(userId) ?? 0).toBe(0)
+
+			await pool.query("UPDATE song_ai_labels SET override = FALSE")
+			expect(await getXp(env, userId)).toBe(earned)
 		})
 	})
 

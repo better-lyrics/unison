@@ -1,6 +1,5 @@
 import { config } from "@/config"
-import { uncreditedSince } from "@/db/ai-songs"
-import { NOW_EPOCH } from "@/db/predicates"
+import { aiSong } from "@/db/ai-songs"
 import { confirmedEarlyVotesSql } from "@/db/standing"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
@@ -15,21 +14,21 @@ export interface ContributionEvent {
 	refId: number
 }
 
-const earnedOnAiSong = () => `(
-	SELECT 1 FROM lyrics l
-	WHERE e.delta > 0 AND ${uncreditedSince("l.video_id", NOW_EPOCH)}
-		AND l.id = CASE e.ref_type
-			WHEN 'lyric' THEN e.ref_id
-			WHEN 'fulfillment' THEN (SELECT f.lyrics_id FROM request_fulfillments f WHERE f.id = e.ref_id)
+/** Applied on read, so a label found late or corrected later moves the XP with it. */
+export const creditedEventSql = () => `(delta <= 0
+	OR created_at < ${config.aiSongs.creditFrom}
+	OR NOT EXISTS (
+		SELECT 1 FROM lyrics l
+		WHERE ${aiSong("l.video_id")} AND l.id = CASE ref_type
+			WHEN 'lyric' THEN ref_id
+			WHEN 'fulfillment' THEN (SELECT f.lyrics_id FROM request_fulfillments f WHERE f.id = ref_id)
 		END
-)`
+	))`
 
 export async function addEvent(env: Env, event: ContributionEvent): Promise<boolean> {
 	const row = await env.DB.prepare(
 		`INSERT INTO contribution_events (user_id, delta, kind, ref_type, ref_id)
-		 SELECT * FROM (VALUES (?::INTEGER, ?::INTEGER, ?::TEXT, ?::TEXT, ?::INTEGER))
-			AS e (user_id, delta, kind, ref_type, ref_id)
-		 WHERE NOT EXISTS ${earnedOnAiSong()}
+		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT (user_id, kind, ref_type, ref_id) DO NOTHING
 		 RETURNING id`
 	)
@@ -210,7 +209,8 @@ export async function awardConsensusVotes(env: Env): Promise<void> {
 
 export async function getXp(env: Env, userId: number): Promise<number> {
 	const row = await env.DB.prepare(
-		"SELECT COALESCE(SUM(delta), 0) AS xp FROM contribution_events WHERE user_id = ?"
+		`SELECT COALESCE(SUM(delta), 0) AS xp FROM contribution_events
+		 WHERE user_id = ? AND ${creditedEventSql()}`
 	)
 		.bind(userId)
 		.first<{ xp: string | number }>()
@@ -224,7 +224,7 @@ export async function getXpForUsers(env: Env, userIds: number[]): Promise<Map<nu
 	const res = await env.DB.prepare(
 		`SELECT user_id, COALESCE(SUM(delta), 0) AS xp
 		 FROM contribution_events
-		 WHERE user_id IN (${placeholders})
+		 WHERE user_id IN (${placeholders}) AND ${creditedEventSql()}
 		 GROUP BY user_id`
 	)
 		.bind(...userIds)

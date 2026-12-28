@@ -1,5 +1,6 @@
 import { config } from "@/config"
 import { uncreditedSince } from "@/db/ai-songs"
+import { creditedEventSql } from "@/db/contribution-events"
 import { getFulfillmentStatsBySubmitter } from "@/db/fulfillments"
 import { COUNTED_VOTER_PREDICATE, VOTE_COUNTS_NOW, countedFrom } from "@/db/predicates"
 import { getSupporterStanding } from "@/db/supporter-standing"
@@ -205,7 +206,8 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	"sharp-ear": async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM contribution_events WHERE user_id = ? AND kind = 'consensus-vote'",
+			`SELECT COUNT(*) AS n FROM contribution_events
+			 WHERE user_id = ? AND kind = 'consensus-vote' AND ${creditedEventSql()}`,
 			userId
 		)
 		return tiered(count, thresholdsFor("sharp-ear"))
@@ -214,7 +216,8 @@ export const DERIVATIONS: Record<string, Evaluator> = {
 	trailblazer: async (env, userId) => {
 		const count = await scalar(
 			env,
-			"SELECT COUNT(*) AS n FROM contribution_events WHERE user_id = ? AND kind = 'first-for-song'",
+			`SELECT COUNT(*) AS n FROM contribution_events
+			 WHERE user_id = ? AND kind = 'first-for-song' AND ${creditedEventSql()}`,
 			userId
 		)
 		return tiered(count, thresholdsFor("trailblazer"))

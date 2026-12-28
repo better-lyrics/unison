@@ -17,7 +17,7 @@ import { revokeBoostByAdmin } from "@/db/boost"
 import { addCommittee, listCommittee, removeCommittee, setCouncilAdmin } from "@/db/committee"
 import { getByKeyId } from "@/db/discordLinks"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
-import { invalidateCacheForAccount, invalidateCacheForHomeVideos } from "@/db/lyrics"
+import { invalidateCacheForAccount, invalidateCacheForSongLabel } from "@/db/lyrics"
 import { linkSupporter, listSupporters, unlinkSupporter } from "@/db/supporters"
 import { type AccountSearchRow, getUserById, getUserByKeyId, searchAccounts } from "@/db/users"
 import { Logger } from "@/infra/logger"
@@ -297,7 +297,7 @@ export const adminRoutes = (env: Env) =>
 					return status(400, buildError(ErrorCode.INVALID_PAYLOAD, { hint: VIDEO_ID_HINT }))
 				}
 				await setOverride(env, params.videoId, body.aiGenerated)
-				await invalidateCacheForHomeVideos(env, [params.videoId])
+				await invalidateCacheForSongLabel(env, [params.videoId])
 				log.info("song label corrected", { videoId: params.videoId, aiGenerated: body.aiGenerated })
 				return status(200, {
 					success: true,

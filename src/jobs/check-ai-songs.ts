@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises"
 import { config } from "@/config"
 import { recordLabel, videosToCheck } from "@/db/ai-songs"
-import { invalidateCacheForHomeVideos } from "@/db/lyrics"
+import { invalidateCacheForSongLabel } from "@/db/lyrics"
 import { Logger } from "@/infra/logger"
 import { createCircuitBreaker } from "@/infra/outbound-limiter"
 import type { Env } from "@/types"
@@ -27,23 +27,20 @@ export async function checkAiSongs(env: Env): Promise<AiSongCheck> {
 	try {
 		for (const videoId of await videosToCheck(env, perRun)) {
 			if (paused() || Date.now() > deadline) break
-			let label: boolean | null
+			let label: boolean | null = null
 			try {
 				label = await videoAiLabel(videoId)
-				if (label === null) circuit.recordFailure()
-				else circuit.recordSuccess()
 			} catch (err) {
-				circuit.recordFailure()
 				log.warn("label check failed", { videoId, error: (err as Error).message })
-				continue
-			} finally {
-				await sleep(delayMs)
 			}
+			if (label === null) circuit.recordFailure()
+			else circuit.recordSuccess()
+			await sleep(delayMs)
 			totals.checked++
 			if (label === null) totals.unanswered++
 			if (await recordLabel(env, videoId, label)) {
 				totals.changed++
-				await invalidateCacheForHomeVideos(env, [videoId])
+				await invalidateCacheForSongLabel(env, [videoId])
 			}
 		}
 	} finally {

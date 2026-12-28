@@ -4,6 +4,7 @@ import { approvedMetadata } from "@/db/approved-metadata"
 import { awardPenaltyXp } from "@/db/contribution-events"
 import { evictFeedCaches } from "@/db/feed"
 import { recordFulfillment } from "@/db/fulfillments"
+import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import {
 	AUTO_HIDE_PREDICATE,
 	AUTO_HIDE_WITH_SUBMITTER,
@@ -672,7 +673,7 @@ export async function invalidateCacheForSubmitter(
 	)
 }
 
-export async function invalidateCacheForHomeVideos(env: Env, videoIds: string[]): Promise<void> {
+export async function invalidateCacheForSongLabel(env: Env, videoIds: string[]): Promise<void> {
 	const linked = await env.DB.prepare(
 		`SELECT DISTINCT link.video_id
 		FROM lyrics_video_ids link
@@ -685,6 +686,7 @@ export async function invalidateCacheForHomeVideos(env: Env, videoIds: string[])
 		...new Set([...videoIds, ...linked.results.map((r) => r.video_id)]),
 	])
 	await evictFeedCaches(env)
+	await invalidateCuratorLeaderboardCache(env)
 }
 
 export async function invalidateCacheForEditor(
