@@ -549,7 +549,7 @@ setInterval(() => {
 
 claimBootJobs(env).then((claimed) => {
 	if (claimed) runBootJobs()
-	else log.info("boot jobs already claimed for this deployment")
+	else log.info("boot jobs skipped, not claimed by this replica")
 })
 
 process.on("unhandledRejection", (reason) => {

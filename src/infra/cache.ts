@@ -74,15 +74,20 @@ export class KVCompat {
 	// Fail-open: brief Redis outages disable nonce replay protection,
 	// but the ±5min timestamp window in isTimestampFresh is the secondary defense.
 	async setNX(key: string, value: string, ttlSeconds: number): Promise<boolean> {
+		return (await this.trySetNX(key, value, ttlSeconds)) ?? true
+	}
+
+	/** Fail-closed: only a caller that Redis confirms as first gets true. */
+	async claim(key: string, ttlSeconds: number): Promise<boolean> {
+		return (await this.trySetNX(key, "1", ttlSeconds)) ?? false
+	}
+
+	private async trySetNX(key: string, value: string, ttlSeconds: number): Promise<boolean | null> {
 		try {
-			const result = await this.redis.set(key, value, "EX", ttlSeconds, "NX")
-			return result === "OK"
+			return (await this.redis.set(key, value, "EX", ttlSeconds, "NX")) === "OK"
 		} catch (err) {
-			log.warn("cache setNX failed, allowing request", {
-				key,
-				error: (err as Error).message,
-			})
-			return true
+			log.warn("cache set if absent failed", { key, error: (err as Error).message })
+			return null
 		}
 	}
 }
