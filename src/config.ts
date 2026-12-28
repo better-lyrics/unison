@@ -349,16 +349,9 @@ const defaults = {
 	},
 
 	supporters: {
-		levels: { "347721": "Piano", "347723": "Forte", "347725": "Fortissimo" } as Record<
-			string,
-			string
-		>,
 		badgeLevels: ["Forte", "Fortissimo"] as string[],
 		url: "https://www.buymeacoffee.com/boidu",
-		apiBase: "https://developers.buymeacoffee.com/api/v1",
-		syncSchedule: "23 4 * * *",
-		syncMaxPages: 50,
-		requestTimeoutMs: 10_000,
+		lapseSchedule: "23 4 * * *",
 		creditsCacheSeconds: 300,
 		creditsMaxAgeSeconds: 300,
 	},
