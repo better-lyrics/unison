@@ -19,7 +19,8 @@ async function migrate() {
 	const schema = fs.readFileSync(schemaPath, "utf-8")
 
 	try {
-		await pool.query(schema)
+		// One query string is one transaction, so replicas that start together migrate in turn.
+		await pool.query(`SELECT pg_advisory_xact_lock(hashtext('schema-migration'));\n${schema}`)
 		log.info("migration completed successfully")
 	} catch (err) {
 		log.error("migration failed", { error: (err as Error).message })

@@ -83,21 +83,28 @@ const SERVABLE_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AN
 const OWN_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${OWNER_HIDE_PREDICATE_JOINED}`
 const PRIMARY_ORDER = `ORDER BY (CASE WHEN ${PROVEN_EXPR_JOINED} THEN 1 ELSE 0 END) DESC, ${RANKING_EXPR_VARIANT} DESC`
 
-async function getPrimary(env: Env, videoId: string): Promise<LyricsRow | null> {
+async function readCachedPrimary(env: Env, videoId: string): Promise<LyricsRow | null> {
 	const cached = await env.CACHE.get(primaryCacheKey(videoId))
-	if (cached) {
-		try {
-			const row = JSON.parse(cached) as LyricsRow
-			if (isCompressed(row.lyrics)) {
-				row.lyrics = await decompress(row.lyrics)
-			}
-			await hydrateSubmitter(env, row)
-			cacheLog.debug("hit", { key: primaryCacheKey(videoId) })
-			return row
-		} catch {
-			cacheLog.warn("corrupt entry, evicting", { key: primaryCacheKey(videoId) })
-			await env.CACHE.delete(primaryCacheKey(videoId))
+	if (!cached) return null
+	try {
+		const row = JSON.parse(cached) as LyricsRow
+		if (isCompressed(row.lyrics)) {
+			row.lyrics = await decompress(row.lyrics)
 		}
+		return row
+	} catch {
+		cacheLog.warn("corrupt entry, evicting", { key: primaryCacheKey(videoId) })
+		await env.CACHE.delete(primaryCacheKey(videoId))
+		return null
+	}
+}
+
+async function getPrimary(env: Env, videoId: string): Promise<LyricsRow | null> {
+	const cached = await readCachedPrimary(env, videoId)
+	if (cached) {
+		await hydrateSubmitter(env, cached)
+		cacheLog.debug("hit", { key: primaryCacheKey(videoId) })
+		return cached
 	}
 
 	cacheLog.debug("miss", { key: primaryCacheKey(videoId) })

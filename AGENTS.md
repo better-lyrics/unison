@@ -141,6 +141,10 @@ Every concept has one owner. Some of them, so you know the pattern:
   `src/jobs/check-ai-songs.ts`. Requests never call YouTube.
 - Lyric content and revisions: `src/db/lyric-revisions.ts`, `src/services/lyric-revisions.ts`.
   Suggested edits: `src/utils/lyric-patch.ts`.
+- After changing format, sync type or name normalisation rules, run `pnpm backfill:detection` once;
+  it never runs on boot.
+- Work that must run on one replica only: `src/infra/run-once.ts` (`sharedCron` for every cron,
+  `claimBootJobs` for boot jobs, once per deployment). Never call `cron` directly.
 - TTML checks: `src/utils/validation.ts`, repairs in `src/utils/ttml-repair.ts`. Video ids:
   `src/utils/video-id.ts`. ISRCs: `src/utils/isrc.ts`.
 - Album art: `src/services/artwork.ts`. Avatars: `src/utils/avatar-url.ts`, joined only through

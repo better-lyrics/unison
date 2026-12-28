@@ -12,6 +12,7 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:migrate:prod": "DATABASE_URL=$DATABASE_URL tsx src/db/migrate.ts",
     "scores:recompute": "tsx src/jobs/recompute-scores.ts",
+    "backfill:detection": "tsx scripts/backfill-detection.ts",
     "lint": "biome lint ./src",
     "lint:fix": "biome lint ./src --write && biome format ./src --write",
     "format": "biome format ./src --write",
