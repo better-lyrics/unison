@@ -58,7 +58,7 @@ const defaults = {
 		},
 	},
 	aiSongs: {
-		creditFrom: 1798329600,
+		creditFrom: 1798502400,
 		timeoutMs: 10_000,
 		schedule: "*/5 * * * *",
 		perRun: 60,
