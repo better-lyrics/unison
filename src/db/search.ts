@@ -38,8 +38,6 @@ const fieldScoreParams = (text: string) => [text, text, text, text, text]
 
 // Shorter patterns hold no trigram, so the index cannot narrow them.
 const MIN_SUBSTRING_LENGTH = 3
-// Spare lyric hits, because hidden songs are dropped after the cut.
-const LYRIC_HIT_HEADROOM = 3
 
 const BEST_FIRST = "bucket, ROUND(match_score::NUMERIC, 1) DESC, ai_generated, quality DESC, id"
 
@@ -89,6 +87,7 @@ async function matchLoosely(
 		`SELECT l.id FROM lyrics l WHERE ${TITLE_ARTIST} % ?`,
 		"SELECT l.id FROM lyrics l WHERE l.song_norm % ?",
 		"SELECT l.id FROM lyrics l WHERE l.artist_norm % ?",
+		"SELECT l.id FROM lyrics l WHERE l.album_norm % ?",
 		`SELECT l.id FROM lyrics l WHERE ? <% ${TITLE_ARTIST}`,
 	]
 	if (terms.text.length >= MIN_SUBSTRING_LENGTH) {
@@ -98,8 +97,8 @@ async function matchLoosely(
 		`WITH lyric_hits AS MATERIALIZED (
 			SELECT l.id, ts_rank(l.lyrics_text_search, words)::DOUBLE PRECISION AS rank,
 				l.lyrics_text_search @@ phrase AS in_order
-			FROM lyrics l, plainto_tsquery('simple', ?) AS words, phraseto_tsquery('simple', ?) AS phrase
-			WHERE l.lyrics_text_search @@ words AND l.deleted_at IS NULL
+			${FROM}, plainto_tsquery('simple', ?) AS words, phraseto_tsquery('simple', ?) AS phrase
+			WHERE l.lyrics_text_search @@ words AND ${VISIBLE}
 			ORDER BY in_order DESC, rank DESC, l.id LIMIT ?
 		)
 		SELECT * FROM (
@@ -119,7 +118,7 @@ async function matchLoosely(
 		.bind(
 			query,
 			query,
-			limit * LYRIC_HIT_HEADROOM,
+			limit,
 			...fieldScoreParams(terms.text),
 			...lookups.map(() => terms.text),
 			limit

@@ -176,6 +176,11 @@ describeIntegration("searchByQuery (integration)", () => {
 			expect(results.map((r) => r.id)).toContain(ids.get("Bohemian Rhapsody"))
 		})
 
+		it("regression: finds a lyric by a mistyped album", async () => {
+			const results = await searchByQuery(db.env, "metora", 20)
+			expect(results.map((r) => r.id)).toContain(ids.get("Numb"))
+		})
+
 		it("finds a lyric through the combined song and artist text", async () => {
 			const results = await searchByQuery(db.env, "billie jean michael jackson", 20)
 			expect(results[0].id).toBe(ids.get("Billie Jean"))
@@ -476,6 +481,30 @@ describeIntegration("searchByQuery (integration)", () => {
 		it("respects the limit", async () => {
 			expect((await searchByQuery(db.env, "vi", 50)).length).toBeGreaterThan(1)
 			expect(await searchByQuery(db.env, "vi", 1)).toHaveLength(1)
+		})
+
+		it("regression: hidden lyrics never crowd out a visible lyric line match", async () => {
+			const text = "seven paper boats beneath the station clock"
+			for (let n = 0; n < 8; n++) {
+				await insertFixture({
+					videoId: `crowded000${n}`,
+					song: `Copy ${n}`,
+					artist: "Marlow",
+					text,
+				})
+			}
+			await db.pool.query(
+				"UPDATE lyrics SET vote_hidden_since = 1700000000 WHERE song LIKE 'Copy %'"
+			)
+			const visible = await insertFixture({
+				videoId: "crowded0009",
+				song: "Platform Two",
+				artist: "Harbor Lane",
+				text: `quietly ${text} tonight`,
+			})
+
+			const results = await searchByQuery(db.env, "paper boats beneath the station", 1)
+			expect(results.map((r) => r.id)).toEqual([visible])
 		})
 
 		it("skips deleted lyrics", async () => {

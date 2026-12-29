@@ -15,7 +15,7 @@ export function searchTerms(query: string): SearchTerms {
 	const full = normalize(query.replace(BRACKETED, " ")) || normalize(query)
 	const trimmed = full.replace(UPLOAD_NOISE, " ").replace(/\s+/g, " ").trim()
 	const text = trimmed || full
-	const words = text.split(" ")
+	const words = [...new Set(text.split(" "))]
 	const distinctive = words.filter((word) => !CONNECTORS.has(word))
 	return {
 		text,
