@@ -229,8 +229,10 @@ describe("findByVideoId", () => {
 		expect(sql).toContain("l.vote_count")
 		expect(sql).toContain("l.created_at")
 		// the WHERE clause must reference the lyrics columns, not users; the video match is an
-		// indexed IN over aliased lyrics/link subqueries rather than a bare l.video_id comparison
-		expect(sql).toMatch(/l\.id IN \(SELECT home\.id FROM lyrics home WHERE home\.video_id = \?/)
+		// indexed array of aliased lyrics/link subqueries rather than a bare l.video_id comparison
+		expect(sql).toMatch(
+			/l\.id = ANY\(ARRAY\(SELECT home\.id FROM lyrics home WHERE home\.video_id = \?/
+		)
 	})
 
 	it("returns submitter fields from the joined row", async () => {

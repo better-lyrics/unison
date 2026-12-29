@@ -1,6 +1,6 @@
 import { config } from "@/config"
 import { searchByQuery } from "@/db/lyrics"
-import { AUTO_HIDE_PREDICATE, fuzzyMatch } from "@/db/predicates"
+import { AUTO_HIDE_PREDICATE, fuzzyCandidates } from "@/db/predicates"
 import {
 	type IntegrationDb,
 	describeIntegration,
@@ -529,7 +529,7 @@ describeIntegration("searchByQuery (integration)", () => {
 				await client.query("SELECT set_config('pg_trgm.similarity_threshold', $1, true)", [
 					String(threshold),
 				])
-				const match = fuzzyMatch(normalize("viva la vida"), threshold)
+				const match = fuzzyCandidates(normalize("viva la vida"))
 				let n = 0
 				const sql = `EXPLAIN SELECT id FROM lyrics WHERE ${match.sql}`.replace(
 					/\?/g,
