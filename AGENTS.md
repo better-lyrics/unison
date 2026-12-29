@@ -113,6 +113,9 @@ first. If you cannot tell why a test fails, stop and say so.
 
 Every concept has one owner. Some of them, so you know the pattern:
 
+- Reused query plans: `reusePlan` and `readByIds` in `src/infra/database.ts`. Every hot lookup read goes
+  through them, because Postgres spends far longer planning these reads than running them. Register
+  constant SQL only.
 - Ranking: `RANKING_EXPR` in `src/db/lyrics.ts`. Shared SQL predicates (what is hidden, which votes
   count): `src/db/predicates.ts`. Curator board credit: `src/db/board-credit.ts`.
 - Reputation: `updateReputations` in `src/db/reputation.ts` is its only writer. XP: the
@@ -151,6 +154,8 @@ Every concept has one owner. Some of them, so you know the pattern:
   `src/db/avatar-join.ts`.
 - Share cards: `src/og/`. Share meta tags: `src/share-meta.ts`. Content security policy:
   `src/utils/content-security-policy.ts` (add every new third-party host there).
+- Website page loading: `lazyPage` in `web/src/lib/lazy-page.tsx`. Every page but the home page is its own
+  chunk; add new pages to `web/src/router.tsx` through it.
 - Where the server and web need the same rule, each side has a copy held equal by a parity test in
   `web/src/lib/*.test.ts`. Change both.
 

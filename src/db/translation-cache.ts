@@ -35,7 +35,7 @@ export interface TranslationCacheRow {
 	failureCount: number
 }
 
-/** `rawPayload` is kept for debugging the parser and never read back: it is over a third of the row. */
+/** `rawPayload` is written but never read back, and it is over a third of the row. */
 export type CachedTranslation = Omit<TranslationCacheRow, "rawPayload">
 
 interface TranslationCacheDbRow {
