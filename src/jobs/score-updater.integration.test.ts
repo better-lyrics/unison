@@ -1009,6 +1009,18 @@ describeIntegration("score-updater xp emission (integration)", () => {
 			expect(await hiddenSince(lyricId)).toBeNull()
 		})
 
+		it("regression: the score and boot jobs lift a stale hide on a lyric that needs no recalculation", async () => {
+			const submitter = await insertUser()
+			for (const run of [updateScores, prepareStanding]) {
+				const lyricId = await insertLyric(submitter, `vid${run.name}`)
+				await pool.query("UPDATE lyrics SET vote_hidden_since = 1700000000 WHERE id = $1", [
+					lyricId,
+				])
+				await run(env)
+				expect(await hiddenSince(lyricId), run.name).toBeNull()
+			}
+		})
+
 		it("does not hide on downvotes from voters without standing", async () => {
 			const submitter = await insertUser()
 			const lyricId = await insertLyric(submitter, "vidNoStanding")

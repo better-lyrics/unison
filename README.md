@@ -376,6 +376,8 @@ The extension connection works in Chrome and Chromium-based browsers only, becau
   - uses the cache headers from the origin for the edge TTL and bypasses the cache without them. A fixed or per-status TTL would keep answers that are never purged.
   - respects the origin for the browser TTL.
   - keeps `Origin` in the cache key, which is the default, because CORS headers differ per origin.
+
+  Turn the rule on only after every replica runs with both variables, and give the same variables to scripts that write to that database. When you unset them, turn the rule off and purge the `lyric-miss` tag in each zone, because nothing else clears the cached misses.
 - Requests carrying `BLYRICS_API_KEY` in the `x-blyrics-api-key` header skip the per-IP read rate limit, since the Better Lyrics API relays many users from a few Cloudflare IPs.
 - `DUMP_DATABASE_URL` points the dump pipeline at a restricted role (see [Dump safety](#dump-safety)). If it's unset, the pipeline uses `DATABASE_URL`.
 

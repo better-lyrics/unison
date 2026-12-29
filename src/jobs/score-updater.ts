@@ -210,6 +210,11 @@ export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<
 	return results.filter((r) => r.unhidden).map((r) => r.id)
 }
 
+async function syncAllVoteHides(env: Env): Promise<void> {
+	const unhidden = await syncVoteHiddenSince(env)
+	env.LOOKUP_PURGE?.enqueue(unhidden)
+}
+
 export async function settleBans(
 	env: Env,
 	lyricsIds?: number[],
@@ -286,7 +291,7 @@ export async function updateScores(
 
 	log.debug("safety-net recalculated stale scores", { count: updated })
 
-	env.LOOKUP_PURGE?.enqueue(await syncVoteHiddenSince(env))
+	await syncAllVoteHides(env)
 
 	const voteCases = await syncVoteCases(env)
 	if (voteCases.opened + voteCases.lapsed > 0) log.info("synced vote cases", voteCases)
@@ -393,7 +398,7 @@ export async function prepareStanding(env: Env): Promise<void> {
 	await applyStanding(env)
 	const dirty = await env.DB.prepare(`${DIRTY_LYRICS} ORDER BY id`).all<{ id: number }>()
 	for (const { id } of dirty.results) await recalculateScore(env, Number(id))
-	env.LOOKUP_PURGE?.enqueue(await syncVoteHiddenSince(env))
+	await syncAllVoteHides(env)
 	await updateReputations(env)
 }
 

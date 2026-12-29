@@ -100,17 +100,21 @@ export class LookupPurge {
 
 	private async save(): Promise<void> {
 		if (this.unsaved.size === 0) return
-		const entries = this.unsaved
+		const entries = [...this.unsaved]
 		this.unsaved = new Set()
 		const now = Date.now()
 		try {
-			await this.redis.zadd(
-				this.keys[0],
-				...[...entries].flatMap((entry) => [now, entry, now + repeatAfterMs, `${REPEAT}${entry}`])
-			)
+			while (entries.length > 0) {
+				const batch = entries.slice(-entriesPerFlush)
+				await this.redis.zadd(
+					this.keys[0],
+					...batch.flatMap((entry) => [now, entry, now + repeatAfterMs, `${REPEAT}${entry}`])
+				)
+				entries.length -= batch.length
+			}
 		} catch (err) {
 			for (const entry of entries) this.unsaved.add(entry)
-			log.warn("queue write failed", { entries: entries.size, error: (err as Error).message })
+			log.warn("queue write failed", { entries: entries.length, error: (err as Error).message })
 		}
 	}
 
