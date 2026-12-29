@@ -13,6 +13,8 @@ export function getPool(databaseUrl: string): pg.Pool {
 			idleTimeoutMillis: 30_000,
 			connectionTimeoutMillis: 5_000,
 			allowExitOnIdle: true,
+			// Compiling a plan costs more than every query here saves by it, up to seconds on small reads.
+			options: "-c jit=off",
 		})
 		pool.on("error", (err) => {
 			console.error("pg pool idle client error", err.message)
