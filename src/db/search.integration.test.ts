@@ -1,6 +1,5 @@
 import { config } from "@/config"
-import { searchByQuery } from "@/db/lyrics"
-import { AUTO_HIDE_PREDICATE, fuzzyCandidates } from "@/db/predicates"
+import { searchByQuery } from "@/db/search"
 import {
 	type IntegrationDb,
 	describeIntegration,
@@ -115,8 +114,6 @@ describeIntegration("searchByQuery (integration)", () => {
 	let submitter: number
 	const ids = new Map<string, number>()
 
-	const threshold = config.search.similarityThreshold
-
 	async function insertFixture(f: Fixture): Promise<number> {
 		const { rows } = await db.pool.query<{ id: number }>(
 			`INSERT INTO lyrics
@@ -144,27 +141,6 @@ describeIntegration("searchByQuery (integration)", () => {
 		)
 		return rows[0].id
 	}
-
-	async function legacyMatchIds(query: string): Promise<number[]> {
-		const normalized = normalize(query)
-		const { rows } = await db.pool.query<{ id: number }>(
-			`SELECT id FROM lyrics
-			 WHERE deleted_at IS NULL AND NOT ${AUTO_HIDE_PREDICATE} AND (
-				video_id = $1 OR isrc = $1
-				OR id IN (SELECT lyrics_id FROM lyrics_video_ids WHERE video_id = $1)
-				OR similarity(song_norm, $2) > $3
-				OR similarity(artist_norm, $2) > $3
-				OR (album_norm IS NOT NULL AND similarity(album_norm, $2) > $3)
-				OR similarity(song_norm || ' ' || artist_norm, $2) > $3
-				OR lyrics_text_search @@ plainto_tsquery('simple', $1)
-			 )
-			 ORDER BY id`,
-			[query.trim(), normalized, threshold]
-		)
-		return rows.map((r) => r.id)
-	}
-
-	const sortedIds = (rows: { id: number }[]) => rows.map((r) => r.id).sort((a, b) => a - b)
 
 	beforeAll(async () => {
 		db = await openIntegrationDb()
@@ -417,6 +393,44 @@ describeIntegration("searchByQuery (integration)", () => {
 			expect(results[1].video_id).toBe("kXYiU_JCYtU")
 		})
 
+		it("ranks an exact title above popular longer titles that contain it", async () => {
+			await insertAll([
+				{
+					videoId: "numbNight01",
+					song: "Numb the Quiet Night",
+					artist: "Harbor Lane",
+					text: "nothing in common here",
+					effectiveScore: 5,
+					voteCount: 90,
+				},
+			])
+
+			const results = await searchByQuery(db.env, "numb", 20)
+			expect(results[0].id).toBe(ids.get("Numb"))
+		})
+
+		it("ranks a line sung in order above a popular song with the same words scattered", async () => {
+			await insertAll([
+				{
+					videoId: "scatter0001",
+					song: "Scattered",
+					artist: "Marlow",
+					text: "harbour over paper the drifting lantern paper lantern drifting harbour",
+					effectiveScore: 5,
+					voteCount: 90,
+				},
+				{
+					videoId: "inorder0001",
+					song: "Ordered",
+					artist: "Marlow",
+					text: "tonight a paper lantern drifting over the harbour",
+				},
+			])
+
+			const results = await searchByQuery(db.env, "paper lantern drifting over the harbour", 20)
+			expect(results[0].id).toBe(ids.get("Ordered"))
+		})
+
 		it("regression: a junk stored ISRC never claims the identifier bucket", async () => {
 			await db.pool.query("UPDATE lyrics SET isrc = 'LOVE' WHERE id = $1", [ids.get("Numb")])
 
@@ -450,13 +464,18 @@ describeIntegration("searchByQuery (integration)", () => {
 			expect(results.map((r) => r.id)).toContain(ids.get("夜に駆ける"))
 		})
 
+		it("finds a title written without spaces by a piece from its middle", async () => {
+			const results = await searchByQuery(db.env, "に駆け", 20)
+			expect(results.map((r) => r.id)).toContain(ids.get("夜に駆ける"))
+		})
+
 		it("treats LIKE wildcards and quotes as plain text", async () => {
 			await expect(searchByQuery(db.env, "100% 'hello'_", 20)).resolves.toBeInstanceOf(Array)
 		})
 
 		it("respects the limit", async () => {
-			expect((await searchByQuery(db.env, "viva", 50)).length).toBeGreaterThan(1)
-			expect(await searchByQuery(db.env, "viva", 1)).toHaveLength(1)
+			expect((await searchByQuery(db.env, "vi", 50)).length).toBeGreaterThan(1)
+			expect(await searchByQuery(db.env, "vi", 1)).toHaveLength(1)
 		})
 
 		it("skips deleted lyrics", async () => {
@@ -471,25 +490,10 @@ describeIntegration("searchByQuery (integration)", () => {
 	})
 
 	describe("invariants", () => {
-		it("returns exactly the rows the unfiltered similarity checks match", async () => {
-			for (const query of QUERIES) {
-				const results = await searchByQuery(db.env, query, 100)
-				expect(sortedIds(results), query).toEqual(await legacyMatchIds(query))
-			}
-		})
-
 		it("returns the same rows in the same order on repeat calls", async () => {
 			const first = await searchByQuery(db.env, "coldplay viva", 20)
 			const second = await searchByQuery(db.env, "coldplay viva", 20)
 			expect(second.map((r) => r.id)).toEqual(first.map((r) => r.id))
-		})
-
-		it("leaves the session threshold untouched for other queries", async () => {
-			await searchByQuery(db.env, "viva la vida", 20)
-			const { rows } = await db.pool.query<{ t: string | null }>(
-				"SELECT current_setting('pg_trgm.similarity_threshold', true) AS t"
-			)
-			expect(rows[0].t === null ? null : Number(rows[0].t)).not.toBe(threshold)
 		})
 
 		it("returns every pooled connection after concurrent searches", async () => {
@@ -507,43 +511,35 @@ describeIntegration("searchByQuery (integration)", () => {
 	})
 
 	describe("regressions", () => {
-		it("regression: matches titles between the search threshold and pg_trgm's 0.3 default", async () => {
-			const query = "teen"
-			const { rows } = await db.pool.query<{ s: number }>(
-				`SELECT GREATEST(similarity(song_norm, $1), similarity(artist_norm, $1),
-					COALESCE(similarity(album_norm, $1), 0), similarity(song_norm || ' ' || artist_norm, $1)) AS s
-				 FROM lyrics WHERE id = $2`,
-				[normalize(query), ids.get("Smells Like Teen Spirit")]
+		it("regression: a long query uses the indexes instead of scanning lyrics", async () => {
+			await db.pool.query(
+				`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics,
+					format, sync_type, submitter_id)
+				 SELECT 'fill' || lpad(n::text, 7, '0'), 'Filler', 'Nobody', 200, md5(n::text),
+					md5((-n)::text), (SELECT string_agg(md5(n || '-' || k), '') FROM generate_series(1, 55) k), 'plain', 'plain', $1
+				 FROM generate_series(1, 5000) n`,
+				[submitter]
 			)
-			expect(rows[0].s).toBeGreaterThan(threshold)
-			expect(rows[0].s).toBeLessThan(0.3)
-			const results = await searchByQuery(db.env, query, 20)
-			expect(results.map((r) => r.id)).toContain(ids.get("Smells Like Teen Spirit"))
-		})
+			await db.pool.query("ANALYZE lyrics")
+			const plans: string[] = []
+			const explained = (sql: string, params: unknown[] = []) => ({
+				bind: (...bound: unknown[]) => explained(sql, bound),
+				all: async () => {
+					let n = 0
+					const numbered = sql.replace(/\?/g, () => `$${++n}`)
+					const { rows } = await db.pool.query(`EXPLAIN ${numbered}`, params)
+					plans.push(rows.map((r) => r["QUERY PLAN"]).join("\n"))
+					return { results: [] }
+				},
+			})
+			const env = { ...db.env, DB: { prepare: explained } } as unknown as typeof db.env
 
-		it("regression: the fuzzy tier can use trigram indexes instead of scanning lyrics", async () => {
-			const client = await db.pool.connect()
-			try {
-				await client.query("BEGIN")
-				await client.query("SET LOCAL enable_seqscan = off")
-				await client.query("SELECT set_config('pg_trgm.similarity_threshold', $1, true)", [
-					String(threshold),
-				])
-				const match = fuzzyCandidates(normalize("viva la vida"))
-				let n = 0
-				const sql = `EXPLAIN SELECT id FROM lyrics WHERE ${match.sql}`.replace(
-					/\?/g,
-					() => `$${++n}`
-				)
-				const params = match.params
-				const { rows } = await client.query(sql, params)
-				const plan = rows.map((r) => r["QUERY PLAN"]).join("\n")
-				expect(plan).not.toMatch(/Seq Scan on lyrics/)
-				for (const index of TRIGRAM_INDEXES) expect(plan).toContain(index)
-			} finally {
-				await client.query("ROLLBACK")
-				client.release()
-			}
+			const line = "the quiet harbour lights we left behind that long winter evening "
+			await searchByQuery(env, line.repeat(3), 20)
+
+			expect(plans).toHaveLength(2)
+			expect(plans[0]).toContain("idx_lyrics_words")
+			for (const plan of plans) expect(plan).not.toMatch(/Seq Scan on lyrics/)
 		})
 
 		it("regression: trigram indexes skip the GIN pending list", async () => {

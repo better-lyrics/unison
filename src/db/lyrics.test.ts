@@ -1,6 +1,6 @@
 import { config } from "@/config"
 import { isReputationRefresh, refreshParams } from "@/test/reputation-refresh"
-import type { Env, LyricsRow, LyricsSearchResult, LyricsSubmission } from "@/types"
+import type { Env, LyricsRow, LyricsSubmission } from "@/types"
 import { compress } from "@/utils/compression"
 import { DETECTOR_VERSION } from "@/utils/detect-language"
 import { allowedSyncTiers, epsilonForTier, hashBucket } from "@/utils/exploration"
@@ -13,7 +13,6 @@ import {
 	getLyricsById,
 	invalidateCacheAfterDelete,
 	invalidateCacheForSubmitter,
-	searchByQuery,
 	searchBySongArtist,
 	softDeleteLyrics,
 	submitLyrics,
@@ -26,6 +25,7 @@ import {
 	RANKING_EXPR_JOINED,
 	RANKING_EXPR_VARIANT,
 } from "./predicates"
+import { searchByQuery } from "./search"
 
 // -- Mocks -----------------------------------------------------------------
 
@@ -788,40 +788,6 @@ describe("getLyricsById", () => {
 })
 
 describe("searchByQuery", () => {
-	// The first statement pins pg_trgm.similarity_threshold; the search itself comes next.
-	const searchCall = (db: MockDB) => {
-		const call = db.calls.find((c) => c.sql.includes("DISTINCT ON (id)"))
-		if (!call) throw new Error("search statement was not issued")
-		return call
-	}
-
-	it("pins the trigram threshold inside the search transaction", async () => {
-		const db = createMockDB([null, []])
-		const cache = createMockCache()
-		const env = createEnv(db, cache)
-
-		await searchByQuery(env, "hello world", 10)
-
-		expect(db.transactionCount).toBe(1)
-		expect(db.calls[0].sql).toContain("set_config('pg_trgm.similarity_threshold', ?, true)")
-		expect(db.calls[0].params).toEqual([String(config.search.similarityThreshold)])
-		expect(db.calls.indexOf(searchCall(db))).toBe(1)
-	})
-
-	it("does not table-prefix columns (no JOIN, so unqualified ranking expression must work)", async () => {
-		const db = createMockDB([null, []])
-		const cache = createMockCache()
-		const env = createEnv(db, cache)
-
-		await searchByQuery(env, "hello world", 10)
-
-		// searchByQuery composes its own subquery; it must not pull in `l.` prefixes
-		// from the JOINed ranking variant or the outer ORDER BY would reference
-		// undefined aliases.
-		expect(searchCall(db).sql).not.toContain("l.effective_score")
-		expect(searchCall(db).sql).not.toContain("l.sync_type")
-	})
-
 	it("returns empty array for queries below minQueryLength without hitting DB", async () => {
 		const db = createMockDB([])
 		const cache = createMockCache()
@@ -833,82 +799,17 @@ describe("searchByQuery", () => {
 		expect(db.calls).toHaveLength(0)
 	})
 
-	it("returns rows untouched from the DB", async () => {
-		const searchHit: LyricsSearchResult = {
-			id: 1,
-			video_id: "v",
-			song: "S",
-			artist: "A",
-			album: null,
-			isrc: null,
-			duration: 100,
-			format: "lrc",
-			language: null,
-			sync_type: "linesync",
-			score: 0,
-			effective_score: 0,
-			vote_count: 0,
-			confidence: "low",
-			created_at: 1700000000,
-			submitter_id: null,
-			match_score: 0.9,
-			tier: 1,
-		}
-		const db = createMockDB([null, [searchHit]])
-		const cache = createMockCache()
-		const env = createEnv(db, cache)
-
-		const results = await searchByQuery(env, "longer query", 10)
-
-		expect(results).toEqual([searchHit])
-	})
-
-	it("attaches submitter details from a follow-up user lookup", async () => {
-		const searchHit: LyricsSearchResult = {
-			id: 2,
-			video_id: "v2",
-			song: "S2",
-			artist: "A2",
-			album: null,
-			isrc: null,
-			duration: 100,
-			format: "lrc",
-			language: null,
-			sync_type: "linesync",
-			score: 0,
-			effective_score: 0,
-			vote_count: 0,
-			confidence: "low",
-			created_at: 1700000000,
-			submitter_id: 99,
-			match_score: 0.9,
-			tier: 1,
-		}
-		const userRow = { id: 99, key_id: "beef".repeat(16), reputation: 1.5, nickname: "Cat" }
-		const db = createMockDB([null, [searchHit], [userRow]])
-		const cache = createMockCache()
-		const env = createEnv(db, cache)
-
-		const results = await searchByQuery(env, "longer query", 10)
-
-		expect(results[0].submitter_key_id).toBe("beef".repeat(16))
-		expect(results[0].submitter_reputation).toBe(1.5)
-		expect(results[0].submitter_nickname).toBe("Cat")
-	})
-
-	it("resolves a tier-1 identifier match through the video-link junction", async () => {
-		const db = createMockDB([null, []])
-		const cache = createMockCache()
-		const env = createEnv(db, cache)
+	it("resolves an identifier match through the video-link junction", async () => {
+		const db = createMockDB([[], [], []])
+		const env = createEnv(db, createMockCache())
 
 		await searchByQuery(env, "dQw4w9WgXcQ", 10)
 
-		const sql = searchCall(db).sql
-		expect(sql).toMatch(
+		const [identifier] = db.calls
+		expect(identifier.sql).toMatch(
 			/SELECT link\.lyrics_id FROM lyrics_video_ids link WHERE link\.video_id = \?/
 		)
-		// tier 1 binds the trimmed query for the home video_id and the junction lookup; a video id is not an ISRC
-		expect(searchCall(db).params.slice(0, 3)).toEqual(["dQw4w9WgXcQ", "dQw4w9WgXcQ", null])
+		expect(identifier.params).toEqual(["dQw4w9WgXcQ", "dQw4w9WgXcQ", null, 10])
 	})
 })
 

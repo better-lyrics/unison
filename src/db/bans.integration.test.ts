@@ -6,10 +6,10 @@ import {
 	findByVideoId,
 	findVariantsByVideoId,
 	getLyricsById,
-	searchByQuery,
 	softDeleteLyrics,
 	submitLyrics,
 } from "@/db/lyrics"
+import { searchByQuery } from "@/db/search"
 import { castVote } from "@/db/votes"
 import { recalculateScore, updateScores } from "@/jobs/score-updater"
 import { runVoteIntegrity } from "@/jobs/vote-integrity"

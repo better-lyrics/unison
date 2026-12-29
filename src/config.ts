@@ -463,8 +463,9 @@ const defaults = {
 		defaultLimit: 20,
 		maxLimit: 50,
 		minQueryLength: 2,
-		similarityThreshold: 0.15,
 		strongMatch: 0.5,
+		maxQueryLength: 200,
+		enoughWordMatches: 5,
 	},
 
 	feed: {

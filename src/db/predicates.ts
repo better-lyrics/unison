@@ -258,12 +258,6 @@ export const UNDECIDED_LYRIC_JOINED = `l.deleted_at IS NULL
 export const videoServesExpr = (prefix = "", value = "?") =>
 	`${prefix}id = ANY(ARRAY(SELECT home.id FROM lyrics home WHERE home.video_id = ${value} UNION ALL SELECT link.lyrics_id FROM lyrics_video_ids link WHERE link.video_id = ${value}))`
 
-// `%` reads pg_trgm.similarity_threshold and keeps scores equal to it: set it first, then apply a cutoff.
-export const fuzzyCandidates = (normalized: string) => ({
-	sql: "(song_norm % ? OR artist_norm % ? OR album_norm % ? OR (song_norm || ' ' || artist_norm) % ?)",
-	params: [normalized, normalized, normalized, normalized],
-})
-
 const servableSyncedVariant = `l.sync_type IN ('linesync', 'richsync')
 		AND l.deleted_at IS NULL
 		AND NOT ${AUTO_HIDE_PREDICATE_JOINED}`
