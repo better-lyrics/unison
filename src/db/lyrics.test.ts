@@ -21,7 +21,7 @@ import {
 import {
 	AUTO_HIDE_PREDICATE,
 	AUTO_HIDE_PREDICATE_JOINED,
-	BANNED_SUBMITTER_PREDICATE_JOINED,
+	BANNED_WITH_SUBMITTER,
 	RANKING_EXPR,
 	RANKING_EXPR_JOINED,
 	RANKING_EXPR_VARIANT,
@@ -1657,7 +1657,7 @@ describe("hidden flag on browse surfaces", () => {
 		const db = createMockDB([[]])
 		const env = createEnv(db, createMockCache())
 		await findVariantsByVideoId(env, "v1", 5)
-		expect(db.calls[0].sql).toContain(`NOT ${BANNED_SUBMITTER_PREDICATE_JOINED}`)
+		expect(db.calls[0].sql).toContain(`NOT ${BANNED_WITH_SUBMITTER}`)
 	})
 })
 

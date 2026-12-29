@@ -238,12 +238,14 @@ export const AUTO_HIDE_PREDICATE = buildAutoHidePredicate("")
 export const AUTO_HIDE_PREDICATE_JOINED = buildAutoHidePredicate("l.")
 
 // For queries that already join the submitter as `u`: a point read must not hash every banned user.
-export const OWNER_HIDE_WITH_SUBMITTER = `(${MODERATED_PREDICATE_JOINED} OR u.banned_at IS NOT NULL)`
+export const BANNED_WITH_SUBMITTER = "u.banned_at IS NOT NULL"
+
+export const OWNER_HIDE_WITH_SUBMITTER = `(${MODERATED_PREDICATE_JOINED} OR ${BANNED_WITH_SUBMITTER})`
 
 export const AUTO_HIDE_WITH_SUBMITTER = `(${OWNER_HIDE_WITH_SUBMITTER} OR ${heldBySubmitter("l.", "u")})`
 
 export const ownedOrPublic = (viewer: string) =>
-	`(l.submitter_id = ${viewer} OR NOT (u.banned_at IS NOT NULL OR ${heldBySubmitter("l.", "u")}))`
+	`(l.submitter_id = ${viewer} OR NOT (${BANNED_WITH_SUBMITTER} OR ${heldBySubmitter("l.", "u")}))`
 
 export const readableBy = (viewer: string) =>
 	`(${ownedOrPublic(viewer)} OR ${councilMember(viewer)})`
@@ -256,8 +258,7 @@ export const UNDECIDED_LYRIC_JOINED = `l.deleted_at IS NULL
 export const videoServesExpr = (prefix = "", value = "?") =>
 	`${prefix}id = ANY(ARRAY(SELECT home.id FROM lyrics home WHERE home.video_id = ${value} UNION ALL SELECT link.lyrics_id FROM lyrics_video_ids link WHERE link.video_id = ${value}))`
 
-// `%` lets the trigram indexes find candidates, but it also keeps scores equal to the threshold.
-// It reads pg_trgm.similarity_threshold, so callers must set that first and apply their own cutoff.
+// `%` reads pg_trgm.similarity_threshold and keeps scores equal to it: set it first, then apply a cutoff.
 export const fuzzyCandidates = (normalized: string) => ({
 	sql: "(song_norm % ? OR artist_norm % ? OR album_norm % ? OR (song_norm || ' ' || artist_norm) % ?)",
 	params: [normalized, normalized, normalized, normalized],

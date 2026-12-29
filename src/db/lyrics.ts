@@ -8,7 +8,7 @@ import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import {
 	AUTO_HIDE_PREDICATE,
 	AUTO_HIDE_WITH_SUBMITTER,
-	BANNED_SUBMITTER_PREDICATE_JOINED,
+	BANNED_WITH_SUBMITTER,
 	OWNER_HIDE_WITH_SUBMITTER,
 	PROVEN_EXPR_JOINED,
 	RANKING_EXPR,
@@ -244,7 +244,7 @@ export async function findServedByVideoId(
 	return { row: arm, variant: "explore" }
 }
 
-const VARIANTS_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${BANNED_SUBMITTER_PREDICATE_JOINED}
+const VARIANTS_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${BANNED_WITH_SUBMITTER}
 	AND (NOT ${heldBySubmitter("l.", "u")} OR l.submitter_id = ?)`
 
 export async function findVariantsByVideoId(
