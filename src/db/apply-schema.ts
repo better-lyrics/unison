@@ -4,7 +4,7 @@ import { sha256Hex } from "@/utils/hash"
 import { splitStatements } from "@/utils/sql-statements"
 import type pg from "pg"
 
-const { lockTimeoutMs, lockAttempts, lockRetryMs } = config.schema
+const { deadlockTimeoutMs, lockTimeoutMs, lockAttempts, lockRetryMs } = config.schema
 
 const LOCK_NOT_AVAILABLE = "55P03"
 const DEADLOCK_DETECTED = "40P01"
@@ -18,7 +18,9 @@ async function runStatement(client: pg.PoolClient, statement: string): Promise<v
 			await client.query(statement)
 			return
 		} catch (err) {
-			if (attempt >= lockAttempts || !lostLockRace(err)) throw err
+			if (attempt >= lockAttempts || !lostLockRace(err)) {
+				throw new Error(`${(err as Error).message}, in: ${statement.slice(0, 120)}`, { cause: err })
+			}
 			await sleep(lockRetryMs)
 		}
 	}
@@ -40,6 +42,11 @@ export async function applySchema(pool: pg.Pool, schema: string): Promise<boolea
 		if (rows[0]?.hash === hash) return false
 
 		await client.query("SELECT set_config('lock_timeout', $1, false)", [String(lockTimeoutMs)])
+		await client.query(
+			`SELECT set_config('deadlock_timeout', $1, false)
+			WHERE (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)`,
+			[String(deadlockTimeoutMs)]
+		)
 		for (const statement of splitStatements(schema)) await runStatement(client, statement)
 		await client.query(
 			"INSERT INTO schema_state (hash) VALUES ($1) ON CONFLICT (id) DO UPDATE SET hash = EXCLUDED.hash",

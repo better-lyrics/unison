@@ -366,7 +366,8 @@ const defaults = {
 	},
 
 	schema: {
-		lockTimeoutMs: 500, // Below Postgres deadlock_timeout (1 s), so the migration gives way before a live query fails
+		deadlockTimeoutMs: 200, // Below the server's 1 s, so in a deadlock the migration gives way, not a live query
+		lockTimeoutMs: 500, // Above deadlockTimeoutMs, which is when Postgres cancels an autovacuum in the way
 		lockAttempts: 60,
 		lockRetryMs: 250,
 	},

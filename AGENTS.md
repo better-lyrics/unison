@@ -147,6 +147,7 @@ Every concept has one owner. Some of them, so you know the pattern:
   `claimBootJobs` for boot jobs, once per deployment). Never call `cron` directly.
 - Schema: `schema.sql`, applied on boot by `src/db/apply-schema.ts` only when its text changed. Each
   statement commits on its own and may be retried, so every statement must be safe to rerun.
+  Never use `CONCURRENTLY` there, and keep large backfills in `src/jobs/`.
 - TTML checks: `src/utils/validation.ts`, repairs in `src/utils/ttml-repair.ts`. Video ids:
   `src/utils/video-id.ts`. ISRCs: `src/utils/isrc.ts`.
 - Album art: `src/services/artwork.ts`. Avatars: `src/utils/avatar-url.ts`, joined only through
