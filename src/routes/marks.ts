@@ -3,17 +3,15 @@ import { AVATAR_COLUMNS, AVATAR_JOINS, type AvatarRow, avatarUrlForRow } from "@
 import { getBadgeSummaries } from "@/db/badge-summary"
 import { getXpForUsers } from "@/db/contribution-events"
 import { getCuratorTierMap } from "@/db/leaderboard"
-import { reusePlan } from "@/infra/database"
+import { readByIds } from "@/infra/database"
 import type { Env, Mark, MarkActor, RevisionEditor } from "@/types"
 import { generatePetName } from "@/utils/petname"
 import { levelForXp, levelProgress } from "@/utils/xp"
 
-const PEOPLE_BY_ID = reusePlan(
-	`SELECT u.id, u.key_id, u.nickname, ${AVATAR_COLUMNS}
-	 FROM users u
-	 ${AVATAR_JOINS}
-	 WHERE u.id = ANY(?::INTEGER[])`
-)
+const peopleSql = (ids: string) => `SELECT u.id, u.key_id, u.nickname, ${AVATAR_COLUMNS}
+	FROM users u
+	${AVATAR_JOINS}
+	WHERE u.id IN (${ids})`
 
 export async function resolveActors(
 	env: Env,
@@ -23,8 +21,8 @@ export async function resolveActors(
 	if (ids.length === 0) return new Map()
 
 	const [{ results }, tierMap, xpMap, summaries] = await Promise.all([
-		env.DB.prepare(PEOPLE_BY_ID)
-			.bind(ids)
+		env.DB.prepare(readByIds(ids, peopleSql))
+			.bind(...ids)
 			.all<AvatarRow & { id: number | string; key_id: string; nickname: string | null }>(),
 		getCuratorTierMap(env),
 		getXpForUsers(env, ids),

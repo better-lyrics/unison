@@ -1,62 +1,15 @@
+import { promisify } from "node:util"
+import { gunzipSync, gzip as gzipCallback } from "node:zlib"
+
+const gzip = promisify(gzipCallback)
+
 export async function compress(data: string): Promise<string> {
-	const encoder = new TextEncoder()
-	const stream = new CompressionStream("gzip")
-
-	const writer = stream.writable.getWriter()
-	writer.write(encoder.encode(data))
-	writer.close()
-
-	const compressedChunks: Uint8Array[] = []
-	const reader = stream.readable.getReader()
-
-	while (true) {
-		const { done, value } = await reader.read()
-		if (done) break
-		compressedChunks.push(value)
-	}
-
-	const totalLength = compressedChunks.reduce((acc, chunk) => acc + chunk.length, 0)
-	const compressed = new Uint8Array(totalLength)
-	let offset = 0
-	for (const chunk of compressedChunks) {
-		compressed.set(chunk, offset)
-		offset += chunk.length
-	}
-
-	return btoa(String.fromCharCode(...compressed))
+	return (await gzip(data)).toString("base64")
 }
 
+// Sync, because a lyric unpacks in well under a millisecond, less than a trip to the thread pool costs.
 export async function decompress(base64Data: string): Promise<string> {
-	const binaryString = atob(base64Data)
-	const bytes = new Uint8Array(binaryString.length)
-	for (let i = 0; i < binaryString.length; i++) {
-		bytes[i] = binaryString.charCodeAt(i)
-	}
-
-	const stream = new DecompressionStream("gzip")
-
-	const writer = stream.writable.getWriter()
-	writer.write(bytes)
-	writer.close()
-
-	const decompressedChunks: Uint8Array[] = []
-	const reader = stream.readable.getReader()
-
-	while (true) {
-		const { done, value } = await reader.read()
-		if (done) break
-		decompressedChunks.push(value)
-	}
-
-	const totalLength = decompressedChunks.reduce((acc, chunk) => acc + chunk.length, 0)
-	const decompressed = new Uint8Array(totalLength)
-	let offset = 0
-	for (const chunk of decompressedChunks) {
-		decompressed.set(chunk, offset)
-		offset += chunk.length
-	}
-
-	return new TextDecoder().decode(decompressed)
+	return new TextDecoder().decode(gunzipSync(Buffer.from(base64Data, "base64")))
 }
 
 export function isCompressed(data: string): boolean {

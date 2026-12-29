@@ -1,7 +1,7 @@
 import { config } from "@/config"
 import { aiSong } from "@/db/ai-songs"
 import { confirmedEarlyVotesSql } from "@/db/standing"
-import { reusePlan } from "@/infra/database"
+import { readByIds } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Confidence, Env } from "@/types"
 
@@ -218,18 +218,16 @@ export async function getXp(env: Env, userId: number): Promise<number> {
 	return Number(row?.xp ?? 0)
 }
 
-const XP_BY_USER = reusePlan(
-	`SELECT user_id, COALESCE(SUM(delta), 0) AS xp
-	 FROM contribution_events
-	 WHERE user_id = ANY(?::INTEGER[]) AND ${creditedEventSql()}
-	 GROUP BY user_id`
-)
+const xpByUserSql = (ids: string) => `SELECT user_id, COALESCE(SUM(delta), 0) AS xp
+	FROM contribution_events
+	WHERE user_id IN (${ids}) AND ${creditedEventSql()}
+	GROUP BY user_id`
 
 export async function getXpForUsers(env: Env, userIds: number[]): Promise<Map<number, number>> {
 	const xp = new Map<number, number>()
 	if (userIds.length === 0) return xp
-	const res = await env.DB.prepare(XP_BY_USER)
-		.bind(userIds)
+	const res = await env.DB.prepare(readByIds(userIds, xpByUserSql))
+		.bind(...userIds)
 		.all<{ user_id: number; xp: string | number }>()
 	for (const row of res.results) {
 		xp.set(Number(row.user_id), Number(row.xp))

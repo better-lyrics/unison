@@ -49,6 +49,15 @@ export function reusePlan(sql: string): string {
 	return sql
 }
 
+/**
+ * Builds a read over a list of ids, bound one by one. Postgres never keeps a plan for an array of
+ * unknown length, so only the one-id list, the hot case, reuses one.
+ */
+export function readByIds(ids: readonly unknown[], build: (list: string) => string): string {
+	const sql = build(ids.map(() => "?").join(", "))
+	return ids.length === 1 ? reusePlan(sql) : sql
+}
+
 const isStalePlan = (err: unknown) => (err as { code?: unknown } | null)?.code === "0A000"
 
 class PreparedStatement {

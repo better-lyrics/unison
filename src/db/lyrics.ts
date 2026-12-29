@@ -53,8 +53,16 @@ const log = new Logger("db")
 const cacheLog = new Logger("cache")
 const exploreLog = new Logger("explore")
 
+// Listed because no lookup reads `lyrics_text_search`, which is nearly half the size of the lyrics.
+const LYRIC_COLUMNS = `l.id, l.video_id, l.song, l.artist, l.album, l.isrc, l.duration,
+		l.song_norm, l.artist_norm, l.album_norm, l.lyrics, l.format, l.language, l.sync_type,
+		l.score, l.upvotes, l.downvotes, l.effective_score, l.vote_count, l.diversity_bonus,
+		l.confidence, l.score_updated_at, l.created_at, l.updated_at, l.submitter_id,
+		l.deleted_at, l.deleted_by_user_id, l.deleted_by_role, l.deletion_reason,
+		l.committee_approved_at, l.committee_approved_by`
+
 const LYRICS_WITH_SUBMITTER = `
-	SELECT l.*, u.key_id AS submitter_key_id, u.reputation AS submitter_reputation,
+	SELECT ${LYRIC_COLUMNS}, u.key_id AS submitter_key_id, u.reputation AS submitter_reputation,
 		u.nickname AS submitter_nickname,
 		${OWNER_HIDE_WITH_SUBMITTER} AS hidden,
 		${heldUntil("l.", "u")} AS held_until,
@@ -124,15 +132,13 @@ async function getPrimary(env: Env, videoId: string): Promise<LyricsRow | null> 
 	}
 
 	cacheLog.debug("miss", { key: primaryCacheKey(videoId) })
-	const result = await env.DB.prepare(PRIMARY_FOR_VIDEO)
-		.bind(videoId, videoId)
-		.first<LyricsRow>()
+	const result = await env.DB.prepare(PRIMARY_FOR_VIDEO).bind(videoId, videoId).first<LyricsRow>()
 
 	if (result) {
+		await cacheResult(env, result, videoId)
 		if (isCompressed(result.lyrics)) {
 			result.lyrics = await decompress(result.lyrics)
 		}
-		await cacheResult(env, result, videoId)
 		log.debug("found by videoId", { videoId, id: result.id })
 	} else {
 		log.debug("not found by videoId", { videoId })
@@ -611,7 +617,9 @@ export async function getLyricsById(
 
 async function cacheResult(env: Env, result: LyricsRow, videoId: string): Promise<void> {
 	const cacheTtl = Number.parseInt(env.CACHE_TTL_SECONDS) || config.cache.ttlSeconds
-	const cacheData = { ...result, lyrics: await compress(result.lyrics) }
+	const cacheData = isCompressed(result.lyrics)
+		? result
+		: { ...result, lyrics: await compress(result.lyrics) }
 	await env.CACHE.put(primaryCacheKey(videoId), JSON.stringify(cacheData), {
 		expirationTtl: cacheTtl,
 	})
