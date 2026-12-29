@@ -225,7 +225,6 @@ describe("GET /lyrics cacheable misses", () => {
 			{ authorization: "Bearer expired" },
 			{ "x-blyrics-api-key": "wrong" },
 			{ "sec-fetch-site": "same-origin" },
-			{ origin: "https://music.youtube.com" },
 		]
 		for (const headers of callers) {
 			expect(await edgeHeaders(VIDEO, { headers }), Object.keys(headers)[0]).toEqual({

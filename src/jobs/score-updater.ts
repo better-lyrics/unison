@@ -182,7 +182,6 @@ async function recalcPass(
 	return { update, gen: row.gen, unhidden }
 }
 
-/** Returns the lyrics it unhid. */
 export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<number[]> {
 	const hidden = `COALESCE(CASE WHEN vote_hidden_since IS NULL
 		THEN ${VOTE_HIDE_COUNT_RULE} AND standing_down >= ${config.moderation.autoHide.minStandingDownvotes}

@@ -16,7 +16,6 @@ const videoTag = (videoId: string) => `${ALL_MISSES_TAG}-v-${videoId}`
 const isrcTag = (isrc: string) => `${ALL_MISSES_TAG}-i-${isrc}`
 const songTag = (songNorm: string) => `${ALL_MISSES_TAG}-s-${sha256Hex(songNorm).slice(0, 32)}`
 
-/** The tags of every lookup that this lyric can answer. */
 export function lyricTags(lyric: Pick<LyricsRow, "video_id" | "song_norm" | "isrc">): string[] {
 	const tags = [songTag(lyric.song_norm)]
 	if (isVideoId(lyric.video_id)) tags.push(videoTag(lyric.video_id))
@@ -36,8 +35,7 @@ function missTags(env: Env, query: LookupQuery): string[] | null {
 	return tags.length > 0 ? tags : null
 }
 
-// CORS echoes `origin`, so an answer to a cross-origin request fits only that origin.
-const CALLER_HEADERS = ["x-key-id", "authorization", BLYRICS_API_KEY_HEADER, "origin"]
+const CALLER_HEADERS = ["x-key-id", "authorization", BLYRICS_API_KEY_HEADER]
 
 /** Headers that let Cloudflare, and no other cache, keep a miss until one of its tags is purged. */
 export function cacheableMissHeaders(

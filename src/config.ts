@@ -488,9 +488,9 @@ const defaults = {
 			requestGapMs: 12_000, // the Free plan refills 5 purge requests a minute per account
 			maxBackoffMs: 300_000,
 			timeoutMs: 5000,
-			leaseMs: 60_000,
+			leaseMs: 45_000,
+			entriesPerFlush: 5000,
 			tagsPerRequest: 100,
-			maxRequestsPerZone: 3,
 		},
 	},
 

@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { config } from "@/config"
 import { setBanned } from "@/db/bans"
-import { addCommittee } from "@/db/committee"
 import { castFlagVote, lapseUnqualifiedCases } from "@/db/flags"
 import { softDeleteLyrics, submitLyrics } from "@/db/lyrics"
 import { castVote, createProposal } from "@/db/metadata-proposals"
@@ -190,7 +189,7 @@ describeIntegration("lookup miss purge (integration)", () => {
 				arrange: async () => {
 					const fresh = await seedFreshKey("c3".repeat(32))
 					await submit(fresh)
-					return () => addCommittee(db.env, fresh, { actorId: null, source: "admin" })
+					return () => admin("/committee", { userId: fresh })
 				},
 			},
 			unban: {
@@ -400,7 +399,7 @@ describeIntegration("lookup miss purge (integration)", () => {
 			expect(calls).toHaveLength(ZONES.length)
 		})
 
-		it("clears every miss with one request per zone when too many lyrics change at once", async () => {
+		it("never sends more than one request per zone, so a bulk change clears every miss", async () => {
 			const { rows } = await db.pool.query<{ id: number }>(
 				`INSERT INTO lyrics (video_id, song, artist, duration, song_norm, artist_norm, lyrics,
 					format, sync_type, submitter_id)

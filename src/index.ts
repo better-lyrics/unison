@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { config, configOverridesActive } from "@/config"
 import { refreshCatalogue } from "@/db/avatar-presets"
 import { pruneKeyOrigins } from "@/db/key-origins"
@@ -584,7 +585,7 @@ process.on("uncaughtException", (err) => {
 
 const shutdown = async () => {
 	log.info("shutting down")
-	await env.LOOKUP_PURGE?.drain()
+	await Promise.race([env.LOOKUP_PURGE?.drain(), sleep(config.lookupMisses.purge.timeoutMs)])
 	await Promise.allSettled([closePool(), closeRedis()])
 	await flushLogs()
 	process.exit(0)

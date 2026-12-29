@@ -280,7 +280,8 @@ export const councilRoutes = (env: Env) =>
 				return status(429, buildError(ErrorCode.RATE_LIMITED))
 			const member = await getUserByKeyId(env, body.keyId)
 			if (!member) return status(404, buildError(ErrorCode.NOT_FOUND))
-			await addCommittee(env, member.id, { actorId: userId, source: "web" })
+			const released = await addCommittee(env, member.id, { actorId: userId, source: "web" })
+			env.LOOKUP_PURGE?.enqueue(released)
 			return { success: true, data: { keyId: body.keyId } }
 		})
 		.delete("/members/:keyId", async ({ env, userId, keyId, councilAdmin, params, status }) => {
@@ -331,7 +332,7 @@ export const councilRoutes = (env: Env) =>
 				if (!(await allowCouncilWrite(env, keyId)))
 					return status(429, buildError(ErrorCode.RATE_LIMITED))
 				const session = await getSessionById(env, id)
-				const decided =
+				const released =
 					session !== null &&
 					(await env.DB.transaction(async (tx) => {
 						const txEnv = { ...env, DB: tx }
@@ -339,11 +340,12 @@ export const councilRoutes = (env: Env) =>
 							return false
 						if (decision === "approve") {
 							const applicant = await getOrCreateUser(txEnv, session.keyId)
-							await addCommittee(txEnv, applicant.id, { actorId: userId, source: "web" })
+							return addCommittee(txEnv, applicant.id, { actorId: userId, source: "web" })
 						}
-						return true
+						return []
 					}))
-				if (!decided) return status(404, buildError(ErrorCode.EXAM_SESSION_NOT_FOUND))
+				if (!released) return status(404, buildError(ErrorCode.EXAM_SESSION_NOT_FOUND))
+				env.LOOKUP_PURGE?.enqueue(released)
 				return { success: true }
 			}
 		)

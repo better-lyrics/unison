@@ -102,7 +102,7 @@ function readBlyricsApiInvalidate(): Env["BLYRICS_API_INVALIDATE"] {
 
 const ZONE_ID = /^[0-9a-f]{32}$/
 
-export function readPurgeTarget(): PurgeTarget | null {
+function readPurgeTarget(): PurgeTarget | null {
 	const token = process.env.CLOUDFLARE_PURGE_TOKEN?.trim() ?? ""
 	const zones = (process.env.CLOUDFLARE_PURGE_ZONES ?? "")
 		.split(",")

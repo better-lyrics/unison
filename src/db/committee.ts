@@ -72,12 +72,13 @@ export async function syncCouncilAdmins(
 	return res.results.length
 }
 
+/** Returns the member's uploads that were held back until now. */
 export async function addCommittee(
 	env: Env,
 	userId: number,
 	audit: MembershipAudit
-): Promise<void> {
-	const released = await env.DB.transaction(async (tx) => {
+): Promise<number[]> {
+	return env.DB.transaction(async (tx) => {
 		const held = await tx
 			.prepare(
 				`SELECT l.id FROM lyrics l JOIN users u ON u.id = l.submitter_id
@@ -101,7 +102,6 @@ export async function addCommittee(
 		})
 		return held.results.map((r) => r.id)
 	})
-	env.LOOKUP_PURGE?.enqueue(released)
 }
 
 export async function removeCommittee(

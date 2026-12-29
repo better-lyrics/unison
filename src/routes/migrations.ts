@@ -3,7 +3,7 @@ import { config } from "@/config"
 import { markAuditFailed, runMigration } from "@/db/account-migration"
 import { getByDiscordId } from "@/db/discordLinks"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
-import { invalidateCacheForAccount, purgeMissesForSubmitters } from "@/db/lyrics"
+import { invalidateCacheForAccount } from "@/db/lyrics"
 import { Logger } from "@/infra/logger"
 import { recalculateScore } from "@/jobs/score-updater"
 import type { Env } from "@/types"
@@ -166,12 +166,12 @@ export const migrationRoutes = (env: Env) =>
 					return status(500, buildError(ErrorCode.MIGRATION_FAILED))
 				}
 
+				env.LOOKUP_PURGE?.enqueueSubmitters([session.newKey])
 				await saveSession(env, { ...session, status: "committed" })
 				await clearDiscordIndex(env, discordId)
 
 				await invalidateCuratorLeaderboardCache(env)
 				await invalidateCacheForAccount(env, session.newKey)
-				await purgeMissesForSubmitters(env, [session.newKey])
 				for (const lyricsId of result.affectedLyricsIds) {
 					recalculateScore(env, lyricsId).catch((err) =>
 						log.error("post-migration recalc failed", { lyricsId, error: String(err) })

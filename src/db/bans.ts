@@ -4,7 +4,7 @@ import { evictFeedCaches } from "@/db/feed"
 import { lapseUnqualifiedCases, reopenCasesReportedBy } from "@/db/flags"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
-import { invalidateCacheForAccount, purgeMissesForSubmitters } from "@/db/lyrics"
+import { invalidateCacheForAccount } from "@/db/lyrics"
 import { NOW_EPOCH, autoActionable, freshKeyEndsAt } from "@/db/predicates"
 import { releaseStrikeKeys, releasedKeys } from "@/db/vote-strikes"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
@@ -54,6 +54,7 @@ export async function setBannedMany(
 	try {
 		for (let start = 0; start < keyIds.length; start += banChunkSize) {
 			const chunk = await banChunk(env, keyIds.slice(start, start + banChunkSize), banned, opts)
+			if (!banned) env.LOOKUP_PURGE?.enqueueSubmitters(chunk.users.map((u) => u.key_id))
 			count += chunk.users.length
 			userIds.push(...chunk.users.map((u) => u.id))
 			if (!banned) {
@@ -67,12 +68,6 @@ export async function setBannedMany(
 						releasedWhileBanned.push(u.id)
 					}
 				}
-			}
-			if (!banned) {
-				await purgeMissesForSubmitters(
-					env,
-					chunk.users.map((u) => u.key_id)
-				)
 			}
 			for (const user of chunk.users) await invalidateCacheForAccount(env, user.key_id, invalidated)
 			const inFlight = await recordBanSettlements(

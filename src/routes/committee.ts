@@ -32,7 +32,8 @@ export const committeeBotRoutes = (env: Env) =>
 				if (!user) {
 					return status(404, buildError(ErrorCode.NOT_FOUND))
 				}
-				await addCommittee(env, user.id, { actorId: null, source: "discord" })
+				const released = await addCommittee(env, user.id, { actorId: null, source: "discord" })
+				env.LOOKUP_PURGE?.enqueue(released)
 				return status(200, { success: true, data: { keyId: body.keyId } })
 			},
 			{ body: t.Object({ keyId: t.String() }) }

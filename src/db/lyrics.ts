@@ -523,6 +523,7 @@ export async function submitLyrics(
 	if (result.freshUntil !== null)
 		return { id: result.id, created: true, heldUntil: result.freshUntil }
 
+	env.LOOKUP_PURGE?.enqueue([result.id])
 	if (submission.syncType === "linesync" || submission.syncType === "richsync") {
 		const submitter = await env.DB.prepare("SELECT key_id FROM users WHERE id = ?")
 			.bind(submitterId)
@@ -539,7 +540,6 @@ export async function submitLyrics(
 	}
 
 	await invalidateCache(env, submission.videoId)
-	env.LOOKUP_PURGE?.enqueue([result.id])
 
 	return { id: result.id, created: true }
 }
@@ -725,21 +725,6 @@ export async function invalidateCacheForAccount(
 ): Promise<void> {
 	await invalidateCacheForSubmitter(env, keyId, sink)
 	await invalidateCacheForEditor(env, keyId, sink)
-}
-
-export async function purgeMissesForSubmitters(env: Env, keyIds: string[]): Promise<void> {
-	if (!env.LOOKUP_PURGE) return
-	try {
-		const { results } = await env.DB.prepare(
-			`SELECT l.id FROM lyrics l JOIN users u ON u.id = l.submitter_id
-			WHERE u.key_id = ANY(?::text[]) AND l.deleted_at IS NULL`
-		)
-			.bind(keyIds)
-			.all<{ id: number }>()
-		env.LOOKUP_PURGE.enqueue(results.map((r) => r.id))
-	} catch (err) {
-		cacheLog.error("miss purge lookup failed", { keys: keyIds.length, error: String(err) })
-	}
 }
 
 export async function invalidateCacheAfterDelete(env: Env, lyricsId: number): Promise<void> {
