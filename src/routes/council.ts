@@ -138,6 +138,7 @@ export const councilRoutes = (env: Env) =>
 				return status(409, buildError(ErrorCode.ALREADY_DECIDED, { hint: METADATA_DECIDED_HINT }))
 			}
 			if (result.status === "passed") {
+				env.LOOKUP_PURGE?.enqueue(result.lyricIds)
 				await Promise.all(result.lyricIds.map((lyricsId) => invalidateCacheForLyric(env, lyricsId)))
 				await evictFeedCaches(env)
 			}

@@ -1,4 +1,5 @@
 import { type CouncilSource, recordCouncilEvent } from "@/db/council-events"
+import { heldBySubmitter } from "@/db/predicates"
 import type { Env } from "@/types"
 
 export interface CommitteeMember {
@@ -76,14 +77,21 @@ export async function addCommittee(
 	userId: number,
 	audit: MembershipAudit
 ): Promise<void> {
-	await env.DB.transaction(async (tx) => {
+	const released = await env.DB.transaction(async (tx) => {
+		const held = await tx
+			.prepare(
+				`SELECT l.id FROM lyrics l JOIN users u ON u.id = l.submitter_id
+				WHERE u.id = ? AND l.deleted_at IS NULL AND ${heldBySubmitter("l.", "u")}`
+			)
+			.bind(userId)
+			.all<{ id: number }>()
 		const inserted = await tx
 			.prepare(
 				"INSERT INTO committee_members (user_id, added_by) VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING RETURNING user_id"
 			)
 			.bind(userId, ADDED_BY[audit.source])
 			.first<{ user_id: number }>()
-		if (!inserted) return
+		if (!inserted) return []
 		await recordCouncilEvent(tx, {
 			actorId: audit.actorId,
 			kind: "member_add",
@@ -91,7 +99,9 @@ export async function addCommittee(
 			subjectUserId: userId,
 			refId: userId,
 		})
+		return held.results.map((r) => r.id)
 	})
+	env.LOOKUP_PURGE?.enqueue(released)
 }
 
 export async function removeCommittee(

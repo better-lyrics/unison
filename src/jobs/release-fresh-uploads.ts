@@ -85,6 +85,7 @@ export async function releaseFreshUploads(
 			.all<{ video_id: string }>()
 		const videoIds = videos.results.map((r) => r.video_id)
 		await invalidateCacheForVideos(env, videoIds)
+		env.LOOKUP_PURGE?.enqueue(unseen)
 		const lingering = await Promise.all(videoIds.map((v) => env.CACHE.get(primaryCacheKey(v))))
 		if (lingering.every((value) => value === null)) {
 			for (const id of unseen) {

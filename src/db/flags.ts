@@ -164,6 +164,7 @@ export async function lapseUnqualifiedCases(env: Env): Promise<number[]> {
 			"lapsed"
 		)
 	})
+	env.LOOKUP_PURGE?.enqueue(lapsed)
 	for (const lyricsId of lapsed) {
 		await invalidateCacheForLyric(env, lyricsId).catch((err) =>
 			log.error("lapsed case eviction failed", { lyricsId, error: String(err) })

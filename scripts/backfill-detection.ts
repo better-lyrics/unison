@@ -11,6 +11,7 @@ async function main() {
 	const env = createEnv()
 	log.info("format and sync type finished", await backfillFormatDetection(env))
 	log.info("norms finished", await backfillNorms(env))
+	await env.LOOKUP_PURGE?.drain()
 	await closePool()
 	await closeRedis()
 }

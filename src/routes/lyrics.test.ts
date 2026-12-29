@@ -192,6 +192,69 @@ describe("GET /lyrics vary header", () => {
 	})
 })
 
+describe("GET /lyrics cacheable misses", () => {
+	const EDGE_HEADERS = ["cloudflare-cdn-cache-control", "cache-tag", "cache-control"]
+	const VIDEO = "/lyrics?v=lkW3jsz0Gnc"
+
+	const edgeHeaders = async (
+		path: string,
+		{ headers = {}, env = {} }: { headers?: Record<string, string>; env?: Partial<Env> } = {}
+	) => {
+		const purge = {} as NonNullable<Env["LOOKUP_PURGE"]>
+		const app = new Elysia()
+			.use(cors({ origin: true }))
+			.use(httpCompression)
+			.use(lyricsRoutes({ ...makeEnv(makeMockDB()), LOOKUP_PURGE: purge, ...env }))
+		const res = await app.handle(new Request(`http://localhost${path}`, { headers }))
+		return { status: res.status, headers: EDGE_HEADERS.map((name) => res.headers.get(name)) }
+	}
+
+	it("lets only Cloudflare keep a miss, under a tag for each way it can be found", async () => {
+		const ttl = "public, max-age=86400"
+		expect(await edgeHeaders(VIDEO)).toEqual({
+			status: 404,
+			headers: [ttl, "lyric-miss,lyric-miss-v-lkW3jsz0Gnc", "no-store"],
+		})
+		const { headers } = await edgeHeaders("/lyrics?isrc=us-2s7-04-65012&song=Foo&artist=Bar")
+		expect(headers[1]).toMatch(/^lyric-miss,lyric-miss-i-US2S70465012,lyric-miss-s-[0-9a-f]{32}$/)
+	})
+
+	it("never marks a miss that belongs to one caller", async () => {
+		const callers: Record<string, string>[] = [
+			{ "x-key-id": "a1".repeat(32) },
+			{ authorization: "Bearer expired" },
+			{ "x-blyrics-api-key": "wrong" },
+			{ "sec-fetch-site": "same-origin" },
+			{ origin: "https://music.youtube.com" },
+		]
+		for (const headers of callers) {
+			expect(await edgeHeaders(VIDEO, { headers }), Object.keys(headers)[0]).toEqual({
+				status: 404,
+				headers: [null, null, null],
+			})
+		}
+	})
+
+	it("never marks a miss that no tag can cover, nor any other status", async () => {
+		const limited = {
+			limit: async () => ({ success: false }),
+		} as unknown as Env["READ_RATE_LIMITER"]
+		const unmarked = async (status: number, path: string, env?: Partial<Env>) =>
+			expect(await edgeHeaders(path, { env }), path).toEqual({
+				status,
+				headers: [null, null, null],
+			})
+
+		await unmarked(404, "/lyrics?v=not%20a%20video%20id")
+		await unmarked(404, "/lyrics?isrc=nope")
+		await unmarked(404, "/lyrics?spotify=4uLU6hMCjMI75M1A2tKUQC&song=Foo&artist=Bar")
+		await unmarked(404, "/lyrics?tidal=x&song=Foo&artist=Bar")
+		await unmarked(400, "/lyrics?album=Foo")
+		await unmarked(429, VIDEO, { READ_RATE_LIMITER: limited })
+		await unmarked(404, VIDEO, { LOOKUP_PURGE: null })
+	})
+})
+
 describe("GET /lyrics/search duration query parsing", () => {
 	it("rounds fractional duration before binding to integer SQL column", async () => {
 		const db = makeMockDB([[]])

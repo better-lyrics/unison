@@ -371,6 +371,7 @@ The extension connection works in Chrome and Chromium-based browsers only, becau
 
 - `BINILINK_LOOKUP_ENABLED=true` turns on `spotify`, `apple_music` and `tidal` lookups. Without it, those ids never find anything.
 - When `BLYRICS_API_INVALIDATE_URL` and `BLYRICS_API_INVALIDATE_SECRET` are set, every lyrics cache invalidation also POSTs `{ "videoIds": [...] }` to that URL with the secret as a Bearer token, so the Better Lyrics API can drop its shared copy.
+- When `CLOUDFLARE_PURGE_TOKEN` (an API token with the Cache Purge permission) and `CLOUDFLARE_PURGE_ZONES` (comma-separated zone ids) are set, `GET /lyrics` misses carry `Cloudflare-CDN-Cache-Control` and `Cache-Tag` headers so a Cloudflare cache rule can keep them, and the matching tags are purged when a lyric becomes findable. List every zone that serves the API.
 - Requests carrying `BLYRICS_API_KEY` in the `x-blyrics-api-key` header skip the per-IP read rate limit, since the Better Lyrics API relays many users from a few Cloudflare IPs.
 - `DUMP_DATABASE_URL` points the dump pipeline at a restricted role (see [Dump safety](#dump-safety)). If it's unset, the pipeline uses `DATABASE_URL`.
 

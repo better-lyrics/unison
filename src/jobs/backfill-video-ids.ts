@@ -45,6 +45,7 @@ export async function backfillVideoIds(env: Env): Promise<{ repaired: number; de
 						.run()
 				})
 				await invalidateCacheForLyric(env, row.id)
+				env.LOOKUP_PURGE?.enqueue([row.id])
 				repaired++
 			} else if (row.submitter_id === null) {
 				log.warn("unrecoverable video id on a lyric with no submitter", { id: row.id })

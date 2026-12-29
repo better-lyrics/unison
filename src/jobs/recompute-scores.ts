@@ -10,6 +10,7 @@ async function main() {
 	const env = createEnv()
 	const { updated } = await recomputeAllScores(env)
 	log.info("recompute finished", { updated })
+	await env.LOOKUP_PURGE?.drain()
 	await closePool()
 	await closeRedis()
 }

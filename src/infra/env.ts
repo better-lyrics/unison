@@ -1,5 +1,6 @@
 import { config } from "@/config"
 import { type JevGate, createTypesafeJevGate, disabledJevGate } from "@/services/jev-gate"
+import { LookupPurge, type PurgeTarget } from "@/services/lookup-purge"
 import { type TypesafeClient, createTypesafeClient } from "@/services/typesafe"
 import type { B2Config, Env } from "@/types"
 import { KVCompat, getRedis } from "./cache"
@@ -99,6 +100,22 @@ function readBlyricsApiInvalidate(): Env["BLYRICS_API_INVALIDATE"] {
 	return { url, secret }
 }
 
+const ZONE_ID = /^[0-9a-f]{32}$/
+
+export function readPurgeTarget(): PurgeTarget | null {
+	const token = process.env.CLOUDFLARE_PURGE_TOKEN?.trim() ?? ""
+	const zones = (process.env.CLOUDFLARE_PURGE_ZONES ?? "")
+		.split(",")
+		.map((zone) => zone.trim())
+		.filter(Boolean)
+	if (!token && zones.length === 0) return null
+	if (!token || zones.length === 0 || !zones.every((zone) => ZONE_ID.test(zone))) {
+		log.error("lookup miss caching stays off: set a purge token and 32 character zone ids together")
+		return null
+	}
+	return { token, zones: [...new Set(zones)] }
+}
+
 export function createEnv(): Env {
 	const databaseUrl = process.env.DATABASE_URL
 	if (!databaseUrl) throw new Error("DATABASE_URL is required")
@@ -107,13 +124,15 @@ export function createEnv(): Env {
 	if (!redisUrl) throw new Error("REDIS_URL is required")
 
 	const pool = getPool(databaseUrl)
+	const db = new D1Compat(pool)
 	const redis = getRedis(redisUrl)
+	const purgeTarget = readPurgeTarget()
 	const unlimited = readFlag("RATE_LIMITS_DISABLED")
 	const limiter = ({ maxRequests, windowSeconds }: { maxRequests: number; windowSeconds: number }) =>
 		new RedisRateLimiter(redis, unlimited ? Number.MAX_SAFE_INTEGER : maxRequests, windowSeconds)
 
 	return {
-		DB: new D1Compat(pool),
+		DB: db,
 		CACHE: new KVCompat(redis),
 		RATE_LIMITER: limiter(config.rateLimit.write),
 		READ_RATE_LIMITER: limiter(config.rateLimit.read),
@@ -138,5 +157,6 @@ export function createEnv(): Env {
 		BINILINK_LOOKUP_ENABLED: readFlag("BINILINK_LOOKUP_ENABLED"),
 		EDGE_SHARED_SECRET: process.env.EDGE_SHARED_SECRET?.trim() || null,
 		KEY_ORIGIN_SALT: process.env.KEY_ORIGIN_SALT?.trim() || null,
+		LOOKUP_PURGE: purgeTarget && new LookupPurge(redis, db, purgeTarget),
 	}
 }

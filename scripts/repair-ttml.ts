@@ -107,6 +107,7 @@ async function main() {
 			console.log(`plan: ${out}`)
 		}
 	} finally {
+		await env.LOOKUP_PURGE?.drain()
 		await closePool()
 		await closeRedis()
 	}

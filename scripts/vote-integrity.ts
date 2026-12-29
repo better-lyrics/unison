@@ -72,6 +72,7 @@ async function main() {
 			printRivals(await findRivalVoters(env, { all }))
 		}
 	} finally {
+		await env.LOOKUP_PURGE?.drain()
 		await closePool()
 		await closeRedis()
 	}

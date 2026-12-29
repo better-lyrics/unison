@@ -66,6 +66,7 @@ import { videoLinkRoutes } from "@/routes/video-links"
 import { voteBotRoutes, voteRoutes } from "@/routes/votes"
 import { webhookRoutes } from "@/routes/webhooks"
 import { backfillArtworkFallbacks, evictArtworkFallbacks } from "@/services/artwork-fallback"
+import { startLookupPurge } from "@/services/lookup-purge"
 import { sharePage } from "@/share-meta"
 import { htmlDocument, loadSpa, serveSpa } from "@/spa"
 import { cors } from "@elysiajs/cors"
@@ -563,6 +564,8 @@ setInterval(() => {
 	)
 }, config.avatar.catalogueRefreshMs).unref()
 
+if (env.LOOKUP_PURGE) startLookupPurge(env.LOOKUP_PURGE)
+
 claimBootJobs(env).then((claimed) => {
 	if (claimed) runBootJobs()
 	else log.info("boot jobs skipped, not claimed by this replica")
@@ -581,6 +584,7 @@ process.on("uncaughtException", (err) => {
 
 const shutdown = async () => {
 	log.info("shutting down")
+	await env.LOOKUP_PURGE?.drain()
 	await Promise.allSettled([closePool(), closeRedis()])
 	await flushLogs()
 	process.exit(0)

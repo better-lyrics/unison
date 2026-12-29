@@ -51,6 +51,7 @@ export const MARK_SCORE_STALE = "score_gen = score_gen + 1"
 interface RecalcPass {
 	update: LyricsScoreUpdate
 	gen: string
+	unhidden: boolean
 }
 
 export async function recalculateScore(
@@ -77,6 +78,7 @@ export async function recalculateScore(
 		}
 		if (result === "locked" || result === null) break
 		last = result
+		if (result.unhidden) env.LOOKUP_PURGE?.enqueue([lyricsId])
 		const stale = await env.DB.prepare(
 			"SELECT score_gen > ?::bigint AS stale FROM lyrics WHERE id = ? AND deleted_at IS NULL"
 		)
@@ -171,21 +173,22 @@ async function recalcPass(
 			update.id
 		)
 		.run()
-	await syncVoteHiddenSince(env, lyricsId)
+	const unhidden = (await syncVoteHiddenSince(env, lyricsId)).length > 0
 	if (typeof row.submitter_id === "number") {
 		await awardConfidenceXp(env, row.submitter_id, lyricsId, update.confidence)
 		await awardFirstForSongXp(env, row.submitter_id, lyricsId, row.video_id, update.confidence)
 	}
 
-	return { update, gen: row.gen }
+	return { update, gen: row.gen, unhidden }
 }
 
-export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<void> {
+/** Returns the lyrics it unhid. */
+export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<number[]> {
 	const hidden = `COALESCE(CASE WHEN vote_hidden_since IS NULL
 		THEN ${VOTE_HIDE_COUNT_RULE} AND standing_down >= ${config.moderation.autoHide.minStandingDownvotes}
 		ELSE ${voteHideKeepRule()} END, FALSE)`
 	const changed = `deleted_at IS NULL AND (vote_hidden_since IS NULL) = ${hidden}`
-	await env.DB.prepare(
+	const { results } = await env.DB.prepare(
 		`UPDATE lyrics SET
 			vote_hidden_since = CASE WHEN ${hidden} THEN CASE
 				WHEN vote_unhidden_at >= ${NOW_EPOCH} - ${config.moderation.autoHide.rehideGraceSec}
@@ -200,10 +203,12 @@ export async function syncVoteHiddenSince(env: Env, lyricsId?: number): Promise<
 			ORDER BY id
 			FOR NO KEY UPDATE
 		) target
-		WHERE lyrics.id = target.id AND ${changed}`
+		WHERE lyrics.id = target.id AND ${changed}
+		RETURNING lyrics.id, vote_hidden_since IS NULL AS unhidden`
 	)
 		.bind(...(lyricsId === undefined ? [] : [lyricsId]))
-		.run()
+		.all<{ id: number; unhidden: boolean }>()
+	return results.filter((r) => r.unhidden).map((r) => r.id)
 }
 
 export async function settleBans(
@@ -282,7 +287,7 @@ export async function updateScores(
 
 	log.debug("safety-net recalculated stale scores", { count: updated })
 
-	await syncVoteHiddenSince(env)
+	env.LOOKUP_PURGE?.enqueue(await syncVoteHiddenSince(env))
 
 	const voteCases = await syncVoteCases(env)
 	if (voteCases.opened + voteCases.lapsed > 0) log.info("synced vote cases", voteCases)
@@ -389,7 +394,7 @@ export async function prepareStanding(env: Env): Promise<void> {
 	await applyStanding(env)
 	const dirty = await env.DB.prepare(`${DIRTY_LYRICS} ORDER BY id`).all<{ id: number }>()
 	for (const { id } of dirty.results) await recalculateScore(env, Number(id))
-	await syncVoteHiddenSince(env)
+	env.LOOKUP_PURGE?.enqueue(await syncVoteHiddenSince(env))
 	await updateReputations(env)
 }
 

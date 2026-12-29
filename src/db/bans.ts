@@ -4,7 +4,7 @@ import { evictFeedCaches } from "@/db/feed"
 import { lapseUnqualifiedCases, reopenCasesReportedBy } from "@/db/flags"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { lockRevisionAuthor, withdrawPendingSuggestionsBy } from "@/db/lyric-revisions"
-import { invalidateCacheForAccount } from "@/db/lyrics"
+import { invalidateCacheForAccount, purgeMissesForSubmitters } from "@/db/lyrics"
 import { NOW_EPOCH, autoActionable, freshKeyEndsAt } from "@/db/predicates"
 import { releaseStrikeKeys, releasedKeys } from "@/db/vote-strikes"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
@@ -67,6 +67,12 @@ export async function setBannedMany(
 						releasedWhileBanned.push(u.id)
 					}
 				}
+			}
+			if (!banned) {
+				await purgeMissesForSubmitters(
+					env,
+					chunk.users.map((u) => u.key_id)
+				)
 			}
 			for (const user of chunk.users) await invalidateCacheForAccount(env, user.key_id, invalidated)
 			const inFlight = await recordBanSettlements(

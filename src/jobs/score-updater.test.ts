@@ -507,6 +507,7 @@ describe("recomputeAllScores", () => {
 			{ id: 1 },
 			{ video_id: "v1" },
 			[{ vote: 1, reputation: 1.0, avg_vote: 0.2, is_self_vote: 0 }],
+			[],
 			{ stale: false },
 			null,
 			{ id: 2 },

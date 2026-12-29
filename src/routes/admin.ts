@@ -17,7 +17,11 @@ import { revokeBoostByAdmin } from "@/db/boost"
 import { addCommittee, listCommittee, removeCommittee, setCouncilAdmin } from "@/db/committee"
 import { getByKeyId } from "@/db/discordLinks"
 import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
-import { invalidateCacheForAccount, invalidateCacheForSongLabel } from "@/db/lyrics"
+import {
+	invalidateCacheForAccount,
+	invalidateCacheForSongLabel,
+	purgeMissesForSubmitters,
+} from "@/db/lyrics"
 import { linkSupporter, listSupporters, unlinkSupporter } from "@/db/supporters"
 import { type AccountSearchRow, getUserById, getUserByKeyId, searchAccounts } from "@/db/users"
 import { Logger } from "@/infra/logger"
@@ -183,6 +187,7 @@ export const adminRoutes = (env: Env) =>
 
 					await invalidateCuratorLeaderboardCache(env)
 					await invalidateCacheForAccount(env, audit.new_key)
+					await purgeMissesForSubmitters(env, [audit.new_key])
 					for (const lyricsId of result.affectedLyricsIds) {
 						recalculateScore(env, lyricsId).catch((err) =>
 							log.error("post-migration recalc failed", { lyricsId, error: String(err) })
@@ -239,6 +244,7 @@ export const adminRoutes = (env: Env) =>
 				await markAuditReverted(env, params.id)
 				await invalidateCacheForAccount(env, audit.old_key)
 				await invalidateCacheForAccount(env, audit.new_key)
+				await purgeMissesForSubmitters(env, [audit.old_key, audit.new_key])
 				log.info("admin migration undone", {
 					migrationId: params.id,
 					keptWithdrawn: result.keptWithdrawn,
