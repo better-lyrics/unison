@@ -302,6 +302,25 @@ export async function countVariantsByVideoId(env: Env, videoId: string): Promise
 	return Number(row?.n ?? 0)
 }
 
+const songMatchSql = (order: string) => {
+	const build = (byDuration: boolean, byAlbum: boolean) =>
+		reusePlan(`SELECT l.id, l.artist FROM lyrics l
+		LEFT JOIN users u ON l.submitter_id = u.id
+		WHERE l.song_norm = ? AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_WITH_SUBMITTER}
+			${byDuration ? "AND ABS(l.duration - ?) <= ?" : ""}
+		ORDER BY (l.artist_norm = ?) DESC,
+			${byAlbum ? "(CASE WHEN l.album_norm = ? THEN 1 ELSE 0 END) DESC," : ""} ${order}`)
+	return {
+		plain: build(false, false),
+		duration: build(true, false),
+		album: build(false, true),
+		durationAndAlbum: build(true, true),
+	}
+}
+
+const BEST_SONG_MATCH = songMatchSql(PROVEN_FIRST)
+const SONG_SEARCH_MATCHES = songMatchSql(`${aiSong("l.video_id")}, ${RANKING_EXPR_JOINED} DESC`)
+
 // SQL cannot split credit names the way normalize.ts does, so the artist check runs on the candidates.
 async function songArtistMatches(
 	env: Env,
@@ -309,29 +328,16 @@ async function songArtistMatches(
 	artist: string,
 	duration: number | undefined,
 	album: string | undefined,
-	order: string
+	sql: ReturnType<typeof songMatchSql>
 ): Promise<number[]> {
-	const conditions = ["l.song_norm = ?", "l.deleted_at IS NULL", `NOT ${AUTO_HIDE_WITH_SUBMITTER}`]
 	const params: (string | number)[] = [normalizeSong(song)]
-
-	if (duration !== undefined) {
-		conditions.push("ABS(l.duration - ?) <= ?")
-		params.push(duration, config.matching.durationTolerance)
-	}
-
+	if (duration !== undefined) params.push(duration, config.matching.durationTolerance)
 	params.push(normalizeArtist(artist))
-	let preference = "(l.artist_norm = ?) DESC, "
-	if (album) {
-		preference += "(CASE WHEN l.album_norm = ? THEN 1 ELSE 0 END) DESC, "
-		params.push(normalize(album))
-	}
+	if (album) params.push(normalize(album))
 
-	const { results } = await env.DB.prepare(
-		reusePlan(`SELECT l.id, l.artist FROM lyrics l
-		LEFT JOIN users u ON l.submitter_id = u.id
-		WHERE ${conditions.join(" AND ")}
-		ORDER BY ${preference}${order}`)
-	)
+	const byAlbum = album ? sql.album : sql.plain
+	const byDuration = album ? sql.durationAndAlbum : sql.duration
+	const { results } = await env.DB.prepare(duration === undefined ? byAlbum : byDuration)
 		.bind(...params)
 		.all<{ id: number; artist: string }>()
 
@@ -345,7 +351,7 @@ export async function findBySongArtist(
 	duration?: number,
 	album?: string
 ): Promise<LyricsRow | null> {
-	const [id] = await songArtistMatches(env, song, artist, duration, album, PROVEN_FIRST)
+	const [id] = await songArtistMatches(env, song, artist, duration, album, BEST_SONG_MATCH)
 	if (id === undefined) return null
 
 	const result = await env.DB.prepare(LYRIC_BY_ID).bind(id).first<LyricsRow>()
@@ -554,14 +560,7 @@ export async function searchBySongArtist(
 	limit = 20
 ): Promise<LyricsRow[]> {
 	const ids = (
-		await songArtistMatches(
-			env,
-			song,
-			artist,
-			duration,
-			album,
-			`${aiSong("l.video_id")}, ${RANKING_EXPR_JOINED} DESC`
-		)
+		await songArtistMatches(env, song, artist, duration, album, SONG_SEARCH_MATCHES)
 	).slice(0, limit)
 	if (ids.length === 0) return []
 
