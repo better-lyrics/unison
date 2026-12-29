@@ -21,7 +21,7 @@ import {
 import {
 	AUTO_HIDE_PREDICATE,
 	AUTO_HIDE_PREDICATE_JOINED,
-	BANNED_SUBMITTER_PREDICATE_JOINED,
+	BANNED_WITH_SUBMITTER,
 	RANKING_EXPR,
 	RANKING_EXPR_JOINED,
 	RANKING_EXPR_VARIANT,
@@ -229,8 +229,10 @@ describe("findByVideoId", () => {
 		expect(sql).toContain("l.vote_count")
 		expect(sql).toContain("l.created_at")
 		// the WHERE clause must reference the lyrics columns, not users; the video match is an
-		// indexed IN over aliased lyrics/link subqueries rather than a bare l.video_id comparison
-		expect(sql).toMatch(/l\.id IN \(SELECT home\.id FROM lyrics home WHERE home\.video_id = \?/)
+		// indexed array of aliased lyrics/link subqueries rather than a bare l.video_id comparison
+		expect(sql).toMatch(
+			/l\.id = ANY\(ARRAY\(SELECT home\.id FROM lyrics home WHERE home\.video_id = \?/
+		)
 	})
 
 	it("returns submitter fields from the joined row", async () => {
@@ -1655,7 +1657,7 @@ describe("hidden flag on browse surfaces", () => {
 		const db = createMockDB([[]])
 		const env = createEnv(db, createMockCache())
 		await findVariantsByVideoId(env, "v1", 5)
-		expect(db.calls[0].sql).toContain(`NOT ${BANNED_SUBMITTER_PREDICATE_JOINED}`)
+		expect(db.calls[0].sql).toContain(`NOT ${BANNED_WITH_SUBMITTER}`)
 	})
 })
 

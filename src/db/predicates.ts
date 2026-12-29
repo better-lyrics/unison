@@ -67,7 +67,7 @@ export const editorsSql = (lyric: string) => `SELECT r.author_id, MAX(r.created_
 	FROM lyric_revisions r
 	WHERE r.lyrics_id = ${lyric}.id AND r.status IN ('live', 'past')
 		AND r.author_id IS NOT NULL AND r.author_id IS DISTINCT FROM ${lyric}.submitter_id
-		AND NOT ${bannedUserPredicate("r.author_id")}
+		AND NOT EXISTS (SELECT 1 FROM users bu WHERE bu.id = r.author_id AND bu.banned_at IS NOT NULL)
 	GROUP BY r.author_id`
 
 export const bannedSuggestionSql = (revision: string, lyric: string) =>
@@ -237,10 +237,15 @@ const buildAutoHidePredicate = (prefix: string) =>
 export const AUTO_HIDE_PREDICATE = buildAutoHidePredicate("")
 export const AUTO_HIDE_PREDICATE_JOINED = buildAutoHidePredicate("l.")
 
-export const AUTO_HIDE_WITH_SUBMITTER = `(${OWNER_HIDE_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")})`
+// For queries that already join the submitter as `u`: a point read must not hash every banned user.
+export const BANNED_WITH_SUBMITTER = "u.banned_at IS NOT NULL"
+
+export const OWNER_HIDE_WITH_SUBMITTER = `(${MODERATED_PREDICATE_JOINED} OR ${BANNED_WITH_SUBMITTER})`
+
+export const AUTO_HIDE_WITH_SUBMITTER = `(${OWNER_HIDE_WITH_SUBMITTER} OR ${heldBySubmitter("l.", "u")})`
 
 export const ownedOrPublic = (viewer: string) =>
-	`(l.submitter_id = ${viewer} OR NOT (${BANNED_SUBMITTER_PREDICATE_JOINED} OR ${heldBySubmitter("l.", "u")}))`
+	`(l.submitter_id = ${viewer} OR NOT (${BANNED_WITH_SUBMITTER} OR ${heldBySubmitter("l.", "u")}))`
 
 export const readableBy = (viewer: string) =>
 	`(${ownedOrPublic(viewer)} OR ${councilMember(viewer)})`
@@ -249,32 +254,14 @@ export const UNDECIDED_LYRIC_JOINED = `l.deleted_at IS NULL
 	AND l.committee_approved_at IS NULL
 	AND NOT EXISTS (SELECT 1 FROM rejections rj WHERE rj.lyrics_id = l.id AND rj.revoked_at IS NULL)`
 
-// One IN over a UNION ALL (not `video_id = v OR id IN (...)`) so both branches stay index scans.
+// An array, not IN (subquery): a semi-join here makes Postgres start parallel workers for each lookup.
 export const videoServesExpr = (prefix = "", value = "?") =>
-	`${prefix}id IN (SELECT home.id FROM lyrics home WHERE home.video_id = ${value} UNION ALL SELECT link.lyrics_id FROM lyrics_video_ids link WHERE link.video_id = ${value})`
+	`${prefix}id = ANY(ARRAY(SELECT home.id FROM lyrics home WHERE home.video_id = ${value} UNION ALL SELECT link.lyrics_id FROM lyrics_video_ids link WHERE link.video_id = ${value}))`
 
-// `%` lets the trigram indexes find candidates; the similarity checks keep the exact cutoff.
-// `%` reads pg_trgm.similarity_threshold, so callers must set it to `threshold` first.
-export const fuzzyMatch = (normalized: string, threshold: number) => ({
-	sql: `(song_norm % ? OR artist_norm % ? OR album_norm % ? OR (song_norm || ' ' || artist_norm) % ?)
-				AND (similarity(song_norm, ?) > ?
-					OR similarity(artist_norm, ?) > ?
-					OR (album_norm IS NOT NULL AND similarity(album_norm, ?) > ?)
-					OR similarity(song_norm || ' ' || artist_norm, ?) > ?)`,
-	params: [
-		normalized,
-		normalized,
-		normalized,
-		normalized,
-		normalized,
-		threshold,
-		normalized,
-		threshold,
-		normalized,
-		threshold,
-		normalized,
-		threshold,
-	],
+// `%` reads pg_trgm.similarity_threshold and keeps scores equal to it: set it first, then apply a cutoff.
+export const fuzzyCandidates = (normalized: string) => ({
+	sql: "(song_norm % ? OR artist_norm % ? OR album_norm % ? OR (song_norm || ' ' || artist_norm) % ?)",
+	params: [normalized, normalized, normalized, normalized],
 })
 
 const servableSyncedVariant = `l.sync_type IN ('linesync', 'richsync')

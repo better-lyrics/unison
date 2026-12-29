@@ -8,15 +8,15 @@ import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import {
 	AUTO_HIDE_PREDICATE,
 	AUTO_HIDE_WITH_SUBMITTER,
-	BANNED_SUBMITTER_PREDICATE_JOINED,
-	OWNER_HIDE_PREDICATE_JOINED,
+	BANNED_WITH_SUBMITTER,
+	OWNER_HIDE_WITH_SUBMITTER,
 	PROVEN_EXPR_JOINED,
 	RANKING_EXPR,
 	RANKING_EXPR_JOINED,
 	RANKING_EXPR_VARIANT,
 	editorsSql,
 	freshKeyUntil,
-	fuzzyMatch,
+	fuzzyCandidates,
 	heldBySubmitter,
 	heldUntil,
 	ownedOrPublic,
@@ -56,7 +56,7 @@ const exploreLog = new Logger("explore")
 const LYRICS_WITH_SUBMITTER = `
 	SELECT l.*, u.key_id AS submitter_key_id, u.reputation AS submitter_reputation,
 		u.nickname AS submitter_nickname,
-		${OWNER_HIDE_PREDICATE_JOINED} AS hidden,
+		${OWNER_HIDE_WITH_SUBMITTER} AS hidden,
 		${heldUntil("l.", "u")} AS held_until,
 		${aiSong("l.video_id")} AS ai_generated,
 		(SELECT array_agg(e.author_id ORDER BY e.last_at DESC, e.author_id)
@@ -80,7 +80,7 @@ async function hydrateSubmitter(env: Env, row: LyricsRow): Promise<void> {
 export const primaryCacheKey = (videoId: string) => `v:${videoId}`
 
 const SERVABLE_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_WITH_SUBMITTER}`
-const OWN_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${OWNER_HIDE_PREDICATE_JOINED}`
+const OWN_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${OWNER_HIDE_WITH_SUBMITTER}`
 const PRIMARY_ORDER = `ORDER BY (CASE WHEN ${PROVEN_EXPR_JOINED} THEN 1 ELSE 0 END) DESC, ${RANKING_EXPR_VARIANT} DESC`
 
 async function readCachedPrimary(env: Env, videoId: string): Promise<LyricsRow | null> {
@@ -244,7 +244,7 @@ export async function findServedByVideoId(
 	return { row: arm, variant: "explore" }
 }
 
-const VARIANTS_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${BANNED_SUBMITTER_PREDICATE_JOINED}
+const VARIANTS_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${BANNED_WITH_SUBMITTER}
 	AND (NOT ${heldBySubmitter("l.", "u")} OR l.submitter_id = ?)`
 
 export async function findVariantsByVideoId(
@@ -839,7 +839,7 @@ export async function searchByQuery(
 	}
 
 	const { similarityThreshold: threshold, strongMatch } = config.search
-	const fuzzy = fuzzyMatch(normalized, threshold)
+	const fuzzy = fuzzyCandidates(normalized)
 	const identifier = query.trim()
 
 	// Buckets: 0 identifier, 1 strong metadata, 2 lyrics text, 3 weak metadata. RANKING_EXPR only breaks relevance ties.
@@ -857,17 +857,25 @@ export async function searchByQuery(
 			SELECT *, CASE WHEN match_score >= ${strongMatch} THEN 1 ELSE 3 END AS bucket FROM (
 				SELECT ${SEARCH_COLUMNS},
 					GREATEST(
-						similarity(song_norm, ?),
-						similarity(artist_norm, ?),
-						COALESCE(similarity(album_norm, ?), 0),
-						similarity(song_norm || ' ' || artist_norm, ?),
+						field_score,
 						word_similarity(?, song_norm || ' ' || artist_norm)
 					)::DOUBLE PRECISION AS match_score,
 					2 AS tier
-				FROM lyrics
-				WHERE deleted_at IS NULL
-					AND NOT ${AUTO_HIDE_PREDICATE}
-					AND ${fuzzy.sql}
+				FROM (
+					SELECT ${SEARCH_COLUMNS}, song_norm, artist_norm,
+						GREATEST(
+							similarity(song_norm, ?),
+							similarity(artist_norm, ?),
+							COALESCE(similarity(album_norm, ?), 0),
+							similarity(song_norm || ' ' || artist_norm, ?)
+						) AS field_score
+					FROM lyrics
+					WHERE deleted_at IS NULL
+						AND NOT ${AUTO_HIDE_PREDICATE}
+						AND ${fuzzy.sql}
+					OFFSET 0 -- keeps the planner from computing field_score twice per row
+				) AS candidates
+				WHERE field_score > ?
 			) AS metadata
 
 			UNION ALL
@@ -905,6 +913,7 @@ export async function searchByQuery(
 				normalized,
 				normalized,
 				...fuzzy.params,
+				threshold,
 				identifier,
 				identifier,
 				limit
