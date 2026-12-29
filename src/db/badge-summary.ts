@@ -7,6 +7,7 @@ import {
 	type SupporterStandingRow,
 	standingFromRow,
 } from "@/db/supporter-standing"
+import { reusePlan } from "@/infra/database"
 import type { BadgeRef, Env } from "@/types"
 
 const DEF_BY_KEY = new Map<string, BadgeDef>(CATALOGUE.map((def) => [def.key, def]))
@@ -89,6 +90,14 @@ export function defaultFeaturedKeys(awards: { key: string; tier: number | null }
 	return eligible.slice(0, FEATURED_MAX).map((entry) => entry.def.key)
 }
 
+const AWARDS_BY_USER = reusePlan(
+	"SELECT user_id, badge_key, tier FROM badge_awards WHERE user_id = ANY(?::INTEGER[])"
+)
+const FEATURED_BY_USER = reusePlan(
+	`SELECT u.id, u.featured_badges, ${SUPPORTER_STANDING_COLUMNS}
+	FROM users u ${SUPPORTER_STANDING_JOIN} WHERE u.id = ANY(?::INTEGER[])`
+)
+
 export async function getBadgeSummaries(
 	env: Env,
 	userIds: number[]
@@ -96,12 +105,7 @@ export async function getBadgeSummaries(
 	const summaries = new Map<number, BadgeSummary>()
 	if (userIds.length === 0) return summaries
 
-	const placeholders = userIds.map(() => "?").join(", ")
-	const { results } = await env.DB.prepare(
-		`SELECT user_id, badge_key, tier FROM badge_awards WHERE user_id IN (${placeholders})`
-	)
-		.bind(...userIds)
-		.all<AwardRow>()
+	const { results } = await env.DB.prepare(AWARDS_BY_USER).bind(userIds).all<AwardRow>()
 
 	const byUser = new Map<number, AwardRow[]>()
 	for (const row of results) {
@@ -111,11 +115,8 @@ export async function getBadgeSummaries(
 		else byUser.set(id, [row])
 	}
 
-	const userRows = await env.DB.prepare(
-		`SELECT u.id, u.featured_badges, ${SUPPORTER_STANDING_COLUMNS}
-		FROM users u ${SUPPORTER_STANDING_JOIN} WHERE u.id IN (${placeholders})`
-	)
-		.bind(...userIds)
+	const userRows = await env.DB.prepare(FEATURED_BY_USER)
+		.bind(userIds)
 		.all<{ id: number | string; featured_badges: string | null } & SupporterStandingRow>()
 	const featuredByUser = new Map<number, string[]>()
 	const supporting = new Set<number>()

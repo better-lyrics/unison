@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import pg from "pg"
 
 const { Pool } = pg
@@ -29,15 +30,39 @@ export async function closePool(): Promise<void> {
 
 type Queryable = pg.Pool | pg.PoolClient
 
+function numberPlaceholders(sql: string): string {
+	let idx = 0
+	return sql.replace(/\?/g, () => `$${++idx}`)
+}
+
+const reusedPlans = new Map<string, { name: string; text: string }>()
+
+/**
+ * Lets each pool connection plan this read once instead of on every call. Each distinct text stays in
+ * server memory per connection, so pass only constant SQL, never text built from request data.
+ */
+export function reusePlan(sql: string): string {
+	if (!reusedPlans.has(sql)) {
+		const name = `read_${createHash("sha1").update(sql).digest("hex")}`
+		reusedPlans.set(sql, { name, text: numberPlaceholders(sql) })
+	}
+	return sql
+}
+
+const isStalePlan = (err: unknown) => (err as { code?: unknown } | null)?.code === "0A000"
+
 class PreparedStatement {
 	readonly sql: string
 	private params: unknown[] = []
 	private queryable: Queryable
+	private planName: string | undefined
 
-	constructor(queryable: Queryable, sql: string) {
+	constructor(queryable: Queryable, sql: string, inTransaction: boolean) {
 		this.queryable = queryable
-		let idx = 0
-		this.sql = sql.replace(/\?/g, () => `$${++idx}`)
+		const reused = reusedPlans.get(sql)
+		this.sql = reused?.text ?? numberPlaceholders(sql)
+		// A stale plan aborts a transaction, which leaves nothing to retry, so only pool reads reuse one.
+		this.planName = inTransaction ? undefined : reused?.name
 	}
 
 	bind(...args: unknown[]): PreparedStatement {
@@ -45,18 +70,32 @@ class PreparedStatement {
 		return this
 	}
 
+	private async execute(): Promise<pg.QueryResult> {
+		if (!this.planName) return this.queryable.query(this.sql, this.params)
+		try {
+			return await this.queryable.query({
+				name: this.planName,
+				text: this.sql,
+				values: this.params,
+			})
+		} catch (err) {
+			if (!isStalePlan(err)) throw err
+			return this.queryable.query(this.sql, this.params)
+		}
+	}
+
 	async first<T>(): Promise<T | null> {
-		const result = await this.queryable.query(this.sql, this.params)
+		const result = await this.execute()
 		return (result.rows[0] as T) ?? null
 	}
 
 	async all<T>(): Promise<{ results: T[] }> {
-		const result = await this.queryable.query(this.sql, this.params)
+		const result = await this.execute()
 		return { results: result.rows as T[] }
 	}
 
 	async run(): Promise<void> {
-		await this.queryable.query(this.sql, this.params)
+		await this.execute()
 	}
 
 	getSql(): string {
@@ -82,7 +121,7 @@ export class D1Compat {
 	}
 
 	prepare(sql: string): PreparedStatement {
-		return new PreparedStatement(this.queryable, sql)
+		return new PreparedStatement(this.queryable, sql, this.client !== null)
 	}
 
 	async batch(statements: PreparedStatement[]): Promise<void> {
