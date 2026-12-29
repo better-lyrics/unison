@@ -1,7 +1,7 @@
 import { type ComponentType, Suspense, lazy } from "react"
 import { type RouteObject, RouterProvider, createBrowserRouter } from "react-router-dom"
 import { AppLayout } from "./components/AppLayout"
-import { lazyPage } from "./lib/lazy-page"
+import { lazyPage, preloadPages } from "./lib/lazy-page"
 import { SongsPage } from "./pages/SongsPage"
 import { councilRoute } from "./pages/council/routes"
 
@@ -32,6 +32,11 @@ if (import.meta.env.DEV) {
   }
 }
 
+const loadSong = () => import("./pages/LyricsPage")
+const loadCurators = () => import("./pages/CuratorsPage")
+const loadCurator = () => import("./pages/UserPage")
+preloadPages([loadSong, loadCurators, loadCurator])
+
 const router = createBrowserRouter([
   {
     path: "/",
@@ -40,11 +45,11 @@ const router = createBrowserRouter([
       { index: true, element: <SongsPage /> },
       { path: "queue", ...lazyPage(() => import("./pages/QueuePage"), "QueuePage") },
       { path: "sealed", ...lazyPage(() => import("./pages/SealedPage"), "SealedPage") },
-      { path: "curators", ...lazyPage(() => import("./pages/CuratorsPage"), "CuratorsPage") },
+      { path: "curators", ...lazyPage(loadCurators, "CuratorsPage") },
       { path: "search", ...lazyPage(() => import("./pages/SearchPage"), "SearchPage") },
-      { path: "song/:videoId", ...lazyPage(() => import("./pages/LyricsPage"), "LyricsPage") },
+      { path: "song/:videoId", ...lazyPage(loadSong, "LyricsPage") },
       { path: "me", ...lazyPage(() => import("./pages/MePage"), "MePage") },
-      { path: "curator/:keyId", ...lazyPage(() => import("./pages/UserPage"), "UserPage") },
+      { path: "curator/:keyId", ...lazyPage(loadCurator, "UserPage") },
       { path: "u/:nickname", ...lazyPage(() => import("./pages/NicknamePage"), "NicknamePage") },
       { path: "about", ...lazyPage(() => import("./pages/AboutPage"), "AboutPage") },
       { path: "downloads", ...lazyPage(() => import("./pages/DownloadsPage"), "DownloadsPage") },

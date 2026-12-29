@@ -1,3 +1,4 @@
+import { PageLoadFailed } from "@/components/PageLoadFailed"
 import type { ComponentType } from "react"
 import type { RouteObject } from "react-router-dom"
 
@@ -7,7 +8,22 @@ export function lazyPage<K extends string>(
   name: K,
 ): Pick<RouteObject, "lazy" | "hydrateFallbackElement"> {
   return {
-    lazy: async () => ({ Component: (await load())[name] }),
+    lazy: async () => {
+      try {
+        return { Component: (await load())[name] }
+      } catch (error) {
+        console.error("Could not load the page code", error)
+        // A page, not a throw, so the address still changes and a reload opens the page that was asked for.
+        return { Component: PageLoadFailed }
+      }
+    },
     hydrateFallbackElement: <></>,
   }
+}
+
+/** Fetches the likely next pages once the current one has loaded, so opening them does not wait. */
+export function preloadPages(loads: (() => Promise<unknown>)[]): void {
+  window.addEventListener("load", () => {
+    setTimeout(() => Promise.allSettled(loads.map((load) => load())), 1000)
+  })
 }
