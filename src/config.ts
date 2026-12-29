@@ -365,6 +365,12 @@ const defaults = {
 		},
 	},
 
+	schema: {
+		lockTimeoutMs: 500, // Below Postgres deadlock_timeout (1 s), so the migration gives way before a live query fails
+		lockAttempts: 60,
+		lockRetryMs: 250,
+	},
+
 	replicas: {
 		cronClaimSec: 3600,
 		bootClaimRetryMs: 30_000,

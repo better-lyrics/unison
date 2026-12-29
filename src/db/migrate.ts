@@ -1,7 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
-import pg from "pg"
+import { applySchema } from "@/db/apply-schema"
 import { Logger } from "@/infra/logger"
+import pg from "pg"
 
 const { Pool } = pg
 const log = new Logger("db")
@@ -19,9 +20,8 @@ async function migrate() {
 	const schema = fs.readFileSync(schemaPath, "utf-8")
 
 	try {
-		// One query string is one transaction, so replicas that start together migrate in turn.
-		await pool.query(`SELECT pg_advisory_xact_lock(hashtext('schema-migration'));\n${schema}`)
-		log.info("migration completed successfully")
+		const applied = await applySchema(pool, schema)
+		log.info(applied ? "migration completed successfully" : "schema unchanged, nothing to migrate")
 	} catch (err) {
 		log.error("migration failed", { error: (err as Error).message })
 		process.exit(1)
