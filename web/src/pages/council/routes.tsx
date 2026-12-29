@@ -1,28 +1,24 @@
+import { lazyPage } from "@/lib/lazy-page"
 import type { RouteObject } from "react-router-dom"
-import { CouncilActivityPage } from "./CouncilActivityPage"
-import { CouncilApplicantsPage } from "./CouncilApplicantsPage"
-import { CouncilBookmarksPage } from "./CouncilBookmarksPage"
-import { CouncilEditsPage } from "./CouncilEditsPage"
-import { CouncilFlagsPage } from "./CouncilFlagsPage"
-import { CouncilLayout } from "./CouncilLayout"
-import { CouncilMembersPage } from "./CouncilMembersPage"
-import { CouncilMetadataPage } from "./CouncilMetadataPage"
-import { CouncilOverviewPage } from "./CouncilOverviewPage"
-import { CouncilQueuePage } from "./CouncilQueuePage"
+
+type CouncilPage = keyof typeof import("./pages")
+
+// One chunk for the whole dashboard, so tabs switch at once after the first load.
+const page = (name: CouncilPage) => lazyPage(() => import("./pages"), name)
 
 export const councilRoute = {
   path: "council",
-  element: <CouncilLayout />,
+  ...page("CouncilLayout"),
   handle: { width: "wide" },
   children: [
-    { index: true, element: <CouncilOverviewPage /> },
-    { path: "queue", element: <CouncilQueuePage /> },
-    { path: "edits", element: <CouncilEditsPage /> },
-    { path: "metadata", element: <CouncilMetadataPage /> },
-    { path: "flags", element: <CouncilFlagsPage /> },
-    { path: "bookmarks", element: <CouncilBookmarksPage /> },
-    { path: "applicants", element: <CouncilApplicantsPage /> },
-    { path: "activity", element: <CouncilActivityPage /> },
-    { path: "members", element: <CouncilMembersPage /> },
+    { index: true, ...page("CouncilOverviewPage") },
+    { path: "queue", ...page("CouncilQueuePage") },
+    { path: "edits", ...page("CouncilEditsPage") },
+    { path: "metadata", ...page("CouncilMetadataPage") },
+    { path: "flags", ...page("CouncilFlagsPage") },
+    { path: "bookmarks", ...page("CouncilBookmarksPage") },
+    { path: "applicants", ...page("CouncilApplicantsPage") },
+    { path: "activity", ...page("CouncilActivityPage") },
+    { path: "members", ...page("CouncilMembersPage") },
   ] as RouteObject[],
 } satisfies RouteObject
