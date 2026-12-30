@@ -1,5 +1,5 @@
 import { config } from "@/config"
-import { type AwardedBadge, evaluateAndAward } from "@/db/badges"
+import { type UserBadgeAward, evaluateAndAward } from "@/db/badges"
 import { type PendingSettlement, markSettled, pendingSettlements } from "@/db/ban-settlements"
 import {
 	awardConfidenceXp,
@@ -238,11 +238,6 @@ async function settleBan(
 	await markSettled(env.DB, settlement)
 }
 
-export interface UserBadgeAward {
-	userId: number
-	badges: AwardedBadge[]
-}
-
 export async function updateScores(
 	env: Env
 ): Promise<{ updated: number; awarded: UserBadgeAward[] }> {
@@ -322,15 +317,13 @@ async function evaluateAffectedBadges(env: Env, staleIds: number[]): Promise<Use
 		.bind(...staleIds, ...staleIds)
 		.all<{ user_id: number }>()
 
-	const awarded: UserBadgeAward[] = []
-	for (const { user_id } of affected.results || []) {
-		const badges = await evaluateAndAward(env, user_id).catch((err) => {
-			log.error("badge eval failed", { userId: user_id, error: (err as Error).message })
-			return [] as AwardedBadge[]
-		})
-		if (badges.length > 0) awarded.push({ userId: user_id, badges })
-	}
-	return awarded
+	return evaluateAndAward(
+		env,
+		affected.results.map((r) => r.user_id)
+	).catch((err) => {
+		log.error("badge eval failed", { error: (err as Error).message })
+		return []
+	})
 }
 
 export async function recomputeAllScores(env: Env): Promise<{ updated: number }> {

@@ -2,7 +2,7 @@ import { config } from "@/config"
 import { uncreditedSince } from "@/db/ai-songs"
 import { defaultFeaturedKeys, parseStoredFeatured } from "@/db/badge-summary"
 import { BADGES } from "@/db/badges/definitions"
-import { DERIVATIONS } from "@/db/badges/derivation"
+import { type BadgeEvaluation, DERIVATIONS, evaluateForUsers } from "@/db/badges/derivation"
 import { getXp } from "@/db/contribution-events"
 import { getCuratorRank } from "@/db/leaderboard"
 import {
@@ -12,14 +12,22 @@ import {
 	type SupporterStandingRow,
 	standingFromRow,
 } from "@/db/supporter-standing"
+import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
 import { isLinkBlacklisted } from "@/utils/blacklist"
 import type { TierName } from "@/utils/tiers"
 import { levelForXp } from "@/utils/xp"
 
+const log = new Logger("badges")
+
 export interface AwardedBadge {
 	key: string
 	tier?: number
+}
+
+export interface UserBadgeAward {
+	userId: number
+	badges: AwardedBadge[]
 }
 
 export interface UserBadge {
@@ -80,23 +88,48 @@ function higherTier(a: number | null | undefined, b: number | undefined): number
 	return tiers.length > 0 ? Math.max(...tiers) : undefined
 }
 
-export async function evaluateAndAward(env: Env, userId: number): Promise<AwardedBadge[]> {
-	const user = await env.DB.prepare("SELECT key_id FROM users WHERE id = ?")
-		.bind(userId)
-		.first<{ key_id: string }>()
-	if (!user) return []
+/** Stores every new badge and higher tier these users have earned, reading each rule once for all of them. */
+export async function evaluateAndAward(env: Env, userIds: number[]): Promise<UserBadgeAward[]> {
+	if (userIds.length === 0) return []
+	const { results: users } = await env.DB.prepare(
+		"SELECT id, key_id FROM users WHERE id = ANY(?::int[]) ORDER BY id"
+	)
+		.bind(userIds)
+		.all<{ id: number; key_id: string }>()
+	const community = users.filter((u) => isLinkBlacklisted(u.key_id)).map((u) => u.id)
+	const everyoneElse = users.filter((u) => !isLinkBlacklisted(u.key_id)).map((u) => u.id)
 
-	const awarded: AwardedBadge[] = []
-	for (const key of applicableKeys(user.key_id)) {
-		if (key === SUPPORTER_KEY) continue
-		const evaluation = await DERIVATIONS[key](env, userId)
-		if (!evaluation.earned) continue
+	const { results: stored } = await env.DB.prepare(
+		"SELECT user_id, badge_key, tier FROM badge_awards WHERE user_id = ANY(?::int[])"
+	)
+		.bind(userIds)
+		.all<{ user_id: number; badge_key: string; tier: number | null }>()
+	const storedTiers = new Map(stored.map((r) => [`${r.user_id}:${r.badge_key}`, r.tier ?? 0]))
+
+	const awarded = new Map<number, AwardedBadge[]>()
+	const award = async (userId: number, key: string, tier?: number) => {
+		const storedTier = storedTiers.get(`${userId}:${key}`)
+		if (storedTier !== undefined && storedTier >= (tier ?? 0)) return
 		const row = await env.DB.prepare(UPSERT_AWARD)
-			.bind(userId, key, evaluation.tier ?? null)
+			.bind(userId, key, tier ?? null)
 			.first<{ id: number }>()
-		if (row) awarded.push({ key, tier: evaluation.tier })
+			.catch((err) => {
+				log.error("badge award failed", { userId, key, error: (err as Error).message })
+				return null
+			})
+		if (row) awarded.set(userId, [...(awarded.get(userId) ?? []), { key, tier }])
 	}
-	return awarded
+
+	for (const userId of community) await award(userId, "community")
+	for (const key of NON_COMMUNITY_KEYS) {
+		if (key === SUPPORTER_KEY) continue
+		const earned = await evaluateForUsers(env, key, everyoneElse).catch((err) => {
+			log.error("badge eval failed", { key, error: (err as Error).message })
+			return new Map<number, BadgeEvaluation>()
+		})
+		for (const [userId, { tier }] of earned) await award(userId, key, tier)
+	}
+	return [...awarded].map(([userId, badges]) => ({ userId, badges }))
 }
 
 const EXPERT_LYRIC = `deleted_at IS NULL AND confidence IN ('medium','high')

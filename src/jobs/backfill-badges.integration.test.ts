@@ -193,6 +193,34 @@ describeIntegration("backfill badges (integration)", () => {
 		})
 	})
 
+	describe("regressions", () => {
+		it("regression: a badge that cannot be stored for one user does not stop the others", async () => {
+			const blocked = await seedUser()
+			const other = await seedUser()
+			for (const userId of [blocked, other]) await insertLyric(userId, "medium")
+			await pool.query(
+				`CREATE OR REPLACE FUNCTION bb_fail() RETURNS trigger AS $$
+				BEGIN
+					IF NEW.user_id = ${blocked} THEN RAISE EXCEPTION 'blocked'; END IF;
+					RETURN NEW;
+				END $$ LANGUAGE plpgsql`
+			)
+			await pool.query(
+				"CREATE TRIGGER bb_fail BEFORE INSERT ON badge_awards FOR EACH ROW EXECUTE FUNCTION bb_fail()"
+			)
+			try {
+				expect(await backfillBadges(env)).toEqual({ evaluated: 2, awarded: 1 })
+				expect((await awardsFor(other)).map((r) => r.badge_key)).toEqual([
+					"first-submission",
+					"verified-contributor",
+				])
+			} finally {
+				await pool.query("DROP TRIGGER IF EXISTS bb_fail ON badge_awards")
+				await pool.query("DROP FUNCTION IF EXISTS bb_fail()")
+			}
+		})
+	})
+
 	describe("invariants", () => {
 		it("is idempotent: a second pass yields identical rows and tiers", async () => {
 			const userId = await seedUser()

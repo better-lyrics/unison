@@ -162,18 +162,22 @@ export async function getFulfillmentByLyricsId(
 	}
 }
 
+/** A filled request that counts for its submitter: the lyric is live, visible and credited. */
+export const CREDITED_FULFILLMENT = {
+	from: "request_fulfillments f JOIN lyrics l ON l.id = f.lyrics_id",
+	where: `l.deleted_at IS NULL
+		AND NOT ${AUTO_HIDE_PREDICATE_JOINED}
+		AND NOT ${uncreditedSince("l.video_id", "f.fulfilled_at")}`,
+}
+
 export async function getFulfillmentStatsBySubmitter(
 	env: Env,
 	submitterId: number
 ): Promise<{ fulfilledCount: number; fulfilledDemand: number }> {
 	const row = await env.DB.prepare(
 		`SELECT COUNT(*) AS count, COALESCE(SUM(f.demand_snapshot), 0) AS demand
-		 FROM request_fulfillments f
-		 JOIN lyrics l ON l.id = f.lyrics_id
-		 WHERE f.submitter_id = ?
-		   AND l.deleted_at IS NULL
-		   AND NOT ${AUTO_HIDE_PREDICATE_JOINED}
-		   AND NOT ${uncreditedSince("l.video_id", "f.fulfilled_at")}`
+		 FROM ${CREDITED_FULFILLMENT.from}
+		 WHERE f.submitter_id = ? AND ${CREDITED_FULFILLMENT.where}`
 	)
 		.bind(submitterId)
 		.first<{ count: number; demand: number }>()
