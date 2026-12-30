@@ -166,6 +166,7 @@ export const migrationRoutes = (env: Env) =>
 					return status(500, buildError(ErrorCode.MIGRATION_FAILED))
 				}
 
+				env.LOOKUP_PURGE?.enqueueSubmitters([session.newKey])
 				await saveSession(env, { ...session, status: "committed" })
 				await clearDiscordIndex(env, discordId)
 

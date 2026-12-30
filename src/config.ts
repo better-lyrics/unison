@@ -489,6 +489,22 @@ const defaults = {
 		bulkEvict: { batch: 50, gapMs: 100 },
 	},
 
+	lookupMisses: {
+		edgeTtlSec: 24 * 3600,
+		maxLookupMs: 30_000, // well under purge.repeatAfterMs, so a stale miss lands before the repeat
+		purge: {
+			api: "https://api.cloudflare.com/client/v4",
+			tickMs: 5000,
+			repeatAfterMs: 60_000,
+			requestGapMs: 12_000, // the Free plan refills 5 purge requests a minute per account
+			maxBackoffMs: 300_000,
+			timeoutMs: 5000,
+			leaseMs: 45_000,
+			entriesPerFlush: 5000,
+			tagsPerRequest: 100,
+		},
+	},
+
 	http: {
 		maxBodyBytes: 8 * 1024 * 1024,
 		compressMinBytes: 1024,

@@ -371,6 +371,13 @@ The extension connection works in Chrome and Chromium-based browsers only, becau
 
 - `BINILINK_LOOKUP_ENABLED=true` turns on `spotify`, `apple_music` and `tidal` lookups. Without it, those ids never find anything.
 - When `BLYRICS_API_INVALIDATE_URL` and `BLYRICS_API_INVALIDATE_SECRET` are set, every lyrics cache invalidation also POSTs `{ "videoIds": [...] }` to that URL with the secret as a Bearer token, so the Better Lyrics API can drop its shared copy.
+- When `CLOUDFLARE_PURGE_TOKEN` (an API token with the Cache Purge permission) and `CLOUDFLARE_PURGE_ZONES` (comma-separated ids of every zone that serves the API) are set, `GET /lyrics` misses carry `Cloudflare-CDN-Cache-Control` and `Cache-Tag` headers, and the matching tags are purged when a lyric becomes findable. Cloudflare needs a cache rule that:
+  - makes `GET /lyrics` eligible for cache, except for requests with an `x-key-id`, `authorization` or `x-blyrics-api-key` header or with `sec-fetch-site: same-origin`. Those callers can have their own answer, and a cached miss would hide it.
+  - uses the cache headers from the origin for the edge TTL and bypasses the cache without them. A fixed or per-status TTL would keep answers that are never purged.
+  - respects the origin for the browser TTL.
+  - keeps `Origin` in the cache key, which is the default, because CORS headers differ per origin.
+
+  Turn the rule on only after every replica runs with both variables, and give the same variables to scripts that write to that database. When you unset them, turn the rule off and purge the `lyric-miss` tag in each zone, because nothing else clears the cached misses.
 - Requests carrying `BLYRICS_API_KEY` in the `x-blyrics-api-key` header skip the per-IP read rate limit, since the Better Lyrics API relays many users from a few Cloudflare IPs.
 - `DUMP_DATABASE_URL` points the dump pipeline at a restricted role (see [Dump safety](#dump-safety)). If it's unset, the pipeline uses `DATABASE_URL`.
 

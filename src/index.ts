@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { config, configOverridesActive } from "@/config"
 import { refreshCatalogue } from "@/db/avatar-presets"
 import { pruneKeyOrigins } from "@/db/key-origins"
@@ -66,6 +67,7 @@ import { videoLinkRoutes } from "@/routes/video-links"
 import { voteBotRoutes, voteRoutes } from "@/routes/votes"
 import { webhookRoutes } from "@/routes/webhooks"
 import { backfillArtworkFallbacks, evictArtworkFallbacks } from "@/services/artwork-fallback"
+import { startLookupPurge } from "@/services/lookup-purge"
 import { sharePage } from "@/share-meta"
 import { htmlDocument, loadSpa, serveSpa } from "@/spa"
 import { cors } from "@elysiajs/cors"
@@ -563,6 +565,8 @@ setInterval(() => {
 	)
 }, config.avatar.catalogueRefreshMs).unref()
 
+if (env.LOOKUP_PURGE) startLookupPurge(env.LOOKUP_PURGE)
+
 claimBootJobs(env).then((claimed) => {
 	if (claimed) runBootJobs()
 	else log.info("boot jobs skipped, not claimed by this replica")
@@ -581,6 +585,7 @@ process.on("uncaughtException", (err) => {
 
 const shutdown = async () => {
 	log.info("shutting down")
+	await Promise.race([env.LOOKUP_PURGE?.drain(), sleep(config.lookupMisses.purge.timeoutMs)])
 	await Promise.allSettled([closePool(), closeRedis()])
 	await flushLogs()
 	process.exit(0)

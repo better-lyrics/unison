@@ -669,6 +669,7 @@ async function commitAssessed(
 		return { ok: true, revision: summary!, ...deciderFor(a, userId) }
 	})
 	if (result.ok && result.revision.status === "live") {
+		env.LOOKUP_PURGE?.enqueue([lyricsId])
 		await invalidateCacheForLyric(env, lyricsId)
 	}
 	return result
@@ -932,7 +933,10 @@ export async function approveRevision(
 			return true
 		}
 	)
-	if (result.ok) await invalidateCacheForLyric(env, lyricsId)
+	if (result.ok) {
+		env.LOOKUP_PURGE?.enqueue([lyricsId])
+		await invalidateCacheForLyric(env, lyricsId)
+	}
 	return result
 }
 

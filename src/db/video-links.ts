@@ -136,6 +136,7 @@ export async function linkVideoForOwner(
 	})
 	if (!linked) return { ok: false, reason: "cap_reached" }
 
+	env.LOOKUP_PURGE?.enqueue([lyricsId])
 	await invalidateCacheForLyric(env, lyricsId)
 	if (hit) await logCachedMatch(env, row, hit)
 

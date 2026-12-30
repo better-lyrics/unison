@@ -44,6 +44,7 @@ export async function backfillVideoIds(env: Env): Promise<{ repaired: number; de
 						.bind(row.id, videoId)
 						.run()
 				})
+				env.LOOKUP_PURGE?.enqueue([row.id])
 				await invalidateCacheForLyric(env, row.id)
 				repaired++
 			} else if (row.submitter_id === null) {

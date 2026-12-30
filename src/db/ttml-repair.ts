@@ -252,6 +252,7 @@ async function revertDelete(env: Env, entry: Extract<ManifestEntry, { kind: "del
 		.bind(entry.lyricsId, TTML_REPAIR_DELETION_REASON)
 		.first<{ id: number }>()
 	if (!restored) return false
+	env.LOOKUP_PURGE?.enqueue([entry.lyricsId])
 	await invalidateCacheForLyric(env, entry.lyricsId)
 	await evictFeedCaches(env)
 	return true

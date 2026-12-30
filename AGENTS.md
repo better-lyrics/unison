@@ -142,6 +142,9 @@ Every concept has one owner. Some of them, so you know the pattern:
   daily by `evictLapsedSupporters` in `src/jobs/supporter-lapses.ts`.
 - Labelled songs: `src/db/ai-songs.ts` (`aiSong`, `uncreditedSince`), checked by
   `src/jobs/check-ai-songs.ts`. Requests never call YouTube.
+- Cached lookup misses: `src/utils/lookup-miss.ts` decides which `GET /lyrics` 404s Cloudflare may
+  keep and owns their tags, `src/services/lookup-purge.ts` purges them. Any new way for a lyric to
+  become findable must call `env.LOOKUP_PURGE?.enqueue` or `enqueueSubmitters` right after it commits.
 - Lyric content and revisions: `src/db/lyric-revisions.ts`, `src/services/lyric-revisions.ts`.
   Suggested edits: `src/utils/lyric-patch.ts`.
 - Free-text search: `src/db/search.ts` (words first, then typos and lyric lines), query cleanup in

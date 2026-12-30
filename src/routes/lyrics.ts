@@ -26,6 +26,7 @@ import { eitherAuth } from "@/utils/either-auth"
 import { ErrorCode, buildError } from "@/utils/errors"
 import { ISRC_HINT, normalizeIsrc } from "@/utils/isrc"
 import { normalizeLanguage } from "@/utils/language-code"
+import { cacheableMissHeaders } from "@/utils/lookup-miss"
 import { lyricEtag, matchesEtag } from "@/utils/lyric-etag"
 import { PROVIDER_ID_HINT, readProviderIds } from "@/utils/provider-id"
 import { readRateLimit } from "@/utils/read-rate-limit"
@@ -80,6 +81,7 @@ export const lyricsRoutes = (env: Env) =>
 		.get(
 			"/",
 			async ({ query, headers, env, lyricsUserId, lyricsKeyId, lyricsKeyFresh, set, status }) => {
+				const startedAt = performance.now()
 				// CORS sends `vary: *`, which Cloudflare never caches; the allowed origin still varies.
 				set.headers.vary = "Origin"
 				const withEtag = <T extends LyricsResponse>(data: T) => {
@@ -93,11 +95,13 @@ export const lyricsRoutes = (env: Env) =>
 					}
 					return { success: true, data }
 				}
+				const notFound = () => {
+					Object.assign(set.headers, cacheableMissHeaders(env, headers, query, startedAt))
+					return status(404, buildError(ErrorCode.NOT_FOUND))
+				}
 				if (query.v) {
 					const served = await findServedByVideoId(env, query.v, lyricsKeyId, lyricsKeyFresh)
-					if (!served) {
-						return status(404, buildError(ErrorCode.NOT_FOUND))
-					}
+					if (!served) return notFound()
 					const result = served.row
 					const [userVote, fulfilled] = await Promise.all([
 						lyricsUserId ? getUserVote(env, result.id, lyricsUserId) : Promise.resolve(null),
@@ -131,9 +135,7 @@ export const lyricsRoutes = (env: Env) =>
 						set.headers["retry-after"] = String(match.retryAfterSec)
 						return status(503, buildError(ErrorCode.LOOKUP_PENDING))
 					}
-					if (match.kind === "none") {
-						return status(404, buildError(ErrorCode.NOT_FOUND))
-					}
+					if (match.kind === "none") return notFound()
 					const result = match.row
 					const [userVote, fulfilled] = await Promise.all([
 						lyricsUserId ? getUserVote(env, result.id, lyricsUserId) : Promise.resolve(null),

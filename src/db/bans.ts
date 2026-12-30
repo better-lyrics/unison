@@ -54,6 +54,7 @@ export async function setBannedMany(
 	try {
 		for (let start = 0; start < keyIds.length; start += banChunkSize) {
 			const chunk = await banChunk(env, keyIds.slice(start, start + banChunkSize), banned, opts)
+			if (!banned) env.LOOKUP_PURGE?.enqueueSubmitters(chunk.users.map((u) => u.key_id))
 			count += chunk.users.length
 			userIds.push(...chunk.users.map((u) => u.id))
 			if (!banned) {

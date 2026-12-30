@@ -56,6 +56,7 @@ export async function backfillNorms(env: Env): Promise<{ scanned: number; update
 				)
 					.bind(songNorm, artistNorm, albumNorm, row.id)
 					.run()
+				env.LOOKUP_PURGE?.enqueue([row.id])
 				updated++
 			} catch (err) {
 				log.warn("update failed", { id: row.id, error: (err as Error).message })

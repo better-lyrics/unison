@@ -39,6 +39,7 @@ export async function settleFlagVote(
 		needed: config.council.reportFlags.removals,
 	}
 	if (result.status === "open") return data
+	if (result.status === "kept") env.LOOKUP_PURGE?.enqueue([result.lyricsId])
 	// Evicting inside the vote transaction runs before commit, so a concurrent read could refill it.
 	await invalidateCacheForLyric(env, result.lyricsId)
 	await evictFeedCaches(env)

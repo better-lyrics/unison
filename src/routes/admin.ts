@@ -181,6 +181,7 @@ export const adminRoutes = (env: Env) =>
 						return status(mapped.httpStatus, buildError(mapped.code))
 					}
 
+					env.LOOKUP_PURGE?.enqueueSubmitters([audit.new_key])
 					await invalidateCuratorLeaderboardCache(env)
 					await invalidateCacheForAccount(env, audit.new_key)
 					for (const lyricsId of result.affectedLyricsIds) {
@@ -236,6 +237,7 @@ export const adminRoutes = (env: Env) =>
 					const mapped = RESTORE_ERROR[result.error]
 					return status(mapped.httpStatus, buildError(mapped.code))
 				}
+				env.LOOKUP_PURGE?.enqueueSubmitters([audit.old_key, audit.new_key])
 				await markAuditReverted(env, params.id)
 				await invalidateCacheForAccount(env, audit.old_key)
 				await invalidateCacheForAccount(env, audit.new_key)
@@ -320,7 +322,8 @@ export const adminRoutes = (env: Env) =>
 				if (!user) {
 					return status(404, buildError(ErrorCode.NOT_FOUND))
 				}
-				await addCommittee(env, body.userId, { actorId: null, source: "admin" })
+				const released = await addCommittee(env, body.userId, { actorId: null, source: "admin" })
+				env.LOOKUP_PURGE?.enqueue(released)
 				return status(200, { success: true, data: { userId: body.userId } })
 			},
 			{ body: t.Object({ userId: t.Numeric() }) }

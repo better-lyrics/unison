@@ -530,6 +530,7 @@ export async function submitLyrics(
 	if (result.freshUntil !== null)
 		return { id: result.id, created: true, heldUntil: result.freshUntil }
 
+	env.LOOKUP_PURGE?.enqueue([result.id])
 	if (submission.syncType === "linesync" || submission.syncType === "richsync") {
 		const submitter = await env.DB.prepare("SELECT key_id FROM users WHERE id = ?")
 			.bind(submitterId)
