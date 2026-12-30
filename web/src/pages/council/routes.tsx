@@ -1,24 +1,32 @@
 import { lazyPage } from "@/lib/lazy-page"
 import type { RouteObject } from "react-router-dom"
 
-type CouncilPage = keyof typeof import("./pages")
+const tabs: (() => Promise<unknown>)[] = []
 
-// One chunk for the whole dashboard, so tabs switch at once after the first load.
-const page = (name: CouncilPage) => lazyPage(() => import("./pages"), name)
+const tab = ((load, name) => {
+  tabs.push(load)
+  return lazyPage(load, name)
+}) satisfies typeof lazyPage
+
+// Fetches every tab with the layout, so tabs switch at once after the first load.
+const loadLayout = () => {
+  void Promise.allSettled(tabs.map((load) => load()))
+  return import("./CouncilLayout")
+}
 
 export const councilRoute = {
   path: "council",
-  ...page("CouncilLayout"),
+  ...lazyPage(loadLayout, "CouncilLayout"),
   handle: { width: "wide" },
   children: [
-    { index: true, ...page("CouncilOverviewPage") },
-    { path: "queue", ...page("CouncilQueuePage") },
-    { path: "edits", ...page("CouncilEditsPage") },
-    { path: "metadata", ...page("CouncilMetadataPage") },
-    { path: "flags", ...page("CouncilFlagsPage") },
-    { path: "bookmarks", ...page("CouncilBookmarksPage") },
-    { path: "applicants", ...page("CouncilApplicantsPage") },
-    { path: "activity", ...page("CouncilActivityPage") },
-    { path: "members", ...page("CouncilMembersPage") },
+    { index: true, ...tab(() => import("./CouncilOverviewPage"), "CouncilOverviewPage") },
+    { path: "queue", ...tab(() => import("./CouncilQueuePage"), "CouncilQueuePage") },
+    { path: "edits", ...tab(() => import("./CouncilEditsPage"), "CouncilEditsPage") },
+    { path: "metadata", ...tab(() => import("./CouncilMetadataPage"), "CouncilMetadataPage") },
+    { path: "flags", ...tab(() => import("./CouncilFlagsPage"), "CouncilFlagsPage") },
+    { path: "bookmarks", ...tab(() => import("./CouncilBookmarksPage"), "CouncilBookmarksPage") },
+    { path: "applicants", ...tab(() => import("./CouncilApplicantsPage"), "CouncilApplicantsPage") },
+    { path: "activity", ...tab(() => import("./CouncilActivityPage"), "CouncilActivityPage") },
+    { path: "members", ...tab(() => import("./CouncilMembersPage"), "CouncilMembersPage") },
   ] as RouteObject[],
 } satisfies RouteObject
