@@ -7,11 +7,11 @@ import {
 	findServedByVideoId,
 	findVariantsByVideoId,
 	getLyricsById,
-	searchByQuery,
 	searchBySongArtist,
 	softDeleteLyrics,
 	submitLyrics,
 } from "@/db/lyrics"
+import { searchByQuery } from "@/db/search"
 import { keyAccount } from "@/db/users"
 import { getUserVote, getUserVotesForIds } from "@/db/votes"
 import { Logger } from "@/infra/logger"

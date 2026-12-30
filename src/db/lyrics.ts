@@ -16,7 +16,6 @@ import {
 	RANKING_EXPR_VARIANT,
 	editorsSql,
 	freshKeyUntil,
-	fuzzyCandidates,
 	heldBySubmitter,
 	heldUntil,
 	ownedOrPublic,
@@ -28,7 +27,7 @@ import { updateReputations } from "@/db/reputation"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
 import { type D1Compat, LOCK_NAMESPACE, advisoryXactLockIds } from "@/infra/database"
 import { Logger } from "@/infra/logger"
-import type { Env, LyricsRow, LyricsSearchResult, LyricsSubmission } from "@/types"
+import type { Env, LyricsRow, LyricsSubmission } from "@/types"
 import { compress, decompress, isCompressed } from "@/utils/compression"
 import { DETECTOR_VERSION, detectLanguage } from "@/utils/detect-language"
 import {
@@ -819,128 +818,4 @@ export async function softDeleteLyrics(
 	log.info("lyrics deleted", { lyricsId, role, actingUserId, videoId: row.video_id })
 
 	return { deleted: true }
-}
-
-const SEARCH_COLUMNS = `
-	id, video_id, song, artist, album, isrc, duration,
-	format, language, sync_type, score, effective_score,
-	vote_count, confidence, created_at, submitter_id,
-	committee_approved_at, committee_approved_by
-`
-
-export async function searchByQuery(
-	env: Env,
-	query: string,
-	limit: number
-): Promise<LyricsSearchResult[]> {
-	const normalized = normalize(query)
-	if (normalized.length < config.search.minQueryLength) {
-		return []
-	}
-
-	const { similarityThreshold: threshold, strongMatch } = config.search
-	const fuzzy = fuzzyCandidates(normalized)
-	const identifier = query.trim()
-
-	// Buckets: 0 identifier, 1 strong metadata, 2 lyrics text, 3 weak metadata. RANKING_EXPR only breaks relevance ties.
-	const sql = `
-		SELECT DISTINCT ON (id) *, ${aiSong("video_id")} AS ai_generated FROM (
-			SELECT ${SEARCH_COLUMNS},
-				1.0::DOUBLE PRECISION AS match_score,
-				1 AS tier,
-				0 AS bucket
-			FROM lyrics
-			WHERE (${videoServesExpr()} OR isrc = ?) AND deleted_at IS NULL AND NOT ${AUTO_HIDE_PREDICATE}
-
-			UNION ALL
-
-			SELECT *, CASE WHEN match_score >= ${strongMatch} THEN 1 ELSE 3 END AS bucket FROM (
-				SELECT ${SEARCH_COLUMNS},
-					GREATEST(
-						field_score,
-						word_similarity(?, song_norm || ' ' || artist_norm)
-					)::DOUBLE PRECISION AS match_score,
-					2 AS tier
-				FROM (
-					SELECT ${SEARCH_COLUMNS}, song_norm, artist_norm,
-						GREATEST(
-							similarity(song_norm, ?),
-							similarity(artist_norm, ?),
-							COALESCE(similarity(album_norm, ?), 0),
-							similarity(song_norm || ' ' || artist_norm, ?)
-						) AS field_score
-					FROM lyrics
-					WHERE deleted_at IS NULL
-						AND NOT ${AUTO_HIDE_PREDICATE}
-						AND ${fuzzy.sql}
-					OFFSET 0 -- keeps the planner from computing field_score twice per row
-				) AS candidates
-				WHERE field_score > ?
-			) AS metadata
-
-			UNION ALL
-
-			SELECT ${SEARCH_COLUMNS},
-				ts_rank(lyrics_text_search, plainto_tsquery('simple', ?))::DOUBLE PRECISION AS match_score,
-				3 AS tier,
-				2 AS bucket
-			FROM lyrics
-			WHERE lyrics_text_search @@ plainto_tsquery('simple', ?) AND deleted_at IS NULL AND NOT ${AUTO_HIDE_PREDICATE}
-		) AS combined
-		ORDER BY id, bucket ASC, match_score DESC
-	`
-
-	const ranked = `
-		SELECT * FROM (${sql}) AS deduped
-		ORDER BY bucket ASC, ROUND(match_score::NUMERIC, 1) DESC, (bucket > 0 AND ai_generated), ${RANKING_EXPR} DESC, id ASC
-		LIMIT ?
-	`
-
-	const result = await env.DB.transaction(async (tx) => {
-		await tx
-			.prepare("SELECT set_config('pg_trgm.similarity_threshold', ?, true)")
-			.bind(String(threshold))
-			.run()
-		return tx
-			.prepare(ranked)
-			.bind(
-				identifier,
-				identifier,
-				normalizeIsrc(identifier),
-				normalized,
-				normalized,
-				normalized,
-				normalized,
-				normalized,
-				...fuzzy.params,
-				threshold,
-				identifier,
-				identifier,
-				limit
-			)
-			.all<LyricsSearchResult>()
-	})
-
-	await attachSubmitters(env, result.results)
-	return result.results
-}
-
-async function attachSubmitters(env: Env, rows: LyricsSearchResult[]): Promise<void> {
-	const ids = [...new Set(rows.map((r) => r.submitter_id).filter((id): id is number => id != null))]
-	if (ids.length === 0) return
-	const placeholders = ids.map(() => "?").join(", ")
-	const { results } = await env.DB.prepare(
-		`SELECT id, key_id, reputation, nickname FROM users WHERE id IN (${placeholders})`
-	)
-		.bind(...ids)
-		.all<{ id: number; key_id: string; reputation: number; nickname: string | null }>()
-	const byId = new Map(results.map((u) => [u.id, u]))
-	for (const row of rows) {
-		const user = row.submitter_id != null ? byId.get(row.submitter_id) : undefined
-		if (user) {
-			row.submitter_key_id = user.key_id
-			row.submitter_reputation = user.reputation
-			row.submitter_nickname = user.nickname
-		}
-	}
 }

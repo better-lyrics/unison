@@ -157,6 +157,9 @@ ALTER INDEX idx_lyrics_artist_norm_trgm SET (fastupdate = off);
 ALTER INDEX idx_lyrics_album_norm_trgm SET (fastupdate = off);
 ALTER INDEX idx_lyrics_song_artist_norm_trgm SET (fastupdate = off);
 
+-- Word search on title, artist and album: the expression must match WORDS_VECTOR in src/db/search.ts
+CREATE INDEX IF NOT EXISTS idx_lyrics_words ON lyrics USING GIN (to_tsvector('simple', song_norm || ' ' || artist_norm || ' ' || COALESCE(album_norm, ''))) WITH (fastupdate = off);
+
 -- Full-text search on lyrics content
 ALTER TABLE lyrics ADD COLUMN IF NOT EXISTS lyrics_text_search tsvector;
 CREATE INDEX IF NOT EXISTS idx_lyrics_text_search ON lyrics USING GIN (lyrics_text_search);

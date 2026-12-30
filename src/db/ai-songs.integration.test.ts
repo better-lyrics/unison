@@ -6,10 +6,10 @@ import {
 	findServedByVideoId,
 	findVariantsByVideoId,
 	getLyricsById,
-	searchByQuery,
 	searchBySongArtist,
 } from "@/db/lyrics"
 import { getSubmissionsByUser } from "@/db/profile"
+import { searchByQuery } from "@/db/search"
 import {
 	type IntegrationDb,
 	describeIntegration,

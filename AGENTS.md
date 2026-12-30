@@ -141,6 +141,8 @@ Every concept has one owner. Some of them, so you know the pattern:
   `src/jobs/check-ai-songs.ts`. Requests never call YouTube.
 - Lyric content and revisions: `src/db/lyric-revisions.ts`, `src/services/lyric-revisions.ts`.
   Suggested edits: `src/utils/lyric-patch.ts`.
+- Free-text search: `src/db/search.ts` (words first, then typos and lyric lines), query cleanup in
+  `src/utils/search-terms.ts`.
 - After changing format, sync type or name normalisation rules, run `pnpm backfill:detection` once;
   it never runs on boot.
 - Work that must run on one replica only: `src/infra/run-once.ts` (`sharedCron` for every cron,
