@@ -507,6 +507,35 @@ describeIntegration("searchByQuery (integration)", () => {
 			expect(results.map((r) => r.id)).toEqual([visible])
 		})
 
+		it("regression: a small limit keeps the best version of a lyric line match", async () => {
+			for (const [n, effectiveScore] of [-1, 0, 3, 1].entries()) {
+				await insertFixture({
+					videoId: `versions00${n}`,
+					song: "Platform Two",
+					artist: "Harbor Lane",
+					text: "seven paper boats beneath the station clock",
+					effectiveScore,
+					voteCount: 10,
+				})
+			}
+
+			const results = await searchByQuery(db.env, "paper boats beneath the station", 1)
+			expect(results.map((r) => r.effective_score)).toEqual([3])
+		})
+
+		it("regression: a verse longer than the query limit still finds its song", async () => {
+			const verse = `paper ${Array.from({ length: 60 }, (_, n) => `lantern${n}`).join(" ")}`
+			const id = await insertFixture({
+				videoId: "longverse01",
+				song: "Platform Two",
+				artist: "Harbor Lane",
+				text: verse,
+			})
+
+			const results = await searchByQuery(db.env, verse, 20)
+			expect(results.map((r) => r.id)).toContain(id)
+		})
+
 		it("skips deleted lyrics", async () => {
 			await db.pool.query(
 				`UPDATE lyrics SET deleted_at = 1700000000, deleted_by_user_id = $2,

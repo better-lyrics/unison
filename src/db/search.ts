@@ -99,7 +99,10 @@ async function matchLoosely(
 				l.lyrics_text_search @@ phrase AS in_order
 			${FROM}, plainto_tsquery('simple', ?) AS words, phraseto_tsquery('simple', ?) AS phrase
 			WHERE l.lyrics_text_search @@ words AND ${VISIBLE}
-			ORDER BY in_order DESC, rank DESC, l.id LIMIT ?
+			ORDER BY l.lyrics_text_search @@ phrase DESC,
+				ROUND(ts_rank(l.lyrics_text_search, words)::NUMERIC, 1) DESC,
+				${aiSong("l.video_id")}, ${RANKING_EXPR_JOINED} DESC, l.id
+			LIMIT ?
 		)
 		SELECT * FROM (
 			SELECT *,
@@ -127,12 +130,20 @@ async function matchLoosely(
 	return results
 }
 
+function clipQuery(rawQuery: string): string {
+	const query = rawQuery.trim()
+	const { maxQueryLength } = config.search
+	if (query.length <= maxQueryLength) return query
+	// Lyric lines match whole words only, so a word cut in half would match nothing.
+	return query.slice(0, maxQueryLength).replace(/\s+\S*$/, "")
+}
+
 export async function searchByQuery(
 	env: Env,
 	rawQuery: string,
 	limit: number
 ): Promise<LyricsSearchResult[]> {
-	const query = rawQuery.trim().slice(0, config.search.maxQueryLength)
+	const query = clipQuery(rawQuery)
 	const terms = searchTerms(query)
 	if (terms.text.length < config.search.minQueryLength) return []
 
