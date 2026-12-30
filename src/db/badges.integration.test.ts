@@ -145,7 +145,7 @@ describeIntegration("badges award and read model (integration)", () => {
 			const userId = await seedUser()
 			await insertLyric({ submitterId: userId, confidence: "medium" })
 
-			const first = await evaluateAndAward(env, userId)
+			const [{ badges: first }] = await evaluateAndAward(env, [userId])
 			expect(first.find((b) => b.key === "verified-contributor")).toEqual({
 				key: "verified-contributor",
 				tier: 1,
@@ -153,12 +153,12 @@ describeIntegration("badges award and read model (integration)", () => {
 			const rowsAfterFirst = await awardsFor(userId)
 			expect(rowsAfterFirst.find((r) => r.badge_key === "verified-contributor")?.tier).toBe(1)
 
-			expect(await evaluateAndAward(env, userId)).toEqual([])
+			expect(await evaluateAndAward(env, [userId])).toEqual([])
 
 			await insertLyric({ submitterId: userId, confidence: "high" })
 			await insertLyric({ submitterId: userId, confidence: "medium" })
 
-			const bumped = await evaluateAndAward(env, userId)
+			const [{ badges: bumped }] = await evaluateAndAward(env, [userId])
 			expect(bumped).toEqual([{ key: "verified-contributor", tier: 2 }])
 			expect(
 				(await awardsFor(userId)).find((r) => r.badge_key === "verified-contributor")?.tier
@@ -169,7 +169,7 @@ describeIntegration("badges award and read model (integration)", () => {
 				[nowEpoch(), userId]
 			)
 
-			expect(await evaluateAndAward(env, userId)).toEqual([])
+			expect(await evaluateAndAward(env, [userId])).toEqual([])
 			expect(
 				(await awardsFor(userId)).find((r) => r.badge_key === "verified-contributor")?.tier
 			).toBe(2)
@@ -179,7 +179,7 @@ describeIntegration("badges award and read model (integration)", () => {
 			const userId = await seedUser()
 			await insertLyric({ submitterId: userId, confidence: "low" })
 
-			const awarded = await evaluateAndAward(env, userId)
+			const [{ badges: awarded }] = await evaluateAndAward(env, [userId])
 			expect(awarded.find((b) => b.key === "first-submission")).toEqual({
 				key: "first-submission",
 				tier: undefined,
@@ -193,7 +193,7 @@ describeIntegration("badges award and read model (integration)", () => {
 			const communityId = await seedUser(COMMUNITY_KEY_ID)
 			await insertLyric({ submitterId: communityId, confidence: "high" })
 
-			const awarded = await evaluateAndAward(env, communityId)
+			const [{ badges: awarded }] = await evaluateAndAward(env, [communityId])
 			expect(awarded).toEqual([{ key: "community", tier: undefined }])
 
 			const rows = await awardsFor(communityId)
@@ -204,7 +204,7 @@ describeIntegration("badges award and read model (integration)", () => {
 			const userId = await seedUser()
 			await seedSupporter(userId, nowEpoch() + 86_400)
 
-			await evaluateAndAward(env, userId)
+			await evaluateAndAward(env, [userId])
 
 			expect((await awardsFor(userId)).map((r) => r.badge_key)).not.toContain("supporter")
 		})
@@ -263,7 +263,7 @@ describeIntegration("badges award and read model (integration)", () => {
 			await seedEvents(userId, "reached-medium", 1, 20)
 			await seedEvents(userId, "reached-high", 1, 20)
 
-			await evaluateAndAward(env, userId)
+			await evaluateAndAward(env, [userId])
 			await pool.query("UPDATE users SET featured_badges = $1 WHERE id = $2", [
 				JSON.stringify(["verified-contributor"]),
 				userId,
@@ -334,7 +334,7 @@ describeIntegration("badges award and read model (integration)", () => {
 		it("presents only the community badge for a blacklisted key", async () => {
 			const communityId = await seedUser(COMMUNITY_KEY_ID)
 			await insertLyric({ submitterId: communityId, confidence: "high" })
-			await evaluateAndAward(env, communityId)
+			await evaluateAndAward(env, [communityId])
 
 			const g = await getUserBadges(env, COMMUNITY_KEY_ID)
 
@@ -388,7 +388,7 @@ describeIntegration("badges award and read model (integration)", () => {
 			for (let i = 0; i < 3; i++)
 				ids.push(await insertLyric({ submitterId: userId, confidence: "medium" }))
 
-			await evaluateAndAward(env, userId)
+			await evaluateAndAward(env, [userId])
 			expect(
 				(await awardsFor(userId)).find((a) => a.badge_key === "verified-contributor")?.tier
 			).toBe(2)
@@ -411,7 +411,7 @@ describeIntegration("badges award and read model (integration)", () => {
 		it("rejects an unearned badge key", async () => {
 			const userId = await seedUser()
 			await insertLyric({ submitterId: userId, confidence: "medium" })
-			await evaluateAndAward(env, userId)
+			await evaluateAndAward(env, [userId])
 
 			expect(await setFeatured(env, userId, ["committee"])).toEqual({
 				ok: false,
@@ -448,7 +448,7 @@ describeIntegration("badges award and read model (integration)", () => {
 			const keyId = "d".repeat(64)
 			const userId = await seedUser(keyId)
 			await insertLyric({ submitterId: userId, confidence: "medium" })
-			await evaluateAndAward(env, userId)
+			await evaluateAndAward(env, [userId])
 
 			const keys = ["verified-contributor", "first-submission"]
 			const result = await setFeatured(env, userId, keys)

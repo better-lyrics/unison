@@ -128,7 +128,7 @@ describeIntegration("user badges and featured routes (integration)", () => {
 		const keyId = "a".repeat(64)
 		const userId = await seedUser(keyId)
 		await insertLyric(userId, "medium")
-		await evaluateAndAward(env, userId)
+		await evaluateAndAward(env, [userId])
 		seedSession("tok", keyId)
 
 		const app = userRoutes(env)
@@ -182,7 +182,7 @@ describeIntegration("user badges and featured routes (integration)", () => {
 			"INSERT INTO contribution_events (user_id, delta, kind, ref_type, ref_id) VALUES ($1, 50, 'seed', 'test', 1)",
 			[userId]
 		)
-		await evaluateAndAward(env, userId)
+		await evaluateAndAward(env, [userId])
 
 		const app = userRoutes(env)
 		const res = await app.handle(new Request(`http://localhost/users/${keyId}/badges`))
