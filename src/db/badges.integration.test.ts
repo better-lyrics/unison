@@ -175,6 +175,28 @@ describeIntegration("badges award and read model (integration)", () => {
 			).toBe(2)
 		})
 
+		it("gives each user in a batch their own tier, once, and leaves everyone else alone", async () => {
+			const [one, three, outsider] = [await seedUser(), await seedUser(), await seedUser()]
+			await insertLyric({ submitterId: one, confidence: "medium" })
+			for (const submitterId of [three, outsider])
+				for (let i = 0; i < 3; i++) await insertLyric({ submitterId, confidence: "medium" })
+
+			const awarded = await evaluateAndAward(env, [one, three])
+
+			const tiers = awarded.map(({ userId, badges }) => [
+				userId,
+				badges.find((b) => b.key === "verified-contributor")?.tier,
+			])
+			expect(new Map(tiers as [number, number][])).toEqual(
+				new Map([
+					[one, 1],
+					[three, 2],
+				])
+			)
+			expect(await awardsFor(outsider)).toEqual([])
+			expect(await evaluateAndAward(env, [one, three])).toEqual([])
+		})
+
 		it("awards a single (untiered) badge with a null tier", async () => {
 			const userId = await seedUser()
 			await insertLyric({ submitterId: userId, confidence: "low" })
