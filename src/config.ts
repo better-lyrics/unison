@@ -481,6 +481,7 @@ const defaults = {
 
 	lookupMisses: {
 		edgeTtlSec: 24 * 3600,
+		maxLookupMs: 30_000, // well under purge.repeatAfterMs, so a stale miss lands before the repeat
 		purge: {
 			api: "https://api.cloudflare.com/client/v4",
 			tickMs: 5000,

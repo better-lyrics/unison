@@ -9,7 +9,7 @@ import { findXmlProblem } from "@/utils/validation"
 import { VIDEO_ID_HINT } from "@/utils/video-id"
 import { cors } from "@elysiajs/cors"
 import { Elysia } from "elysia"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { lyricsRoutes } from "./lyrics"
 
 const baseFeedItem: FeedItem = {
@@ -251,6 +251,21 @@ describe("GET /lyrics cacheable misses", () => {
 		await unmarked(400, "/lyrics?album=Foo")
 		await unmarked(429, VIDEO, { READ_RATE_LIMITER: limited })
 		await unmarked(404, VIDEO, { LOOKUP_PURGE: null })
+	})
+
+	it("regression: never marks a miss so slow that it could arrive after the repeat purge", async () => {
+		vi.useFakeTimers({ toFake: ["performance"] })
+		try {
+			const { CACHE } = makeEnv(makeMockDB())
+			CACHE.get = async () => {
+				vi.advanceTimersByTime(config.lookupMisses.purge.repeatAfterMs)
+				return null
+			}
+			const { headers } = await edgeHeaders(VIDEO, { env: { CACHE } })
+			expect(headers).toEqual([null, null, null])
+		} finally {
+			vi.useRealTimers()
+		}
 	})
 })
 

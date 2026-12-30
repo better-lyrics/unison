@@ -41,9 +41,11 @@ const CALLER_HEADERS = ["x-key-id", "authorization", BLYRICS_API_KEY_HEADER]
 export function cacheableMissHeaders(
 	env: Env,
 	headers: Record<string, string | undefined>,
-	query: LookupQuery
+	query: LookupQuery,
+	startedAt: number
 ): Record<string, string> {
 	if (!env.LOOKUP_PURGE) return {}
+	if (performance.now() - startedAt > config.lookupMisses.maxLookupMs) return {}
 	if (CALLER_HEADERS.some((name) => headers[name] !== undefined)) return {}
 	if (headers["sec-fetch-site"] === "same-origin") return {}
 	const tags = missTags(env, query)

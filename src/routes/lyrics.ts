@@ -81,6 +81,7 @@ export const lyricsRoutes = (env: Env) =>
 		.get(
 			"/",
 			async ({ query, headers, env, lyricsUserId, lyricsKeyId, lyricsKeyFresh, set, status }) => {
+				const startedAt = performance.now()
 				// CORS sends `vary: *`, which Cloudflare never caches; the allowed origin still varies.
 				set.headers.vary = "Origin"
 				const withEtag = <T extends LyricsResponse>(data: T) => {
@@ -95,7 +96,7 @@ export const lyricsRoutes = (env: Env) =>
 					return { success: true, data }
 				}
 				const notFound = () => {
-					Object.assign(set.headers, cacheableMissHeaders(env, headers, query))
+					Object.assign(set.headers, cacheableMissHeaders(env, headers, query, startedAt))
 					return status(404, buildError(ErrorCode.NOT_FOUND))
 				}
 				if (query.v) {
