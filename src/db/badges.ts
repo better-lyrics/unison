@@ -2,7 +2,7 @@ import { config } from "@/config"
 import { uncreditedSince } from "@/db/ai-songs"
 import { defaultFeaturedKeys, parseStoredFeatured } from "@/db/badge-summary"
 import { BADGES } from "@/db/badges/definitions"
-import { DERIVATIONS, evaluateForUsers } from "@/db/badges/derivation"
+import { type BadgeEvaluation, DERIVATIONS, evaluateForUsers } from "@/db/badges/derivation"
 import { getXp } from "@/db/contribution-events"
 import { getCuratorRank } from "@/db/leaderboard"
 import {
@@ -12,10 +12,13 @@ import {
 	type SupporterStandingRow,
 	standingFromRow,
 } from "@/db/supporter-standing"
+import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
 import { isLinkBlacklisted } from "@/utils/blacklist"
 import type { TierName } from "@/utils/tiers"
 import { levelForXp } from "@/utils/xp"
+
+const log = new Logger("badges")
 
 export interface AwardedBadge {
 	key: string
@@ -110,13 +113,20 @@ export async function evaluateAndAward(env: Env, userIds: number[]): Promise<Use
 		const row = await env.DB.prepare(UPSERT_AWARD)
 			.bind(userId, key, tier ?? null)
 			.first<{ id: number }>()
+			.catch((err) => {
+				log.error("badge award failed", { userId, key, error: (err as Error).message })
+				return null
+			})
 		if (row) awarded.set(userId, [...(awarded.get(userId) ?? []), { key, tier }])
 	}
 
 	for (const userId of community) await award(userId, "community")
 	for (const key of NON_COMMUNITY_KEYS) {
 		if (key === SUPPORTER_KEY) continue
-		const earned = await evaluateForUsers(env, key, everyoneElse)
+		const earned = await evaluateForUsers(env, key, everyoneElse).catch((err) => {
+			log.error("badge eval failed", { key, error: (err as Error).message })
+			return new Map<number, BadgeEvaluation>()
+		})
 		for (const [userId, { tier }] of earned) await award(userId, key, tier)
 	}
 	return [...awarded].map(([userId, badges]) => ({ userId, badges }))
