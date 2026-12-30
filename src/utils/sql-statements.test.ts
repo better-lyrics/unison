@@ -12,4 +12,8 @@ describe("splitStatements", () => {
 		const sql = `-- first; still a comment, isn't it\n${statements.join(";\n/* skip; this */\n")};\n-- the end;\n`
 		expect(splitStatements(sql)).toEqual(statements)
 	})
+
+	it("regression: a comment still separates the words around it", () => {
+		expect(splitStatements("SELECT/* note */1;")).toEqual(["SELECT 1"])
+	})
 })
