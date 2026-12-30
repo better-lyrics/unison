@@ -32,10 +32,12 @@ if (import.meta.env.DEV) {
   }
 }
 
-const loadSong = () => import("./pages/LyricsPage")
-const loadCurators = () => import("./pages/CuratorsPage")
-const loadCurator = () => import("./pages/UserPage")
-preloadPages([loadSong, loadCurators, loadCurator])
+const likelyNext: (() => Promise<unknown>)[] = []
+
+const preloaded = ((load, name) => {
+  likelyNext.push(load)
+  return lazyPage(load, name)
+}) satisfies typeof lazyPage
 
 const router = createBrowserRouter([
   {
@@ -43,18 +45,18 @@ const router = createBrowserRouter([
     element: <AppLayout />,
     children: [
       { index: true, element: <SongsPage /> },
-      { path: "queue", ...lazyPage(() => import("./pages/QueuePage"), "QueuePage") },
-      { path: "sealed", ...lazyPage(() => import("./pages/SealedPage"), "SealedPage") },
-      { path: "curators", ...lazyPage(loadCurators, "CuratorsPage") },
-      { path: "search", ...lazyPage(() => import("./pages/SearchPage"), "SearchPage") },
-      { path: "song/:videoId", ...lazyPage(loadSong, "LyricsPage") },
+      { path: "queue", ...preloaded(() => import("./pages/QueuePage"), "QueuePage") },
+      { path: "sealed", ...preloaded(() => import("./pages/SealedPage"), "SealedPage") },
+      { path: "curators", ...preloaded(() => import("./pages/CuratorsPage"), "CuratorsPage") },
+      { path: "search", ...preloaded(() => import("./pages/SearchPage"), "SearchPage") },
+      { path: "song/:videoId", ...preloaded(() => import("./pages/LyricsPage"), "LyricsPage") },
       { path: "me", ...lazyPage(() => import("./pages/MePage"), "MePage") },
-      { path: "curator/:keyId", ...lazyPage(loadCurator, "UserPage") },
+      { path: "curator/:keyId", ...preloaded(() => import("./pages/UserPage"), "UserPage") },
       { path: "u/:nickname", ...lazyPage(() => import("./pages/NicknamePage"), "NicknamePage") },
-      { path: "about", ...lazyPage(() => import("./pages/AboutPage"), "AboutPage") },
-      { path: "downloads", ...lazyPage(() => import("./pages/DownloadsPage"), "DownloadsPage") },
+      { path: "about", ...preloaded(() => import("./pages/AboutPage"), "AboutPage") },
+      { path: "downloads", ...preloaded(() => import("./pages/DownloadsPage"), "DownloadsPage") },
       { path: "docs", ...lazyPage(() => import("./pages/DocsPage"), "DocsPage") },
-      { path: "showcase", ...lazyPage(() => import("./pages/ShowcasePage"), "ShowcasePage") },
+      { path: "showcase", ...preloaded(() => import("./pages/ShowcasePage"), "ShowcasePage") },
       { path: "link", ...lazyPage(() => import("./pages/LinkPage"), "LinkPage") },
       { path: "migrate", ...lazyPage(() => import("./pages/MigratePage"), "MigratePage") },
       councilRoute,
@@ -63,6 +65,8 @@ const router = createBrowserRouter([
     ],
   },
 ])
+
+preloadPages(likelyNext)
 
 export function AppRouter() {
   return <RouterProvider router={router} />
