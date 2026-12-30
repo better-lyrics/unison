@@ -1,23 +1,8 @@
 import { type ComponentType, Suspense, lazy } from "react"
 import { type RouteObject, RouterProvider, createBrowserRouter } from "react-router-dom"
 import { AppLayout } from "./components/AppLayout"
-import { MobileGate } from "./components/exam/MobileGate"
-import { AboutPage } from "./pages/AboutPage"
-import { CuratorsPage } from "./pages/CuratorsPage"
-import { DocsPage } from "./pages/DocsPage"
-import { DownloadsPage } from "./pages/DownloadsPage"
-import { ExamPage } from "./pages/ExamPage"
-import { LinkPage } from "./pages/LinkPage"
-import { LyricsPage } from "./pages/LyricsPage"
-import { MePage } from "./pages/MePage"
-import { MigratePage } from "./pages/MigratePage"
-import { NicknamePage } from "./pages/NicknamePage"
-import { QueuePage } from "./pages/QueuePage"
-import { SealedPage } from "./pages/SealedPage"
-import { SearchPage } from "./pages/SearchPage"
-import { ShowcasePage } from "./pages/ShowcasePage"
+import { lazyPage, preloadPages } from "./lib/lazy-page"
 import { SongsPage } from "./pages/SongsPage"
-import { UserPage } from "./pages/UserPage"
 import { councilRoute } from "./pages/council/routes"
 
 // Dev-only state gallery for the link/profile UI. The import.meta.env.DEV branch
@@ -47,39 +32,41 @@ if (import.meta.env.DEV) {
   }
 }
 
+const likelyNext: (() => Promise<unknown>)[] = []
+
+const preloaded = ((load, name) => {
+  likelyNext.push(load)
+  return lazyPage(load, name)
+}) satisfies typeof lazyPage
+
 const router = createBrowserRouter([
   {
     path: "/",
     element: <AppLayout />,
     children: [
       { index: true, element: <SongsPage /> },
-      { path: "queue", element: <QueuePage /> },
-      { path: "sealed", element: <SealedPage /> },
-      { path: "curators", element: <CuratorsPage /> },
-      { path: "search", element: <SearchPage /> },
-      { path: "song/:videoId", element: <LyricsPage /> },
-      { path: "me", element: <MePage /> },
-      { path: "curator/:keyId", element: <UserPage /> },
-      { path: "u/:nickname", element: <NicknamePage /> },
-      { path: "about", element: <AboutPage /> },
-      { path: "downloads", element: <DownloadsPage /> },
-      { path: "docs", element: <DocsPage /> },
-      { path: "showcase", element: <ShowcasePage /> },
-      { path: "link", element: <LinkPage /> },
-      { path: "migrate", element: <MigratePage /> },
+      { path: "queue", ...preloaded(() => import("./pages/QueuePage"), "QueuePage") },
+      { path: "sealed", ...preloaded(() => import("./pages/SealedPage"), "SealedPage") },
+      { path: "curators", ...preloaded(() => import("./pages/CuratorsPage"), "CuratorsPage") },
+      { path: "search", ...preloaded(() => import("./pages/SearchPage"), "SearchPage") },
+      { path: "song/:videoId", ...preloaded(() => import("./pages/LyricsPage"), "LyricsPage") },
+      { path: "me", ...lazyPage(() => import("./pages/MePage"), "MePage") },
+      { path: "curator/:keyId", ...preloaded(() => import("./pages/UserPage"), "UserPage") },
+      { path: "u/:nickname", ...lazyPage(() => import("./pages/NicknamePage"), "NicknamePage") },
+      { path: "about", ...preloaded(() => import("./pages/AboutPage"), "AboutPage") },
+      { path: "downloads", ...preloaded(() => import("./pages/DownloadsPage"), "DownloadsPage") },
+      { path: "docs", ...lazyPage(() => import("./pages/DocsPage"), "DocsPage") },
+      { path: "showcase", ...preloaded(() => import("./pages/ShowcasePage"), "ShowcasePage") },
+      { path: "link", ...lazyPage(() => import("./pages/LinkPage"), "LinkPage") },
+      { path: "migrate", ...lazyPage(() => import("./pages/MigratePage"), "MigratePage") },
       councilRoute,
-      {
-        path: "exam",
-        element: (
-          <MobileGate>
-            <ExamPage />
-          </MobileGate>
-        ),
-      },
+      { path: "exam", ...lazyPage(() => import("./pages/GatedExamPage"), "GatedExamPage") },
       ...devRoutes,
     ],
   },
 ])
+
+preloadPages(likelyNext)
 
 export function AppRouter() {
   return <RouterProvider router={router} />

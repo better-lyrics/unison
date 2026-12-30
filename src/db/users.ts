@@ -3,7 +3,7 @@ import { invalidateCuratorLeaderboardCache } from "@/db/leaderboard"
 import { recordKeyOrigin } from "@/db/key-origins"
 import { invalidateCacheForSubmitter } from "@/db/lyrics"
 import { freshKeyUntil } from "@/db/predicates"
-import { isUniqueViolation } from "@/infra/database"
+import { isUniqueViolation, reusePlan } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env, User } from "@/types"
 import { generatePetName } from "@/utils/petname"
@@ -49,13 +49,15 @@ export async function userIdByKeyId(env: Env, keyId: string): Promise<number | n
 	return row?.id ?? null
 }
 
+const ACCOUNT_BY_KEY = reusePlan(
+	`SELECT u.id, ${freshKeyUntil("u")} AS fresh_until FROM users u WHERE u.key_id = ?`
+)
+
 export async function keyAccount(
 	env: Env,
 	keyId: string
 ): Promise<{ id: number; freshUntil: number | null } | null> {
-	const row = await env.DB.prepare(
-		`SELECT u.id, ${freshKeyUntil("u")} AS fresh_until FROM users u WHERE u.key_id = ?`
-	)
+	const row = await env.DB.prepare(ACCOUNT_BY_KEY)
 		.bind(keyId)
 		.first<{ id: number; fresh_until: number | null }>()
 	if (!row) return null

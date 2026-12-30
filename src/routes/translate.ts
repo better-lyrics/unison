@@ -1,6 +1,6 @@
 import { config } from "@/config"
 import {
-	type TranslationCacheRow,
+	type CachedTranslation,
 	type TranslationLine,
 	computeLyricsHash,
 	getTranslationCache,
@@ -99,7 +99,7 @@ export const translateRoutes = (env: Env) => {
 
 			const lyricsHash = computeLyricsHash(from, to, kept)
 
-			let cached: TranslationCacheRow | null = null
+			let cached: CachedTranslation | null = null
 			try {
 				cached = await getTranslationCache(env, { lyricsHash, from, to })
 			} catch (err) {

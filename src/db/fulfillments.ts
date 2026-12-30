@@ -7,7 +7,7 @@ import {
 	videoServesExpr,
 } from "@/db/predicates"
 import { windowCutoff } from "@/db/requests"
-import { advisoryXactLock } from "@/infra/database"
+import { advisoryXactLock, reusePlan } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
 
@@ -135,19 +135,22 @@ export async function recordFulfillment(
 	return result
 }
 
+const VISIBLE_FULFILLMENT = reusePlan(
+	`SELECT f.demand_snapshot, f.request_count_snapshot, f.fulfilled_at
+	 FROM request_fulfillments f
+	 JOIN lyrics l ON l.id = f.lyrics_id
+	 LEFT JOIN users u ON u.id = l.submitter_id
+	 WHERE f.lyrics_id = ?
+	   AND l.deleted_at IS NULL
+	   AND NOT ${AUTO_HIDE_WITH_SUBMITTER}
+	 LIMIT 1`
+)
+
 export async function getFulfillmentByLyricsId(
 	env: Env,
 	lyricsId: number
 ): Promise<{ demand: number; requestCount: number; fulfilledAt: number } | null> {
-	const row = await env.DB.prepare(
-		`SELECT f.demand_snapshot, f.request_count_snapshot, f.fulfilled_at
-		 FROM request_fulfillments f
-		 JOIN lyrics l ON l.id = f.lyrics_id
-		 WHERE f.lyrics_id = ?
-		   AND l.deleted_at IS NULL
-		   AND NOT ${AUTO_HIDE_PREDICATE_JOINED}
-		 LIMIT 1`
-	)
+	const row = await env.DB.prepare(VISIBLE_FULFILLMENT)
 		.bind(lyricsId)
 		.first<{ demand_snapshot: number; request_count_snapshot: number; fulfilled_at: number }>()
 

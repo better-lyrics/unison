@@ -25,7 +25,7 @@ import {
 import { closeOpenCasesForDeletedLyric, lockLyricCases } from "@/db/report-cases"
 import { updateReputations } from "@/db/reputation"
 import { notifyLyricsInvalidated } from "@/infra/blyrics-api"
-import { type D1Compat, LOCK_NAMESPACE, advisoryXactLockIds } from "@/infra/database"
+import { type D1Compat, LOCK_NAMESPACE, advisoryXactLockIds, reusePlan } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env, LyricsRow, LyricsSubmission } from "@/types"
 import { compress, decompress, isCompressed } from "@/utils/compression"
@@ -52,8 +52,16 @@ const log = new Logger("db")
 const cacheLog = new Logger("cache")
 const exploreLog = new Logger("explore")
 
+// Listed because no lookup reads `lyrics_text_search`, which is nearly half the size of the lyrics.
+const LYRIC_COLUMNS = `l.id, l.video_id, l.song, l.artist, l.album, l.isrc, l.duration,
+		l.song_norm, l.artist_norm, l.album_norm, l.lyrics, l.format, l.language, l.sync_type,
+		l.score, l.upvotes, l.downvotes, l.effective_score, l.vote_count, l.diversity_bonus,
+		l.confidence, l.score_updated_at, l.created_at, l.updated_at, l.submitter_id,
+		l.deleted_at, l.deleted_by_user_id, l.deleted_by_role, l.deletion_reason,
+		l.committee_approved_at, l.committee_approved_by`
+
 const LYRICS_WITH_SUBMITTER = `
-	SELECT l.*, u.key_id AS submitter_key_id, u.reputation AS submitter_reputation,
+	SELECT ${LYRIC_COLUMNS}, u.key_id AS submitter_key_id, u.reputation AS submitter_reputation,
 		u.nickname AS submitter_nickname,
 		${OWNER_HIDE_WITH_SUBMITTER} AS hidden,
 		${heldUntil("l.", "u")} AS held_until,
@@ -65,9 +73,12 @@ const LYRICS_WITH_SUBMITTER = `
 	LEFT JOIN users u ON l.submitter_id = u.id
 `
 
+const LYRIC_BY_ID = reusePlan(`${LYRICS_WITH_SUBMITTER} WHERE l.id = ?`)
+const SUBMITTER_BY_ID = reusePlan("SELECT reputation, nickname FROM users WHERE id = ?")
+
 async function hydrateSubmitter(env: Env, row: LyricsRow): Promise<void> {
 	if (row.submitter_id == null) return
-	const user = await env.DB.prepare("SELECT reputation, nickname FROM users WHERE id = ?")
+	const user = await env.DB.prepare(SUBMITTER_BY_ID)
 		.bind(row.submitter_id)
 		.first<{ reputation: number; nickname: string | null }>()
 	if (user) {
@@ -81,6 +92,19 @@ export const primaryCacheKey = (videoId: string) => `v:${videoId}`
 const SERVABLE_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_WITH_SUBMITTER}`
 const OWN_FOR_VIDEO = `${videoServesExpr("l.")} AND l.deleted_at IS NULL AND NOT ${OWNER_HIDE_WITH_SUBMITTER}`
 const PRIMARY_ORDER = `ORDER BY (CASE WHEN ${PROVEN_EXPR_JOINED} THEN 1 ELSE 0 END) DESC, ${RANKING_EXPR_VARIANT} DESC`
+const PRIMARY_FOR_VIDEO = reusePlan(
+	`${LYRICS_WITH_SUBMITTER} WHERE ${SERVABLE_FOR_VIDEO} ${PRIMARY_ORDER} LIMIT 1`
+)
+const OWN_VARIANT_FOR_VIDEO = reusePlan(
+	`${LYRICS_WITH_SUBMITTER} WHERE ${OWN_FOR_VIDEO} AND u.key_id = ? ${PRIMARY_ORDER} LIMIT 1`
+)
+const PROVEN_FIRST = `(CASE WHEN ${PROVEN_EXPR_JOINED} THEN 1 ELSE 0 END) DESC, ${RANKING_EXPR_JOINED} DESC`
+const BEST_FOR_ISRC = reusePlan(
+	`${LYRICS_WITH_SUBMITTER}
+	WHERE l.isrc = ? AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_WITH_SUBMITTER}
+	ORDER BY ${PROVEN_FIRST}
+	LIMIT 1`
+)
 
 async function readCachedPrimary(env: Env, videoId: string): Promise<LyricsRow | null> {
 	const cached = await env.CACHE.get(primaryCacheKey(videoId))
@@ -107,17 +131,13 @@ async function getPrimary(env: Env, videoId: string): Promise<LyricsRow | null> 
 	}
 
 	cacheLog.debug("miss", { key: primaryCacheKey(videoId) })
-	const result = await env.DB.prepare(
-		`${LYRICS_WITH_SUBMITTER} WHERE ${SERVABLE_FOR_VIDEO} ${PRIMARY_ORDER} LIMIT 1`
-	)
-		.bind(videoId, videoId)
-		.first<LyricsRow>()
+	const result = await env.DB.prepare(PRIMARY_FOR_VIDEO).bind(videoId, videoId).first<LyricsRow>()
 
 	if (result) {
+		await cacheResult(env, result, videoId)
 		if (isCompressed(result.lyrics)) {
 			result.lyrics = await decompress(result.lyrics)
 		}
-		await cacheResult(env, result, videoId)
 		log.debug("found by videoId", { videoId, id: result.id })
 	} else {
 		log.debug("not found by videoId", { videoId })
@@ -181,9 +201,7 @@ export async function findEligibleChallengers(
 }
 
 async function findOwnVariant(env: Env, videoId: string, keyId: string): Promise<LyricsRow | null> {
-	const row = await env.DB.prepare(
-		`${LYRICS_WITH_SUBMITTER} WHERE ${OWN_FOR_VIDEO} AND u.key_id = ? ${PRIMARY_ORDER} LIMIT 1`
-	)
+	const row = await env.DB.prepare(OWN_VARIANT_FOR_VIDEO)
 		.bind(videoId, videoId, keyId)
 		.first<LyricsRow>()
 	if (row && isCompressed(row.lyrics)) {
@@ -283,6 +301,25 @@ export async function countVariantsByVideoId(env: Env, videoId: string): Promise
 	return Number(row?.n ?? 0)
 }
 
+const songMatchSql = (order: string) => {
+	const build = (byDuration: boolean, byAlbum: boolean) =>
+		reusePlan(`SELECT l.id, l.artist FROM lyrics l
+		LEFT JOIN users u ON l.submitter_id = u.id
+		WHERE l.song_norm = ? AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_WITH_SUBMITTER}
+			${byDuration ? "AND ABS(l.duration - ?) <= ?" : ""}
+		ORDER BY (l.artist_norm = ?) DESC,
+			${byAlbum ? "(CASE WHEN l.album_norm = ? THEN 1 ELSE 0 END) DESC," : ""} ${order}`)
+	return {
+		plain: build(false, false),
+		duration: build(true, false),
+		album: build(false, true),
+		durationAndAlbum: build(true, true),
+	}
+}
+
+const BEST_SONG_MATCH = songMatchSql(PROVEN_FIRST)
+const SONG_SEARCH_MATCHES = songMatchSql(`${aiSong("l.video_id")}, ${RANKING_EXPR_JOINED} DESC`)
+
 // SQL cannot split credit names the way normalize.ts does, so the artist check runs on the candidates.
 async function songArtistMatches(
 	env: Env,
@@ -290,29 +327,16 @@ async function songArtistMatches(
 	artist: string,
 	duration: number | undefined,
 	album: string | undefined,
-	order: string
+	sql: ReturnType<typeof songMatchSql>
 ): Promise<number[]> {
-	const conditions = ["l.song_norm = ?", "l.deleted_at IS NULL", `NOT ${AUTO_HIDE_WITH_SUBMITTER}`]
 	const params: (string | number)[] = [normalizeSong(song)]
-
-	if (duration !== undefined) {
-		conditions.push("ABS(l.duration - ?) <= ?")
-		params.push(duration, config.matching.durationTolerance)
-	}
-
+	if (duration !== undefined) params.push(duration, config.matching.durationTolerance)
 	params.push(normalizeArtist(artist))
-	let preference = "(l.artist_norm = ?) DESC, "
-	if (album) {
-		preference += "(CASE WHEN l.album_norm = ? THEN 1 ELSE 0 END) DESC, "
-		params.push(normalize(album))
-	}
+	if (album) params.push(normalize(album))
 
-	const { results } = await env.DB.prepare(
-		`SELECT l.id, l.artist FROM lyrics l
-		LEFT JOIN users u ON l.submitter_id = u.id
-		WHERE ${conditions.join(" AND ")}
-		ORDER BY ${preference}${order}`
-	)
+	const byAlbum = album ? sql.album : sql.plain
+	const byDuration = album ? sql.durationAndAlbum : sql.duration
+	const { results } = await env.DB.prepare(duration === undefined ? byAlbum : byDuration)
 		.bind(...params)
 		.all<{ id: number; artist: string }>()
 
@@ -326,19 +350,10 @@ export async function findBySongArtist(
 	duration?: number,
 	album?: string
 ): Promise<LyricsRow | null> {
-	const [id] = await songArtistMatches(
-		env,
-		song,
-		artist,
-		duration,
-		album,
-		`(CASE WHEN ${PROVEN_EXPR_JOINED} THEN 1 ELSE 0 END) DESC, ${RANKING_EXPR_JOINED} DESC`
-	)
+	const [id] = await songArtistMatches(env, song, artist, duration, album, BEST_SONG_MATCH)
 	if (id === undefined) return null
 
-	const result = await env.DB.prepare(`${LYRICS_WITH_SUBMITTER} WHERE l.id = ?`)
-		.bind(id)
-		.first<LyricsRow>()
+	const result = await env.DB.prepare(LYRIC_BY_ID).bind(id).first<LyricsRow>()
 
 	if (result && isCompressed(result.lyrics)) {
 		result.lyrics = await decompress(result.lyrics)
@@ -351,14 +366,7 @@ export async function findByIsrc(env: Env, isrc: string): Promise<LyricsRow | nu
 	const normalized = normalizeIsrc(isrc)
 	if (!normalized) return null
 
-	const result = await env.DB.prepare(
-		`${LYRICS_WITH_SUBMITTER}
-		WHERE l.isrc = ? AND l.deleted_at IS NULL AND NOT ${AUTO_HIDE_WITH_SUBMITTER}
-		ORDER BY (CASE WHEN ${PROVEN_EXPR_JOINED} THEN 1 ELSE 0 END) DESC, ${RANKING_EXPR_JOINED} DESC
-		LIMIT 1`
-	)
-		.bind(normalized)
-		.first<LyricsRow>()
+	const result = await env.DB.prepare(BEST_FOR_ISRC).bind(normalized).first<LyricsRow>()
 
 	if (result && isCompressed(result.lyrics)) {
 		result.lyrics = await decompress(result.lyrics)
@@ -551,14 +559,7 @@ export async function searchBySongArtist(
 	limit = 20
 ): Promise<LyricsRow[]> {
 	const ids = (
-		await songArtistMatches(
-			env,
-			song,
-			artist,
-			duration,
-			album,
-			`${aiSong("l.video_id")}, ${RANKING_EXPR_JOINED} DESC`
-		)
+		await songArtistMatches(env, song, artist, duration, album, SONG_SEARCH_MATCHES)
 	).slice(0, limit)
 	if (ids.length === 0) return []
 
@@ -614,7 +615,9 @@ export async function getLyricsById(
 
 async function cacheResult(env: Env, result: LyricsRow, videoId: string): Promise<void> {
 	const cacheTtl = Number.parseInt(env.CACHE_TTL_SECONDS) || config.cache.ttlSeconds
-	const cacheData = { ...result, lyrics: await compress(result.lyrics) }
+	const cacheData = isCompressed(result.lyrics)
+		? result
+		: { ...result, lyrics: await compress(result.lyrics) }
 	await env.CACHE.put(primaryCacheKey(videoId), JSON.stringify(cacheData), {
 		expirationTtl: cacheTtl,
 	})

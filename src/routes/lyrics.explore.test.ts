@@ -104,7 +104,6 @@ function makeLyricsRow(overrides: Partial<LyricsRow> = {}): LyricsRow {
 		vote_count: 0,
 		diversity_bonus: 1,
 		confidence: "low",
-		lyrics_text_search: null,
 		score_updated_at: null,
 		created_at: 1700000000,
 		updated_at: 1700000000,

@@ -6,7 +6,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { render } from "@testing-library/react"
 import { Outlet, type RouteObject, RouterProvider, createMemoryRouter } from "react-router-dom"
 
-export function renderCouncil(path = "/council", children: RouteObject[] = councilRoute.children) {
+async function loaded(route: RouteObject): Promise<RouteObject> {
+  const load = route.lazy
+  return typeof load === "function" ? { ...route, ...(await load()), lazy: undefined } : route
+}
+
+const layoutRoute = await loaded(councilRoute)
+const pageRoutes = await Promise.all(councilRoute.children.map(loaded))
+
+export function renderCouncil(path = "/council", children: RouteObject[] = pageRoutes) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
   const router = createMemoryRouter(
     [
@@ -20,7 +28,7 @@ export function renderCouncil(path = "/council", children: RouteObject[] = counc
             </BadgeCatalogueProvider>
           </AuthProvider>
         ),
-        children: [{ ...councilRoute, children }],
+        children: [{ ...layoutRoute, index: false, children }],
       },
     ],
     { initialEntries: [path] },

@@ -138,7 +138,6 @@ function dbRowFromCacheRow(row: TranslationCacheRow, jsonbAsString = false) {
 		google_id: row.googleId,
 		google_token: row.googleToken,
 		http_status: row.httpStatus,
-		raw_payload: row.rawPayload,
 		parser_version: row.parserVersion,
 		failure_count: row.failureCount,
 	}
@@ -232,7 +231,7 @@ describe("getTranslationCache", () => {
 		expect(db.calls[0].params[3]).toBe(config.translation.provider)
 	})
 
-	it("maps snake_case columns into a TranslationCacheRow", async () => {
+	it("maps every column but the raw payload, which no reader needs", async () => {
 		const row = makeRow()
 		const db = makeMockDB([dbRowFromCacheRow(row)])
 		const env = makeEnv(db)
@@ -241,7 +240,8 @@ describe("getTranslationCache", () => {
 			from: "fr",
 			to: "en",
 		})
-		expect(result).toEqual(row)
+		const { rawPayload, ...readable } = row
+		expect(result).toEqual(readable)
 	})
 
 	it("returns null when no row matches", async () => {

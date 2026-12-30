@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { config } from "@/config"
+import { reusePlan } from "@/infra/database"
 import { Logger } from "@/infra/logger"
 import type { Env } from "@/types"
 
@@ -34,6 +35,9 @@ export interface TranslationCacheRow {
 	failureCount: number
 }
 
+/** `rawPayload` is written but never read back, and it is over a third of the row. */
+export type CachedTranslation = Omit<TranslationCacheRow, "rawPayload">
+
 interface TranslationCacheDbRow {
 	lyrics_hash: string
 	from_lang: string
@@ -50,7 +54,6 @@ interface TranslationCacheDbRow {
 	google_id: string | null
 	google_token: string | null
 	http_status: number | null
-	raw_payload: string | null
 	parser_version: number
 	failure_count: number
 }
@@ -64,7 +67,7 @@ function parseJsonb<T>(value: unknown): T {
 	return typeof value === "string" ? (JSON.parse(value) as T) : (value as T)
 }
 
-function mapRow(row: TranslationCacheDbRow): TranslationCacheRow {
+function mapRow(row: TranslationCacheDbRow): CachedTranslation {
 	return {
 		lyricsHash: row.lyrics_hash,
 		fromLang: row.from_lang,
@@ -81,27 +84,27 @@ function mapRow(row: TranslationCacheDbRow): TranslationCacheRow {
 		googleId: row.google_id,
 		googleToken: row.google_token,
 		httpStatus: row.http_status,
-		rawPayload: row.raw_payload,
 		parserVersion: row.parser_version,
 		failureCount: row.failure_count,
 	}
 }
 
+const LIVE_TRANSLATION = reusePlan(
+	`SELECT lyrics_hash, from_lang, to_lang, provider, video_id, line_count,
+		detected_source_lang, has_romanization, is_negative, source_lines, lines,
+		google_version, google_id, google_token, http_status, parser_version, failure_count
+	 FROM translation_cache
+	 WHERE lyrics_hash = ? AND from_lang = ? AND to_lang = ? AND provider = ?
+	   AND (parser_version = ? OR (failure_count = 0 AND NOT is_negative))
+	   AND expires_at > now()`
+)
+
 export async function getTranslationCache(
 	env: Env,
 	key: { lyricsHash: string; from: string; to: string; provider?: string }
-): Promise<TranslationCacheRow | null> {
+): Promise<CachedTranslation | null> {
 	const provider = key.provider ?? config.translation.provider
-	const row = await env.DB.prepare(
-		`SELECT lyrics_hash, from_lang, to_lang, provider, video_id, line_count,
-			detected_source_lang, has_romanization, is_negative, source_lines, lines,
-			google_version, google_id, google_token, http_status, raw_payload, parser_version,
-			failure_count
-		 FROM translation_cache
-		 WHERE lyrics_hash = ? AND from_lang = ? AND to_lang = ? AND provider = ?
-		   AND (parser_version = ? OR (failure_count = 0 AND NOT is_negative))
-		   AND expires_at > now()`
-	)
+	const row = await env.DB.prepare(LIVE_TRANSLATION)
 		.bind(key.lyricsHash, key.from, key.to, provider, config.translation.parserVersion)
 		.first<TranslationCacheDbRow>()
 
