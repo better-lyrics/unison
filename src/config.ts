@@ -464,6 +464,8 @@ const defaults = {
 		maxLimit: 50,
 		minQueryLength: 2,
 		strongMatch: 0.5,
+		albumWeight: 0.8,
+		partialMatchWeight: 0.9,
 		maxQueryLength: 200,
 		enoughWordMatches: 5,
 	},

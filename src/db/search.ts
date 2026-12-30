@@ -6,7 +6,7 @@ import { normalizeIsrc } from "@/utils/isrc"
 import { type SearchTerms, searchTerms } from "@/utils/search-terms"
 import { isVideoId } from "@/utils/video-id"
 
-const { strongMatch, enoughWordMatches } = config.search
+const { strongMatch, albumWeight, partialMatchWeight, enoughWordMatches } = config.search
 
 const COLUMNS = `
 	l.id, l.video_id, l.song, l.artist, l.album, l.isrc, l.duration,
@@ -30,9 +30,9 @@ const WORDS_VECTOR =
 const FIELD_SCORE = `GREATEST(
 	similarity(l.song_norm, ?),
 	similarity(l.artist_norm, ?),
-	0.8 * COALESCE(similarity(l.album_norm, ?), 0),
+	${albumWeight} * COALESCE(similarity(l.album_norm, ?), 0),
 	similarity(${TITLE_ARTIST}, ?),
-	0.9 * word_similarity(?, ${TITLE_ARTIST})
+	${partialMatchWeight} * word_similarity(?, ${TITLE_ARTIST})
 )::DOUBLE PRECISION`
 const fieldScoreParams = (text: string) => [text, text, text, text, text]
 
