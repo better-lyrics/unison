@@ -1,4 +1,4 @@
-import { heldBySubmitter } from "@/db/predicates"
+import { heldBySubmitter, videoServesExpr } from "@/db/predicates"
 import type { Env } from "@/types"
 
 export interface StoredArtwork {
@@ -188,7 +188,7 @@ export async function findSongForVideo(env: Env, videoId: string): Promise<Video
 		   FROM lyrics l
 		   LEFT JOIN users u ON u.id = l.submitter_id
 		   WHERE l.deleted_at IS NULL AND NOT ${heldBySubmitter("l.", "u")}
-		     AND (l.video_id = ? OR l.id IN (SELECT lyrics_id FROM lyrics_video_ids WHERE video_id = ?))
+		     AND ${videoServesExpr("l.")}
 		   UNION ALL
 		   SELECT song, artist, NULL AS isrc, 1 AS source, FALSE AS is_primary, 0 AS id
 		   FROM requested_songs WHERE video_id = ?
