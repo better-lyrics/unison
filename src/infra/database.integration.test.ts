@@ -21,7 +21,13 @@ describeIntegration("reused query plans (integration)", () => {
 		await defineView("'Paper Lanterns' AS title")
 	})
 
-	afterAll(() => pool.end())
+	afterAll(async () => {
+		try {
+			await pool.query(`DROP VIEW IF EXISTS ${VIEW}`)
+		} finally {
+			await pool.end()
+		}
+	})
 
 	it("keeps one plan on the connection for a repeated read", async () => {
 		for (const id of [1, 2, 1]) await db.prepare(READ).bind(id).first()
