@@ -87,6 +87,17 @@
     ]
   },
   {
+    "name": "LRC Generator",
+    "description": "Find. Sync. Sing. Lyrics made for web and mobile.",
+    "url": "https://lrc-gen.alien501.in",
+    "icon": "/showcase/lrc-generator-244ace49.png",
+    "iconFillsTile": true,
+    "platforms": [
+      "Web",
+      "Android"
+    ]
+  },
+  {
     "name": "Metrolist",
     "description": "A YouTube Music client for Android and desktop.",
     "url": "https://metrolist.cc",
