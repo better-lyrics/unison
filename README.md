@@ -498,6 +498,7 @@ Signing in with the extension needs Chrome or a Chromium-based browser. In any o
 - [Better Lyrics](https://betterlyrics.org): Synced lyrics for YouTube Music in your browser. Unison was built for it.
 - [Chora](https://github.com/CraftWorksMC/Chora): A music player for Navidrome and Subsonic servers.
 - [KasetPlus](https://github.com/popcornfuzzy/KasetPlus): A native macOS YouTube Music client built with Swift and SwiftUI
+- [Lyrimuse](https://yudaotor.github.io/lyrimuse/): Word-synced lyrics for Apple Music, Spotify and 28 more players, shown on the desktop, in the menu bar, under the notch or on the Touch Bar.
 - [Metrolist](https://metrolist.cc): A YouTube Music client for Android and desktop.
 - [MixMusic](https://github.com/fzn0x/mixmusic): A desktop player for YouTube Music and Spotify, with community themes and plugins.
 - [Mixtape](https://github.com/iSweat-exe/mixtape): An application that brings together Youtube Music, Spotify, Apple Music, Tidal, Deezer and SoundCloud
