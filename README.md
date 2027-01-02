@@ -490,6 +490,7 @@ Signing in with the extension needs Chrome or a Chromium-based browser. In any o
 ## Showcase
 
 <!-- showcase:start -->
+- [Aeri](https://aerimusic.app/): A fast, native YouTube Music player for desktop, built in Rust, with word-by-word synced lyrics and community themes.
 - [am-lyrics](https://lyrics.binimum.org): Word-synced lyrics as a web component you can drop into any page.
 - [AMuseic](https://github.com/ibratabian17/amuseic): A native Apple Music desktop client built with Rust and Qt 6
 - [ArchiveTune](https://archivetune.miuka.moe): The Cutest Music Player With Support Local File and Youtube Music for Android\!
