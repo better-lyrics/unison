@@ -1,5 +1,17 @@
 [
   {
+    "name": "Aeri",
+    "description": "A fast, native YouTube Music player for desktop, built in Rust, with word-by-word synced lyrics and community themes.",
+    "url": "https://aerimusic.app/",
+    "icon": "/showcase/aeri-2528b2ed.png",
+    "platforms": [
+      "Windows",
+      "macOS",
+      "Linux",
+      "Android"
+    ]
+  },
+  {
     "name": "am-lyrics",
     "description": "Word-synced lyrics as a web component you can drop into any page.",
     "url": "https://lyrics.binimum.org",
